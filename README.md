@@ -7,11 +7,12 @@
 ## Principios Clave
 
 - **2D y 3D de Primera Clase (`Rust` + `wgpu`)**: Rendimiento nativo sin pausas de Garbage Collector sobre Vulkan, DirectX 12, Metal y OpenGL ES 3.
-- **Editor Visual Manual Completo (`egui`)**: Jerarquía de escenas, viewport 2D/3D con Gizmos, Inspector editable con Undo/Redo, Play/Pause/Stop en vivo y archivos legibles (`.lscene`, `.lprefab`, `luro.toml`).
-- **Scripting Moderno con Luau**: Rápido, con tipado gradual `--!strict`, sandbox seguro para mods/Steam Workshop y hot-reload.
-- **Mínimo Consumo de IA ("Generate Once, Reuse & Adapt")**:
+- **Editor Visual Profesional con Docking Libre (`egui` + `egui_dock`)**: 14 paneles acoplables/arrastrables (Viewport 3D PBR con sombras PCF 2048px, HDR Bloom, agua animada y partículas, Jerarquía, Inspector con Undo/Redo, Gizmos XYZ interactivos, Cámara Unreal Fly, Escultor de Terreno en vivo, Editor Luau embebido, Shader Graph visual con validador `naga`, Animador Esquelético `.glb`, Profiler & QA IA, Export Manager).
+- **Copiloto IA con Previsualización en Tiempo Real y Mínimo Consumo ("Generate Once, Reuse & Adapt")**:
+  - **Live AI Preview**: observa paso a paso en vivo en el Viewport 3D cómo la IA esculpe terreno, coloca entidades y ajusta iluminación, con controles **Terminar Ya / Aceptar / Revertir**.
   - `luro-stdlib`: Sistemas deterministas profesionales incrustados (controladores 2D/3D, cámaras, física, combate, inventario, controles táctiles móviles, generación procedural) — **0 tokens**.
-  - **Luro Vault**: Store semántico local-first (SQLite FTS5 + embeddings locales) que reutiliza o adapta antes de generar nada nuevo.
+  - **Luro Vault**: Store semántico local-first (`.lpkg` con SHA-256) que reutiliza o adapta scripts, shaders y texturas PBR antes de generar nada nuevo.
+  - **Generador Multimodal PBR/3D**: Albedo + Normal Map (procedural local `$0`, ComfyUI local o OpenAI Images BYOK) cacheados en Luro Vault.
   - **AI Director (Zero-to-100)**: De un prompt a un proyecto jugable **100% editable a mano** en el editor.
 - **Un Proyecto, Múltiples Tiendas**: Exportación standalone (`luro-runtime`) a **Steam (Windows/Linux/macOS + Steamworks)** y **Móviles (Android/iOS)**.
 
@@ -37,9 +38,10 @@ Luro/
 │   └── luro-cli/               # CLI (`luro new`, `luro vault search`, `luro smoke`, ...)
 ├── docs/
 │   ├── ARCHITECTURE.md         # Arquitectura técnica maestra
-│   └── ROADMAP.md              # Plan maestro por fases (Fase 0 a Fase 7)
+│   ├── PRO_ENGINE_MASTERPLAN.md # Plan de ingeniería Pro (PBR, Shader Graph, Animación, IA)
+│   └── ROADMAP.md              # Plan maestro por fases
 ├── GENERATIVE_ARCHITECTURE.md  # Diseño detallado de Luro Vault y Resolve-Before-Generate
-└── legacy/go-ebiten/           # Prototipo histórico original (Luengo v0.1 en Go + Lua)
+└── legacy/go-ebiten/           # Prototipo histórico v0.1 en Go + Lua
 ```
 
 ---
@@ -71,7 +73,7 @@ cargo run -p luro-cli -- build --target steam-windows --scene examples/adventure
 cargo run -p luro-cli -- build --target android --scene examples/adventure_3d/scenes/main.lscene
 cargo run -p luro-cli -- build --target ios --scene examples/adventure_3d/scenes/main.lscene
 
-# 6. Ejecutar toda la suite de pruebas del workspace (14 tests)
+# 6. Ejecutar toda la suite de pruebas del workspace (20 tests)
 cargo test --workspace
 ```
 
