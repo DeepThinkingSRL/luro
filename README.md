@@ -49,20 +49,30 @@ Luro/
 Requisitos: [Rust (`rustup` / `cargo`)](https://rustup.rs/).
 
 ```bash
-# Compilar y ejecutar todas las pruebas del workspace
-cargo test --workspace
+# 1. Abrir el Editor Visual 2D/3D (wgpu + egui + Luro Vault + AI Director)
+cargo run -p luro-editor
 
-# Ver información del motor y la biblioteca determinista embebida
-cargo run -p luro-cli -- info
+# Abrir una escena de ejemplo directamente en el Editor
+cargo run -p luro-editor -- examples/adventure_3d/scenes/main.lscene
+cargo run -p luro-editor -- examples/platformer_2d/scenes/main.lscene
 
-# Buscar en el Luro Vault local (0 tokens de IA)
+# 2. Jugar en el runtime standalone (ventana wgpu sin editor)
+cargo run -p luro-cli -- play examples/adventure_3d/scenes/main.lscene
+
+# 3. Buscar o resolver mecánicas en el Luro Vault local (0 tokens de IA)
 cargo run -p luro-cli -- vault search "mover personaje en mundo 3d"
+cargo run -p luro-cli -- resolve "mover personaje en mundo 3d"
 
-# Ejecutar smoke test headless de 120 frames
-cargo run -p luro-cli -- smoke --3d
+# 4. Generar un juego jugable Zero-to-100 desde un prompt (100% editable en el Editor)
+cargo run -p luro-cli -- generate "Aventura 3D en ruinas neon con monedas y enemigos" --out mi_juego
 
-# Crear un nuevo proyecto Luro
-cargo run -p luro-cli -- new mi_juego --3d
+# 5. Exportar paquetes para Steam, Android e iOS (.lpak + manifests)
+cargo run -p luro-cli -- build --target steam-windows --scene examples/adventure_3d/scenes/main.lscene
+cargo run -p luro-cli -- build --target android --scene examples/adventure_3d/scenes/main.lscene
+cargo run -p luro-cli -- build --target ios --scene examples/adventure_3d/scenes/main.lscene
+
+# 6. Ejecutar toda la suite de pruebas del workspace (14 tests)
+cargo test --workspace
 ```
 
 ---

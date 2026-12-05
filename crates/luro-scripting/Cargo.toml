@@ -1,12 +1,16 @@
 [package]
 name = "luro-scripting"
-description = "Sandboxed Luau scripting runtime, hot-reload and Inspector reflection for Luro Engine"
+description = "Sandboxed Lua/Luau scripting VM (piccolo) with instruction fuel budgets and ECS bindings"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
+glam.workspace = true
 luro-core.workspace = true
+luro-input.workspace = true
+piccolo.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+uuid.workspace = true

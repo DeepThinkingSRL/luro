@@ -1,6 +1,6 @@
 [package]
 name = "luro-physics"
-description = "Unified 2D/3D physics world and character controller interface for Luro Engine"
+description = "Unified Rapier 2D & 3D physics simulation and character controllers for Luro Engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,4 +9,7 @@ repository.workspace = true
 [dependencies]
 glam.workspace = true
 luro-core.workspace = true
+rapier2d.workspace = true
+rapier3d.workspace = true
 serde.workspace = true
+uuid.workspace = true

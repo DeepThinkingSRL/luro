@@ -11,9 +11,10 @@ pub mod world;
 pub use events::{EventBus, GameEvent};
 pub use project::{AiBudgetMode, ExportConfig, ProjectManifest};
 pub use scene::{
-    CameraComponent, ColliderShape, EntityBlueprint, LightComponent, LightKind, MeshComponent,
-    RigidBodyKind, SceneDocument, SceneError, SceneMode, ScriptAttachment, SpriteComponent,
+    CameraComponent, CameraProjection, ColliderShape, EntityBlueprint, LightComponent, LightKind,
+    MeshComponent, RigidBodyKind, SceneDocument, SceneError, SceneMode, ScriptAttachment,
+    SpriteComponent,
 };
 pub use time::GameClock;
 pub use transform::{GlobalTransform, Hierarchy, Transform2D, Transform3D};
-pub use world::{EntityId, LuroWorld, Name, Tag};
+pub use world::{EntityId, LuroWorld, Name, ScriptList, StableId, Tag};

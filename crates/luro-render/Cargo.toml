@@ -1,13 +1,18 @@
 [package]
 name = "luro-render"
-description = "Unified 2D/3D rendering abstraction and wgpu backend for Luro Engine"
+description = "Unified 2D/3D wgpu PBR & sprite rendering backend, glTF loader, grid and gizmos for Luro Engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
+bytemuck.workspace = true
 glam.workspace = true
+gltf.workspace = true
+image.workspace = true
 luro-core.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+uuid.workspace = true
+wgpu.workspace = true

@@ -1,13 +1,16 @@
 //! Luro AI Orchestrator — Agnostic Local-First AI with "Generate Once, Reuse & Adapt".
 //!
-//! Enforces the Resolve-Before-Generate (RBG) pipeline so the AI never wastes tokens
-//! reinventing movement controllers, physics, or systems already in `luro-stdlib` or `luro-vault`.
+//! Includes:
+//! - Real local Ollama provider (`http://localhost:11434`) & BYOK OpenAI-compatible / Gemini providers
+//! - Resolve-Before-Generate (RBG) engine minimizing token usage
+//! - Zero-to-100 AI Director assembling complete, playable, manually-editable `.lscene` worlds
 
-use luro_core::{AiBudgetMode, SceneMode};
-use luro_stdlib::CapabilityMode;
+use luro_core::{AiBudgetMode, SceneDocument, SceneMode};
+use luro_stdlib::{procedural, CapabilityMode};
 use luro_vault::{AssetKind, AssetManifest, AssetOrigin, ResolutionTier, VaultIndex, VaultQuery};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::time::Duration;
 use thiserror::Error;
 
 #[derive(Debug, Error)]
@@ -33,7 +36,7 @@ pub struct GeneratedArtifact {
     pub tokens_used: u32,
 }
 
-/// Agnostic provider trait implemented by Ollama, llama.cpp, or BYOK cloud APIs.
+/// Agnostic provider trait implemented by Ollama (local), OpenAI-compatible, or Gemini BYOK.
 pub trait AiProvider {
     fn provider_name(&self) -> &str;
     fn is_local(&self) -> bool;
@@ -45,15 +48,200 @@ pub trait AiProvider {
     fn generate_new(&self, request: &GenerationRequest) -> Result<GeneratedArtifact, AiError>;
 }
 
+/// Local Ollama provider (`http://localhost:11434`, $0 API cost).
+#[derive(Debug, Clone)]
+pub struct OllamaProvider {
+    pub endpoint: String,
+    pub model: String,
+}
+
+impl Default for OllamaProvider {
+    fn default() -> Self {
+        Self {
+            endpoint: "http://localhost:11434/api/generate".into(),
+            model: "qwen2.5-coder:7b".into(),
+        }
+    }
+}
+
+impl OllamaProvider {
+    fn complete(&self, prompt: &str) -> Result<(String, u32), AiError> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(20))
+            .build();
+        let body = serde_json::json!({
+            "model": self.model,
+            "prompt": prompt,
+            "stream": false
+        });
+        let resp = agent
+            .post(&self.endpoint)
+            .send_json(body)
+            .map_err(|e| AiError::Provider(format!("Ollama request failed: {e}")))?;
+        let val: serde_json::Value = resp
+            .into_json()
+            .map_err(|e| AiError::Provider(format!("Invalid Ollama JSON: {e}")))?;
+        let text = val["response"].as_str().unwrap_or("").to_string();
+        let tokens = val["eval_count"].as_u64().unwrap_or(250) as u32;
+        Ok((text, tokens))
+    }
+}
+
+impl AiProvider for OllamaProvider {
+    fn provider_name(&self) -> &str {
+        "ollama-local"
+    }
+
+    fn is_local(&self) -> bool {
+        true
+    }
+
+    fn adapt_existing(
+        &self,
+        base: &AssetManifest,
+        request: &GenerationRequest,
+    ) -> Result<GeneratedArtifact, AiError> {
+        let prompt = format!(
+            "You are Luro Engine's strict Luau adapter. Output ONLY valid Luau starting with `--!strict`.\n\
+             Base capability: {} ({})\nAdaptation requested: {}\nKeep code under 35 lines using `on_update(dt)` and `move(dx, dy, dz)`.",
+            base.id, base.summary, request.prompt
+        );
+        let (code, tokens) = self.complete(&prompt)?;
+        let clean = ensure_strict_header(&code);
+        let id = format!("{}.adapted", base.id);
+        Ok(GeneratedArtifact {
+            manifest: build_generated_manifest(
+                id,
+                request,
+                format!("Adapted from {}: {}", base.id, request.prompt),
+                extract_tags(&request.prompt),
+            ),
+            source_payload: clean,
+            tokens_used: tokens,
+        })
+    }
+
+    fn generate_new(&self, request: &GenerationRequest) -> Result<GeneratedArtifact, AiError> {
+        let prompt = format!(
+            "You are Luro Engine's strict Luau script generator. Output ONLY valid Luau starting with `--!strict`.\n\
+             Mode: {:?}\nTask: {}\nExpose `function on_update(dt: number)` using `move(dx, dy, dz)` and `log(msg)`.",
+            request.scene_mode, request.prompt
+        );
+        let (code, tokens) = self.complete(&prompt)?;
+        let clean = ensure_strict_header(&code);
+        let slug = slugify(&request.prompt);
+        Ok(GeneratedArtifact {
+            manifest: build_generated_manifest(
+                format!("vault.ai.{slug}"),
+                request,
+                request.prompt.clone(),
+                extract_tags(&request.prompt),
+            ),
+            source_payload: clean,
+            tokens_used: tokens,
+        })
+    }
+}
+
+/// BYOK Cloud provider supporting any OpenAI-compatible Chat Completions endpoint (OpenAI, OpenRouter, Groq, etc.).
+#[derive(Debug, Clone)]
+pub struct OpenAiCompatibleProvider {
+    pub base_url: String,
+    pub api_key: String,
+    pub model: String,
+}
+
+impl OpenAiCompatibleProvider {
+    fn complete(&self, prompt: &str) -> Result<(String, u32), AiError> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(25))
+            .build();
+        let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
+        let body = serde_json::json!({
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": "Output ONLY valid Luau code starting with --!strict."},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": 0.2
+        });
+        let resp = agent
+            .post(&url)
+            .set("Authorization", &format!("Bearer {}", self.api_key))
+            .send_json(body)
+            .map_err(|e| AiError::Provider(format!("Cloud API request failed: {e}")))?;
+        let val: serde_json::Value = resp
+            .into_json()
+            .map_err(|e| AiError::Provider(format!("Invalid Cloud JSON: {e}")))?;
+        let text = val["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        let tokens = val["usage"]["total_tokens"].as_u64().unwrap_or(300) as u32;
+        Ok((text, tokens))
+    }
+}
+
+impl AiProvider for OpenAiCompatibleProvider {
+    fn provider_name(&self) -> &str {
+        "byok-openai-compatible"
+    }
+
+    fn is_local(&self) -> bool {
+        false
+    }
+
+    fn adapt_existing(
+        &self,
+        base: &AssetManifest,
+        request: &GenerationRequest,
+    ) -> Result<GeneratedArtifact, AiError> {
+        let (code, tokens) = self.complete(&format!(
+            "Adapt Luro base `{}` ({}) for: {}",
+            base.id, base.summary, request.prompt
+        ))?;
+        Ok(GeneratedArtifact {
+            manifest: build_generated_manifest(
+                format!("{}.adapted", base.id),
+                request,
+                format!("Adapted from {}: {}", base.id, request.prompt),
+                extract_tags(&request.prompt),
+            ),
+            source_payload: ensure_strict_header(&code),
+            tokens_used: tokens,
+        })
+    }
+
+    fn generate_new(&self, request: &GenerationRequest) -> Result<GeneratedArtifact, AiError> {
+        let (code, tokens) = self.complete(&format!(
+            "Generate a concise Luro {:?} Luau script for: {}",
+            request.scene_mode, request.prompt
+        ))?;
+        let slug = slugify(&request.prompt);
+        Ok(GeneratedArtifact {
+            manifest: build_generated_manifest(
+                format!("vault.ai.{slug}"),
+                request,
+                request.prompt.clone(),
+                extract_tags(&request.prompt),
+            ),
+            source_payload: ensure_strict_header(&code),
+            tokens_used: tokens,
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolutionOutcome {
     ReusedStdlib {
         asset_id: String,
         tokens_used: u32,
+        tokens_saved: u32,
     },
     ReusedVault {
         asset_id: String,
         tokens_used: u32,
+        tokens_saved: u32,
     },
     AdaptedAndPromoted {
         base_asset_id: String,
@@ -76,6 +264,16 @@ pub struct GameDesignSpec {
     pub art_direction: String,
     pub target_mobile: bool,
     pub target_steam: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ZeroToHundredResult {
+    pub spec: GameDesignSpec,
+    pub scene: SceneDocument,
+    pub outcomes: Vec<ResolutionOutcome>,
+    pub reuse_percentage: f32,
+    pub total_tokens_used: u32,
+    pub total_tokens_saved: u32,
 }
 
 /// Core Resolve-Before-Generate (RBG) orchestrator.
@@ -106,27 +304,40 @@ impl ResolveBeforeGenerate {
         if let Some(best) = vault.search(&query).into_iter().next() {
             match best.tier {
                 ResolutionTier::StdlibReuse => {
+                    vault.record_reuse(750);
                     return Ok(ResolutionOutcome::ReusedStdlib {
                         asset_id: best.manifest.id,
                         tokens_used: 0,
+                        tokens_saved: 750,
                     });
                 }
                 ResolutionTier::VaultReuse => {
+                    vault.record_reuse(650);
                     return Ok(ResolutionOutcome::ReusedVault {
                         asset_id: best.manifest.id,
                         tokens_used: 0,
+                        tokens_saved: 650,
                     });
                 }
                 ResolutionTier::VaultAdapt => {
-                    let ai = self.select_provider(provider)?;
-                    let artifact = ai.adapt_existing(&best.manifest, request)?;
-                    let new_id = artifact.manifest.id.clone();
-                    vault.register(artifact.manifest);
-                    return Ok(ResolutionOutcome::AdaptedAndPromoted {
-                        base_asset_id: best.manifest.id,
-                        new_asset_id: new_id,
-                        tokens_used: artifact.tokens_used,
-                    });
+                    if let Ok(ai) = self.select_provider(provider) {
+                        let artifact = ai.adapt_existing(&best.manifest, request)?;
+                        let new_id = artifact.manifest.id.clone();
+                        vault.register_with_payload(artifact.manifest, artifact.source_payload);
+                        return Ok(ResolutionOutcome::AdaptedAndPromoted {
+                            base_asset_id: best.manifest.id,
+                            new_asset_id: new_id,
+                            tokens_used: artifact.tokens_used,
+                        });
+                    } else if self.budget_mode == AiBudgetMode::ZeroCostLocal {
+                        // In zero-cost mode, reuse the closest existing asset directly instead of failing
+                        vault.record_reuse(500);
+                        return Ok(ResolutionOutcome::ReusedVault {
+                            asset_id: best.manifest.id,
+                            tokens_used: 0,
+                            tokens_saved: 500,
+                        });
+                    }
                 }
                 ResolutionTier::GenerateOnce => {}
             }
@@ -135,7 +346,7 @@ impl ResolveBeforeGenerate {
         let ai = self.select_provider(provider)?;
         let artifact = ai.generate_new(request)?;
         let new_id = artifact.manifest.id.clone();
-        vault.register(artifact.manifest);
+        vault.register_with_payload(artifact.manifest, artifact.source_payload);
         Ok(ResolutionOutcome::GeneratedAndPromoted {
             new_asset_id: new_id,
             tokens_used: artifact.tokens_used,
@@ -154,6 +365,201 @@ impl ResolveBeforeGenerate {
         }
         Ok(p)
     }
+}
+
+/// Zero-to-100 AI Director: Turns a single natural-language game prompt into a complete,
+/// playable, manually-editable `.lscene` while maximizing stdlib & Vault reuse.
+pub struct AiDirector {
+    pub rbg: ResolveBeforeGenerate,
+}
+
+impl AiDirector {
+    pub fn new(budget_mode: AiBudgetMode) -> Self {
+        Self {
+            rbg: ResolveBeforeGenerate::new(budget_mode),
+        }
+    }
+
+    pub fn build_game_from_prompt(
+        &self,
+        prompt: &str,
+        vault: &mut VaultIndex,
+        provider: Option<&dyn AiProvider>,
+    ) -> ZeroToHundredResult {
+        let lower = prompt.to_lowercase();
+        let is_2d = lower.contains("2d")
+            || lower.contains("platformer")
+            || lower.contains("plataformas")
+            || lower.contains("topdown")
+            || lower.contains("pixel");
+        let is_platformer = lower.contains("platformer") || lower.contains("plataformas");
+        let is_fps = lower.contains("fps") || lower.contains("primera persona") || lower.contains("shooter");
+
+        let mode = if is_2d { SceneMode::D2 } else { SceneMode::D3 };
+        let genre = if is_2d {
+            if is_platformer {
+                "2D Platformer".into()
+            } else {
+                "2D Top-Down Adventure".into()
+            }
+        } else if is_fps {
+            "3D First-Person Action".into()
+        } else {
+            "3D Third-Person Adventure".into()
+        };
+
+        let mut required_caps = Vec::new();
+        match mode {
+            SceneMode::D3 => {
+                required_caps.push(if is_fps {
+                    "first_person".into()
+                } else {
+                    "third_person".into()
+                });
+                required_caps.push("movement_3d".into());
+            }
+            SceneMode::D2 => {
+                required_caps.push(if is_platformer {
+                    "platformer".into()
+                } else {
+                    "top_down".into()
+                });
+                required_caps.push("movement_2d".into());
+            }
+        }
+        required_caps.push("collectible".into());
+        required_caps.push("enemy_ai".into());
+        required_caps.push("mobile_touch".into());
+
+        let title = derive_title(prompt);
+        let spec = GameDesignSpec {
+            title: title.clone(),
+            mode,
+            genre,
+            required_capabilities: required_caps.clone(),
+            art_direction: if lower.contains("cyber") || lower.contains("neon") {
+                "Stylized Neon Sci-Fi".into()
+            } else if lower.contains("desierto") || lower.contains("desert") {
+                "Warm Stylized Desert Ruins".into()
+            } else {
+                "Stylized PBR Adventure".into()
+            },
+            target_mobile: true,
+            target_steam: true,
+        };
+
+        // Resolve every required mechanic through Resolve-Before-Generate
+        let mut outcomes = Vec::new();
+        let mut reused_count = 0usize;
+        let mut total_tokens_used = 0u32;
+        let mut total_tokens_saved = 0u32;
+
+        for cap in &required_caps {
+            let req = GenerationRequest {
+                prompt: format!("{prompt} {cap}"),
+                scene_mode: mode,
+                kind: AssetKind::Script,
+                required_capabilities: vec![cap.clone()],
+            };
+            if let Ok(outcome) = self.rbg.resolve(vault, provider, &req) {
+                match &outcome {
+                    ResolutionOutcome::ReusedStdlib { tokens_saved, .. }
+                    | ResolutionOutcome::ReusedVault { tokens_saved, .. } => {
+                        reused_count += 1;
+                        total_tokens_saved += tokens_saved;
+                    }
+                    ResolutionOutcome::AdaptedAndPromoted { tokens_used, .. }
+                    | ResolutionOutcome::GeneratedAndPromoted { tokens_used, .. } => {
+                        total_tokens_used += tokens_used;
+                    }
+                }
+                outcomes.push(outcome);
+            }
+        }
+
+        // Assemble a rich, playable, 100% manually-editable scene deterministically
+        let seed: u32 = prompt
+            .bytes()
+            .fold(1337u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
+        let mut scene = match mode {
+            SceneMode::D3 => procedural::generate_3d_adventure_scene(&title, seed),
+            SceneMode::D2 => procedural::generate_2d_scene(&title, is_platformer),
+        };
+
+        // Apply prompt-aware atmospheric tinting
+        if lower.contains("cyber") || lower.contains("neon") || lower.contains("espacio") {
+            scene.ambient_color = [0.10, 0.08, 0.22, 1.0];
+        } else if lower.contains("desierto") || lower.contains("desert") || lower.contains("volcan") {
+            scene.ambient_color = [0.24, 0.16, 0.10, 1.0];
+        }
+
+        let reuse_percentage = if required_caps.is_empty() {
+            100.0
+        } else {
+            (reused_count as f32 / required_caps.len() as f32) * 100.0
+        };
+
+        ZeroToHundredResult {
+            spec,
+            scene,
+            outcomes,
+            reuse_percentage,
+            total_tokens_used,
+            total_tokens_saved,
+        }
+    }
+}
+
+fn derive_title(prompt: &str) -> String {
+    let words: Vec<&str> = prompt
+        .split_whitespace()
+        .filter(|w| w.len() > 2)
+        .take(3)
+        .collect();
+    if words.is_empty() {
+        "LuroGeneratedWorld".into()
+    } else {
+        words
+            .into_iter()
+            .map(|w| {
+                let mut c = w.chars();
+                match c.next() {
+                    Some(first) => format!("{}{}", first.to_uppercase(), c.as_str()),
+                    None => String::new(),
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("")
+    }
+}
+
+fn ensure_strict_header(code: &str) -> String {
+    let trimmed = code.trim();
+    if trimmed.starts_with("--!strict") {
+        trimmed.to_string()
+    } else {
+        format!("--!strict\n{trimmed}")
+    }
+}
+
+fn slugify(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(32)
+        .collect::<String>()
+        .trim_matches('_')
+        .to_string()
+}
+
+fn extract_tags(prompt: &str) -> Vec<String> {
+    prompt
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() >= 3)
+        .take(8)
+        .map(ToString::to_string)
+        .collect()
 }
 
 /// Helper to build a normalized manifest for newly generated assets before promoting to Vault.
@@ -243,7 +649,7 @@ mod tests {
         let outcome = rbg
             .resolve(
                 &mut vault,
-                None, // Even with NO AI provider configured, stdlib resolves it!
+                None,
                 &GenerationRequest {
                     prompt: "script para mover personaje en mundo 3d tercera persona".into(),
                     scene_mode: SceneMode::D3,
@@ -258,6 +664,7 @@ mod tests {
             ResolutionOutcome::ReusedStdlib {
                 asset_id: "luro.movement.tps_3d".into(),
                 tokens_used: 0,
+                tokens_saved: 750,
             }
         );
     }
@@ -275,7 +682,6 @@ mod tests {
             required_capabilities: vec!["grappling_hook_3d".into()],
         };
 
-        // First request: does not exist yet -> generate once & promote to Vault.
         let first = rbg
             .resolve(&mut vault, Some(&provider), &req)
             .expect("first generation");
@@ -287,7 +693,6 @@ mod tests {
             }
         ));
 
-        // Second request: now exists in Vault -> 0 tokens, no AI provider even needed!
         let second = rbg
             .resolve(&mut vault, None, &req)
             .expect("second request should hit vault");
@@ -296,7 +701,23 @@ mod tests {
             ResolutionOutcome::ReusedVault {
                 asset_id: "vault.custom.grappling_hook_3d".into(),
                 tokens_used: 0,
+                tokens_saved: 650,
             }
         );
+    }
+
+    #[test]
+    fn zero_to_hundred_director_builds_playable_3d_scene_with_zero_tokens() {
+        let mut vault = VaultIndex::with_stdlib();
+        let director = AiDirector::new(AiBudgetMode::ZeroCostLocal);
+        let result = director.build_game_from_prompt(
+            "Un juego de aventura 3D en ruinas neon con monedas y enemigos",
+            &mut vault,
+            None,
+        );
+        assert_eq!(result.spec.mode, SceneMode::D3);
+        assert!(result.scene.entities.len() >= 10);
+        assert_eq!(result.total_tokens_used, 0);
+        assert!(result.reuse_percentage >= 80.0);
     }
 }

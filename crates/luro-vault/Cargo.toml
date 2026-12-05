@@ -1,6 +1,6 @@
 [package]
 name = "luro-vault"
-description = "Local-first semantic asset and capability store (Luro Vault) for Generate-Once Reuse & Adapt"
+description = "Local-first persistent semantic asset and capability store (BM25 + vector + .lpkg packages)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -10,5 +10,8 @@ repository.workspace = true
 luro-core.workspace = true
 luro-stdlib.workspace = true
 serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+zip.workspace = true

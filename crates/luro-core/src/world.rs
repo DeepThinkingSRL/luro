@@ -92,8 +92,66 @@ impl LuroWorld {
         self.uuid_to_entity.get(&id).copied()
     }
 
+    pub fn despawn_by_uuid(&mut self, id: Uuid) -> bool {
+        if let Some(entity) = self.uuid_to_entity.remove(&id) {
+            let _ = self.ecs.despawn(entity);
+            return true;
+        }
+        false
+    }
+
+    pub fn list_entities(&self) -> Vec<(Uuid, String, Option<Uuid>)> {
+        let mut out = Vec::with_capacity(self.entity_count());
+        for (_e, (stable, name, hierarchy)) in self
+            .ecs
+            .query::<(&StableId, &Name, &Hierarchy)>()
+            .iter()
+        {
+            out.push((stable.0, name.0.clone(), hierarchy.parent));
+        }
+        out.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.cmp(&b.0)));
+        out
+    }
+
     pub fn entity_count(&self) -> usize {
         self.ecs.len() as usize
+    }
+
+    /// Picks the closest visible entity intersecting a world-space ray (for Editor viewport selection).
+    pub fn pick_entity_ray(&self, ray_origin: glam::Vec3, ray_dir: glam::Vec3) -> Option<Uuid> {
+        let dir = ray_dir.normalize_or_zero();
+        if dir.length_squared() < 1e-6 {
+            return None;
+        }
+        let mut best: Option<(f32, Uuid)> = None;
+
+        for (entity, (stable, global)) in self.ecs.query::<(&StableId, &GlobalTransform)>().iter() {
+            let has_visual = self.ecs.get::<&MeshComponent>(entity).is_ok()
+                || self.ecs.get::<&SpriteComponent>(entity).is_ok()
+                || self.ecs.get::<&LightComponent>(entity).is_ok();
+            if !has_visual {
+                continue;
+            }
+            let (scale, _rot, center) = global.0.to_scale_rotation_translation();
+            // Skip giant ground plane unless nothing else is hit closely
+            let max_extent = scale.x.max(scale.y).max(scale.z);
+            let radius = (max_extent * 0.65).clamp(0.45, 3.0);
+
+            let oc = ray_origin - center;
+            let b = oc.dot(dir);
+            let c = oc.dot(oc) - radius * radius;
+            let disc = b * b - c;
+            if disc >= 0.0 {
+                let t = -b - disc.sqrt();
+                if t > 0.05 {
+                    let priority_t = if max_extent > 10.0 { t + 100.0 } else { t };
+                    if best.map(|(bt, _)| priority_t < bt).unwrap_or(true) {
+                        best = Some((priority_t, stable.0));
+                    }
+                }
+            }
+        }
+        best.map(|(_, id)| id)
     }
 
     /// Recomputes `GlobalTransform` matrices respecting parent-child relationships.

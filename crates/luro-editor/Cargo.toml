@@ -1,13 +1,26 @@
 [package]
 name = "luro-editor"
-description = "Native visual 2D/3D editor with gizmos, inspector, Luro Vault and AI Studio"
+description = "Native visual 2D/3D editor (eframe/egui + wgpu viewport + gizmos + Luro Vault + AI Studio)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
+eframe.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
 glam.workspace = true
+luro-ai.workspace = true
+luro-audio.workspace = true
 luro-core.workspace = true
+luro-input.workspace = true
+luro-physics.workspace = true
+luro-render.workspace = true
+luro-runtime.workspace = true
+luro-scripting.workspace = true
+luro-stdlib.workspace = true
+luro-vault.workspace = true
 serde.workspace = true
 uuid.workspace = true
+wgpu.workspace = true

@@ -32,13 +32,41 @@ pub struct SpriteComponent {
     pub flip_y: bool,
 }
 
+fn default_white_color() -> [f32; 4] {
+    [0.82, 0.84, 0.88, 1.0]
+}
+
+fn default_roughness() -> f32 {
+    0.45
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct MeshComponent {
-    /// Either a primitive (`"builtin://cube"`, `"builtin://plane"`, `"builtin://sphere"`)
+    /// Either a primitive (`"builtin://cube"`, `"builtin://plane"`, `"builtin://sphere"`,
+    /// `"builtin://capsule"`, `"builtin://pyramid"`, `"procedural://terrain"`)
     /// or a glTF/GLB asset path (`"assets/models/hero.glb"`).
     pub mesh_uri: String,
     pub material_uri: Option<String>,
+    #[serde(default = "default_white_color")]
+    pub base_color: [f32; 4],
+    #[serde(default)]
+    pub metallic: f32,
+    #[serde(default = "default_roughness")]
+    pub roughness: f32,
     pub cast_shadows: bool,
+}
+
+impl MeshComponent {
+    pub fn primitive(uri: impl Into<String>, base_color: [f32; 4]) -> Self {
+        Self {
+            mesh_uri: uri.into(),
+            material_uri: None,
+            base_color,
+            metallic: 0.1,
+            roughness: 0.45,
+            cast_shadows: true,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -205,23 +233,30 @@ impl SceneDocument {
                 scene.entities.push(sun);
 
                 let mut ground = EntityBlueprint::new("Ground");
+                ground.transform.scale = glam::Vec3::new(24.0, 1.0, 24.0);
                 ground.mesh = Some(MeshComponent {
                     mesh_uri: "builtin://plane".to_string(),
                     material_uri: None,
+                    base_color: [0.24, 0.29, 0.34, 1.0],
+                    metallic: 0.05,
+                    roughness: 0.85,
                     cast_shadows: false,
                 });
                 ground.rigid_body = Some(RigidBodyKind::Static);
                 ground.collider = Some(ColliderShape::Box {
-                    half_extents: [25.0, 0.1, 25.0],
+                    half_extents: [12.0, 0.1, 12.0],
                 });
                 scene.entities.push(ground);
 
                 let mut player = EntityBlueprint::new("Player");
                 player.tag = Some("Player".to_string());
-                player.transform = Transform3D::from_xyz(0.0, 1.0, 0.0);
+                player.transform = Transform3D::from_xyz(0.0, 1.1, 0.0);
                 player.mesh = Some(MeshComponent {
                     mesh_uri: "builtin://capsule".to_string(),
                     material_uri: None,
+                    base_color: [0.22, 0.68, 0.96, 1.0],
+                    metallic: 0.15,
+                    roughness: 0.35,
                     cast_shadows: true,
                 });
                 player.rigid_body = Some(RigidBodyKind::Kinematic);
@@ -232,11 +267,41 @@ impl SceneDocument {
                 player.scripts.push(ScriptAttachment {
                     script_uri: "luro.movement.tps_3d".to_string(),
                     params: BTreeMap::from([
-                        ("walk_speed".to_string(), "5.0".to_string()),
-                        ("jump_force".to_string(), "8.5".to_string()),
+                        ("walk_speed".to_string(), "5.5".to_string()),
+                        ("jump_force".to_string(), "7.5".to_string()),
                     ]),
                 });
                 scene.entities.push(player);
+
+                let mut crate_obj = EntityBlueprint::new("Crate");
+                crate_obj.transform = Transform3D::from_xyz(3.0, 0.5, -2.0);
+                crate_obj.mesh = Some(MeshComponent::primitive(
+                    "builtin://cube",
+                    [0.88, 0.56, 0.24, 1.0],
+                ));
+                crate_obj.rigid_body = Some(RigidBodyKind::Dynamic);
+                crate_obj.collider = Some(ColliderShape::Box {
+                    half_extents: [0.5, 0.5, 0.5],
+                });
+                scene.entities.push(crate_obj);
+
+                let mut orb = EntityBlueprint::new("EnergyCore");
+                orb.tag = Some("Collectible".to_string());
+                orb.transform = Transform3D::from_xyz(-3.0, 1.0, -2.5);
+                orb.transform.scale = glam::Vec3::splat(0.6);
+                orb.mesh = Some(MeshComponent {
+                    mesh_uri: "builtin://sphere".to_string(),
+                    material_uri: None,
+                    base_color: [0.98, 0.82, 0.22, 1.0],
+                    metallic: 0.8,
+                    roughness: 0.2,
+                    cast_shadows: true,
+                });
+                orb.scripts.push(ScriptAttachment {
+                    script_uri: "luro.gameplay.collectible".to_string(),
+                    params: BTreeMap::from([("points".to_string(), "10".to_string())]),
+                });
+                scene.entities.push(orb);
             }
         }
 

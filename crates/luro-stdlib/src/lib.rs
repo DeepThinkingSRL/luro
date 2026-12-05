@@ -1,9 +1,17 @@
 //! Deterministic built-in 2D/3D controllers, cameras, gameplay systems, and procedural generators.
-//! Every capability here executes with **0 AI tokens** and serves as Level 0 of Resolve-Before-Generate.
+//! Every capability here executes natively in Rust with **0 AI tokens** and serves as Level 0
+//! of Luro's Resolve-Before-Generate pipeline.
 
-use luro_core::SceneMode;
+use glam::{Quat, Vec3};
+use luro_core::{
+    ColliderShape, EntityBlueprint, LightComponent, LightKind, LuroWorld, MeshComponent,
+    RigidBodyKind, SceneDocument, SceneMode, ScriptAttachment, ScriptList, SpriteComponent,
+    StableId, Tag, Transform3D,
+};
+use luro_input::InputState;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -42,6 +50,364 @@ pub struct StdlibCapability {
     pub parameters: BTreeMap<String, ParameterSpec>,
 }
 
+/// Live runtime gameplay state for deterministic `luro-stdlib` controllers & systems.
+#[derive(Debug, Default)]
+pub struct StdlibRuntimeState {
+    pub vertical_velocity: HashMap<Uuid, f32>,
+    pub coyote_timers: HashMap<Uuid, f32>,
+    pub score: u32,
+    pub collected_count: u32,
+    pub elapsed: f32,
+    pub events_emitted: Vec<String>,
+}
+
+impl StdlibRuntimeState {
+    pub fn reset(&mut self) {
+        self.vertical_velocity.clear();
+        self.coyote_timers.clear();
+        self.score = 0;
+        self.collected_count = 0;
+        self.elapsed = 0.0;
+        self.events_emitted.clear();
+    }
+
+    /// Executes all built-in `luro.*` behaviors attached to entities in `world` (0 AI tokens!).
+    pub fn tick(&mut self, world: &mut LuroWorld, input: &InputState, dt: f32) {
+        self.elapsed += dt;
+        self.events_emitted.clear();
+
+        let move_x = (input.is_action_pressed("move_right") as i32
+            - input.is_action_pressed("move_left") as i32) as f32;
+        let move_y = (input.is_action_pressed("move_up") as i32
+            - input.is_action_pressed("move_down") as i32) as f32;
+        let jump_pressed = input.is_action_just_pressed("jump") || input.is_action_pressed("jump");
+
+        let mut player_pos: Option<Vec3> = None;
+        let mut collected_uuids: Vec<Uuid> = Vec::new();
+
+        // Snapshot entities with stdlib scripts to mutate cleanly
+        let mut updates: Vec<(Uuid, String, BTreeMap<String, String>)> = Vec::new();
+        for (_e, (stable, scripts)) in world.ecs.query::<(&StableId, &ScriptList)>().iter() {
+            for s in &scripts.0 {
+                if s.script_uri.starts_with("luro.") {
+                    updates.push((stable.0, s.script_uri.clone(), s.params.clone()));
+                }
+            }
+        }
+
+        for (uuid, uri, params) in updates {
+            let Some(entity) = world.entity_by_uuid(uuid) else { continue };
+            match uri.as_str() {
+                "luro.movement.tps_3d" | "luro.movement.fps_3d" => {
+                    let speed = parse_f32(&params, "walk_speed", 5.5);
+                    let jump_force = parse_f32(&params, "jump_force", 7.5);
+                    if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
+                        let dir = Vec3::new(move_x, 0.0, -move_y).normalize_or_zero();
+                        t.position += dir * speed * dt;
+                        if dir.length_squared() > 0.01 {
+                            let target_yaw = dir.x.atan2(dir.z);
+                            t.rotation = Quat::from_rotation_y(target_yaw);
+                        }
+
+                        // Simple responsive ground + jump arc for kinematic player controller
+                        let vy = self.vertical_velocity.entry(uuid).or_insert(0.0);
+                        let grounded = t.position.y <= 1.05;
+                        if grounded && *vy <= 0.0 {
+                            t.position.y = 1.0;
+                            *vy = 0.0;
+                            if jump_pressed {
+                                *vy = jump_force;
+                                self.events_emitted.push("sfx:jump".into());
+                            }
+                        } else {
+                            *vy -= 20.0 * dt;
+                            t.position.y = (t.position.y + *vy * dt).max(1.0);
+                        }
+                        player_pos = Some(t.position);
+                    }
+                }
+                "luro.movement.topdown_2d" => {
+                    let speed = parse_f32(&params, "speed", 5.0);
+                    if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
+                        let dir = Vec3::new(move_x, move_y, 0.0).normalize_or_zero();
+                        t.position += dir * speed * dt;
+                        player_pos = Some(t.position);
+                    }
+                }
+                "luro.movement.platformer_2d" => {
+                    let speed = parse_f32(&params, "move_speed", 6.0);
+                    let jump_force = parse_f32(&params, "jump_force", 9.5);
+                    if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
+                        t.position.x += move_x * speed * dt;
+                        let vy = self.vertical_velocity.entry(uuid).or_insert(0.0);
+                        let coyote = self.coyote_timers.entry(uuid).or_insert(0.0);
+
+                        if t.position.y <= -1.5 && *vy <= 0.0 {
+                            t.position.y = -1.5;
+                            *vy = 0.0;
+                            *coyote = 0.12; // 120ms coyote time
+                        } else {
+                            *coyote = (*coyote - dt).max(0.0);
+                        }
+
+                        if jump_pressed && *coyote > 0.0 {
+                            *vy = jump_force;
+                            *coyote = 0.0;
+                            self.events_emitted.push("sfx:jump".into());
+                        } else if t.position.y > -1.5 || *vy > 0.0 {
+                            *vy -= 24.0 * dt;
+                            t.position.y = (t.position.y + *vy * dt).max(-1.5);
+                        }
+                        player_pos = Some(t.position);
+                    }
+                }
+                "luro.gameplay.collectible" => {
+                    if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
+                        t.rotation = Quat::from_rotation_y(self.elapsed * 2.2);
+                        t.position.y += (self.elapsed * 3.0).sin() * 0.18 * dt;
+                    }
+                }
+                "luro.ai.patrol_enemy" => {
+                    let speed = parse_f32(&params, "patrol_speed", 2.0);
+                    let radius = parse_f32(&params, "patrol_radius", 3.0);
+                    if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
+                        t.position.x += (self.elapsed * speed).cos() * radius * 0.4 * dt;
+                        t.rotation = Quat::from_rotation_y((self.elapsed * speed).sin());
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Collectible pickup detection
+        if let Some(p_pos) = player_pos {
+            for (_e, (stable, transform, tag, scripts)) in world
+                .ecs
+                .query::<(&StableId, &Transform3D, &Tag, &ScriptList)>()
+                .iter()
+            {
+                if tag.0 == "Collectible" && (transform.position - p_pos).length() < 1.35 {
+                    let pts = scripts
+                        .0
+                        .first()
+                        .map(|s| parse_f32(&s.params, "points", 10.0) as u32)
+                        .unwrap_or(10);
+                    self.score += pts;
+                    self.collected_count += 1;
+                    self.events_emitted.push("sfx:coin".into());
+                    collected_uuids.push(stable.0);
+                }
+            }
+        }
+
+        for id in collected_uuids {
+            world.despawn_by_uuid(id);
+        }
+    }
+}
+
+fn parse_f32(params: &BTreeMap<String, String>, key: &str, default: f32) -> f32 {
+    params
+        .get(key)
+        .and_then(|v| v.parse::<f32>().ok())
+        .unwrap_or(default)
+}
+
+/// Deterministic procedural level generators (0 AI tokens!).
+pub mod procedural {
+    use super::*;
+
+    /// Generates a playable 3D adventure arena with procedural terrain, player, collectibles,
+    /// crates, obstacles, and patrolling enemies.
+    pub fn generate_3d_adventure_scene(title: &str, seed: u32) -> SceneDocument {
+        let mut scene = SceneDocument::new(title, SceneMode::D3);
+        let mut rng = seed.max(1);
+        let mut next_f32 = || -> f32 {
+            rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
+            ((rng >> 8) as f32) / ((1u32 << 24) as f32)
+        };
+
+        // Sun light
+        let mut sun = EntityBlueprint::new("SunLight");
+        sun.transform = Transform3D::from_xyz(12.0, 22.0, 10.0);
+        sun.light = Some(LightComponent {
+            kind: LightKind::Directional,
+            color: [1.0, 0.96, 0.88],
+            intensity: 2.3,
+            shadows: true,
+        });
+        scene.entities.push(sun);
+
+        // Procedural terrain ground
+        let mut terrain = EntityBlueprint::new("ProceduralTerrain");
+        terrain.transform.scale = Vec3::new(36.0, 12.0, 36.0);
+        terrain.mesh = Some(MeshComponent {
+            mesh_uri: "procedural://terrain".into(),
+            material_uri: None,
+            base_color: [0.24, 0.38, 0.28, 1.0],
+            metallic: 0.02,
+            roughness: 0.9,
+            cast_shadows: false,
+        });
+        terrain.rigid_body = Some(RigidBodyKind::Static);
+        terrain.collider = Some(ColliderShape::Box {
+            half_extents: [18.0, 0.1, 18.0],
+        });
+        scene.entities.push(terrain);
+
+        // Player
+        let mut player = EntityBlueprint::new("Player");
+        player.tag = Some("Player".into());
+        player.transform = Transform3D::from_xyz(0.0, 1.0, 0.0);
+        player.mesh = Some(MeshComponent::primitive(
+            "builtin://capsule",
+            [0.20, 0.72, 0.98, 1.0],
+        ));
+        player.rigid_body = Some(RigidBodyKind::Kinematic);
+        player.collider = Some(ColliderShape::Capsule {
+            half_height: 0.5,
+            radius: 0.35,
+        });
+        player.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.tps_3d".into(),
+            params: BTreeMap::from([
+                ("walk_speed".into(), "6.0".into()),
+                ("jump_force".into(), "8.0".into()),
+            ]),
+        });
+        scene.entities.push(player);
+
+        // Procedural ruins/pillars
+        for i in 0..6 {
+            let angle = (i as f32 / 6.0) * std::f32::consts::TAU + next_f32() * 0.3;
+            let dist = 5.5 + next_f32() * 5.0;
+            let height = 1.6 + next_f32() * 2.4;
+            let mut pillar = EntityBlueprint::new(format!("Pillar_{}", i + 1));
+            pillar.transform = Transform3D::from_xyz(angle.cos() * dist, height * 0.5, angle.sin() * dist);
+            pillar.transform.scale = Vec3::new(1.1, height, 1.1);
+            pillar.mesh = Some(MeshComponent::primitive(
+                "builtin://cube",
+                [0.52, 0.55, 0.62, 1.0],
+            ));
+            pillar.rigid_body = Some(RigidBodyKind::Static);
+            pillar.collider = Some(ColliderShape::Box {
+                half_extents: [0.55, height * 0.5, 0.55],
+            });
+            scene.entities.push(pillar);
+        }
+
+        // Collectibles
+        for i in 0..5 {
+            let angle = (i as f32 / 5.0) * std::f32::consts::TAU + 0.5;
+            let dist = 3.5 + next_f32() * 3.5;
+            let mut core = EntityBlueprint::new(format!("EnergyCore_{}", i + 1));
+            core.tag = Some("Collectible".into());
+            core.transform = Transform3D::from_xyz(angle.cos() * dist, 1.0, angle.sin() * dist);
+            core.transform.scale = Vec3::splat(0.55);
+            core.mesh = Some(MeshComponent {
+                mesh_uri: "builtin://sphere".into(),
+                material_uri: None,
+                base_color: [1.0, 0.84, 0.22, 1.0],
+                metallic: 0.85,
+                roughness: 0.18,
+                cast_shadows: true,
+            });
+            core.scripts.push(ScriptAttachment {
+                script_uri: "luro.gameplay.collectible".into(),
+                params: BTreeMap::from([("points".into(), "25".into())]),
+            });
+            scene.entities.push(core);
+        }
+
+        // Patrol Enemies
+        for i in 0..2 {
+            let mut enemy = EntityBlueprint::new(format!("Sentinel_{}", i + 1));
+            enemy.tag = Some("Enemy".into());
+            let x = if i == 0 { -4.0 } else { 4.5 };
+            let z = if i == 0 { -4.5 } else { 3.5 };
+            enemy.transform = Transform3D::from_xyz(x, 0.9, z);
+            enemy.mesh = Some(MeshComponent::primitive(
+                "builtin://pyramid",
+                [0.92, 0.26, 0.30, 1.0],
+            ));
+            enemy.scripts.push(ScriptAttachment {
+                script_uri: "luro.ai.patrol_enemy".into(),
+                params: BTreeMap::from([
+                    ("patrol_speed".into(), "1.8".into()),
+                    ("patrol_radius".into(), "2.5".into()),
+                ]),
+            });
+            scene.entities.push(enemy);
+        }
+
+        scene
+    }
+
+    /// Generates a playable 2D platformer or top-down scene using `assets/sprites/player.png` and sprites.
+    pub fn generate_2d_scene(title: &str, is_platformer: bool) -> SceneDocument {
+        let mut scene = SceneDocument::new(title, SceneMode::D2);
+
+        let mut player = EntityBlueprint::new("Player");
+        player.tag = Some("Player".into());
+        player.transform = Transform3D::from_xyz(0.0, if is_platformer { -1.5 } else { 0.0 }, 0.2);
+        player.sprite = Some(SpriteComponent {
+            texture_path: "assets/sprites/player.png".into(),
+            color: [1.0, 1.0, 1.0, 1.0],
+            sorting_layer: 2,
+            flip_x: false,
+            flip_y: false,
+        });
+        player.scripts.push(ScriptAttachment {
+            script_uri: if is_platformer {
+                "luro.movement.platformer_2d".into()
+            } else {
+                "luro.movement.topdown_2d".into()
+            },
+            params: BTreeMap::from([(
+                if is_platformer { "move_speed" } else { "speed" }.into(),
+                "5.5".into(),
+            )]),
+        });
+        scene.entities.push(player);
+
+        // Floor / platforms
+        if is_platformer {
+            let mut floor = EntityBlueprint::new("Ground2D");
+            floor.transform = Transform3D::from_xyz(0.0, -2.4, 0.0);
+            floor.transform.scale = Vec3::new(16.0, 0.8, 1.0);
+            floor.sprite = Some(SpriteComponent {
+                texture_path: String::new(),
+                color: [0.25, 0.42, 0.32, 1.0],
+                sorting_layer: 0,
+                flip_x: false,
+                flip_y: false,
+            });
+            scene.entities.push(floor);
+        }
+
+        for i in 0..4 {
+            let mut coin = EntityBlueprint::new(format!("Coin_{}", i + 1));
+            coin.tag = Some("Collectible".into());
+            coin.transform = Transform3D::from_xyz(-3.0 + i as f32 * 2.0, if is_platformer { -0.4 } else { 1.5 }, 0.1);
+            coin.transform.scale = Vec3::splat(0.5);
+            coin.sprite = Some(SpriteComponent {
+                texture_path: String::new(),
+                color: [1.0, 0.85, 0.2, 1.0],
+                sorting_layer: 1,
+                flip_x: false,
+                flip_y: false,
+            });
+            coin.scripts.push(ScriptAttachment {
+                script_uri: "luro.gameplay.collectible".into(),
+                params: BTreeMap::from([("points".into(), "15".into())]),
+            });
+            scene.entities.push(coin);
+        }
+
+        scene
+    }
+}
+
 /// Returns the deterministic built-in library embedded into every Luro Engine binary.
 pub fn builtin_capabilities() -> Vec<StdlibCapability> {
     vec![
@@ -74,7 +440,7 @@ pub fn builtin_capabilities() -> Vec<StdlibCapability> {
                     "walk_speed".into(),
                     ParameterSpec {
                         param_type: "f32".into(),
-                        default_value: "5.0".into(),
+                        default_value: "5.5".into(),
                         description: "Base walking speed in m/s".into(),
                     },
                 ),
@@ -82,7 +448,7 @@ pub fn builtin_capabilities() -> Vec<StdlibCapability> {
                     "jump_force".into(),
                     ParameterSpec {
                         param_type: "f32".into(),
-                        default_value: "8.5".into(),
+                        default_value: "7.5".into(),
                         description: "Vertical jump impulse".into(),
                     },
                 ),
@@ -108,11 +474,11 @@ pub fn builtin_capabilities() -> Vec<StdlibCapability> {
                 "movimiento".into(),
             ],
             parameters: BTreeMap::from([(
-                "sensitivity".into(),
+                "walk_speed".into(),
                 ParameterSpec {
                     param_type: "f32".into(),
-                    default_value: "0.15".into(),
-                    description: "Look sensitivity".into(),
+                    default_value: "6.0".into(),
+                    description: "FPS walk speed".into(),
                 },
             )]),
         },
@@ -135,14 +501,24 @@ pub fn builtin_capabilities() -> Vec<StdlibCapability> {
                 "jump".into(),
                 "movimiento".into(),
             ],
-            parameters: BTreeMap::from([(
-                "move_speed".into(),
-                ParameterSpec {
-                    param_type: "f32".into(),
-                    default_value: "6.0".into(),
-                    description: "Horizontal speed".into(),
-                },
-            )]),
+            parameters: BTreeMap::from([
+                (
+                    "move_speed".into(),
+                    ParameterSpec {
+                        param_type: "f32".into(),
+                        default_value: "6.0".into(),
+                        description: "Horizontal speed".into(),
+                    },
+                ),
+                (
+                    "jump_force".into(),
+                    ParameterSpec {
+                        param_type: "f32".into(),
+                        default_value: "9.5".into(),
+                        description: "Jump impulse".into(),
+                    },
+                ),
+            ]),
         },
         StdlibCapability {
             id: "luro.movement.topdown_2d".into(),
@@ -166,6 +542,62 @@ pub fn builtin_capabilities() -> Vec<StdlibCapability> {
                     description: "Movement speed".into(),
                 },
             )]),
+        },
+        StdlibCapability {
+            id: "luro.gameplay.collectible".into(),
+            version: "1.0.0".into(),
+            mode: CapabilityMode::Both,
+            summary: "Objeto coleccionable animado (rotación + flotación) con detección de recogida y puntuación.".into(),
+            capabilities: vec!["collectible".into(), "score".into(), "pickup".into()],
+            tags: vec![
+                "moneda".into(),
+                "coin".into(),
+                "collectible".into(),
+                "coleccionable".into(),
+                "item".into(),
+                "puntos".into(),
+            ],
+            parameters: BTreeMap::from([(
+                "points".into(),
+                ParameterSpec {
+                    param_type: "u32".into(),
+                    default_value: "10".into(),
+                    description: "Points awarded on pickup".into(),
+                },
+            )]),
+        },
+        StdlibCapability {
+            id: "luro.ai.patrol_enemy".into(),
+            version: "1.0.0".into(),
+            mode: CapabilityMode::Both,
+            summary: "Enemigo determinista con patrulla cíclica configurable para 2D y 3D.".into(),
+            capabilities: vec!["enemy_ai".into(), "patrol".into(), "fsm".into()],
+            tags: vec![
+                "enemigo".into(),
+                "enemy".into(),
+                "patrulla".into(),
+                "patrol".into(),
+                "ia".into(),
+                "npc".into(),
+            ],
+            parameters: BTreeMap::from([
+                (
+                    "patrol_speed".into(),
+                    ParameterSpec {
+                        param_type: "f32".into(),
+                        default_value: "1.8".into(),
+                        description: "Patrol oscillation speed".into(),
+                    },
+                ),
+                (
+                    "patrol_radius".into(),
+                    ParameterSpec {
+                        param_type: "f32".into(),
+                        default_value: "2.5".into(),
+                        description: "Patrol travel radius".into(),
+                    },
+                ),
+            ]),
         },
         StdlibCapability {
             id: "luro.gameplay.health_damage".into(),
@@ -229,4 +661,33 @@ pub fn builtin_capabilities() -> Vec<StdlibCapability> {
             parameters: BTreeMap::new(),
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use luro_core::Name;
+    use luro_input::{InputMap, InputSource};
+
+    #[test]
+    fn deterministic_tps_3d_moves_player_with_zero_ai() {
+        let doc = procedural::generate_3d_adventure_scene("TestArena", 42);
+        let mut world = LuroWorld::from_scene(&doc);
+        let mut stdlib = StdlibRuntimeState::default();
+        let mut input = InputState::new(InputMap::default_action_map());
+        input.set_source(InputSource::Key("D".into()), true);
+
+        let player_id = world
+            .ecs
+            .query::<(&StableId, &Name)>()
+            .iter()
+            .find(|(_, (_, n))| n.0 == "Player")
+            .map(|(_, (s, _))| s.0)
+            .unwrap();
+
+        stdlib.tick(&mut world, &input, 0.5);
+        let entity = world.entity_by_uuid(player_id).unwrap();
+        let pos = world.ecs.get::<&Transform3D>(entity).unwrap().position;
+        assert!(pos.x > 2.0, "Player should move right along +X, got {}", pos.x);
+    }
 }

@@ -3,9 +3,11 @@
 **/*.rs.bk
 *.pdb
 
-# Luro local cache & vault indexes
+# Luro local cache, builds & vault indexes
 /.luro/
+/dist/
 *.lpak
+*.lpkg
 
 # OS & Editor artifacts
 .DS_Store

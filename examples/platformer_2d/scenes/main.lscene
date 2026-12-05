@@ -1,0 +1,186 @@
+(
+    name: "examples\\platformer_2d",
+    mode: d2,
+    ambient_color: (0.12, 0.13, 0.16, 1.0),
+    entities: [
+        (
+            uuid: "61b4fd46-feae-4f85-9357-48caca9796af",
+            name: "Player",
+            tag: Some("Player"),
+            parent: None,
+            transform: (
+                position: (0.0, -1.5, 0.2),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (1.0, 1.0, 1.0),
+            ),
+            sprite: Some((
+                texture_path: "assets/sprites/player.png",
+                color: (1.0, 1.0, 1.0, 1.0),
+                sorting_layer: 2,
+                flip_x: false,
+                flip_y: false,
+            )),
+            mesh: None,
+            camera: None,
+            light: None,
+            rigid_body: None,
+            collider: None,
+            scripts: [
+                (
+                    script_uri: "luro.movement.platformer_2d",
+                    params: {
+                        "move_speed": "5.5",
+                    },
+                ),
+            ],
+        ),
+        (
+            uuid: "f70031ca-5e4f-479c-adbf-9020fa4c6cd3",
+            name: "Ground2D",
+            tag: None,
+            parent: None,
+            transform: (
+                position: (0.0, -2.4, 0.0),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (16.0, 0.8, 1.0),
+            ),
+            sprite: Some((
+                texture_path: "",
+                color: (0.25, 0.42, 0.32, 1.0),
+                sorting_layer: 0,
+                flip_x: false,
+                flip_y: false,
+            )),
+            mesh: None,
+            camera: None,
+            light: None,
+            rigid_body: None,
+            collider: None,
+            scripts: [],
+        ),
+        (
+            uuid: "2cc74519-262d-49f5-a7ee-8a98d40dece2",
+            name: "Coin_1",
+            tag: Some("Collectible"),
+            parent: None,
+            transform: (
+                position: (-3.0, -0.4, 0.1),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (0.5, 0.5, 0.5),
+            ),
+            sprite: Some((
+                texture_path: "",
+                color: (1.0, 0.85, 0.2, 1.0),
+                sorting_layer: 1,
+                flip_x: false,
+                flip_y: false,
+            )),
+            mesh: None,
+            camera: None,
+            light: None,
+            rigid_body: None,
+            collider: None,
+            scripts: [
+                (
+                    script_uri: "luro.gameplay.collectible",
+                    params: {
+                        "points": "15",
+                    },
+                ),
+            ],
+        ),
+        (
+            uuid: "15698076-00b7-4685-805e-bbcc053ad687",
+            name: "Coin_2",
+            tag: Some("Collectible"),
+            parent: None,
+            transform: (
+                position: (-1.0, -0.4, 0.1),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (0.5, 0.5, 0.5),
+            ),
+            sprite: Some((
+                texture_path: "",
+                color: (1.0, 0.85, 0.2, 1.0),
+                sorting_layer: 1,
+                flip_x: false,
+                flip_y: false,
+            )),
+            mesh: None,
+            camera: None,
+            light: None,
+            rigid_body: None,
+            collider: None,
+            scripts: [
+                (
+                    script_uri: "luro.gameplay.collectible",
+                    params: {
+                        "points": "15",
+                    },
+                ),
+            ],
+        ),
+        (
+            uuid: "8daa66aa-427c-4bf8-864d-acd0f0e92abe",
+            name: "Coin_3",
+            tag: Some("Collectible"),
+            parent: None,
+            transform: (
+                position: (1.0, -0.4, 0.1),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (0.5, 0.5, 0.5),
+            ),
+            sprite: Some((
+                texture_path: "",
+                color: (1.0, 0.85, 0.2, 1.0),
+                sorting_layer: 1,
+                flip_x: false,
+                flip_y: false,
+            )),
+            mesh: None,
+            camera: None,
+            light: None,
+            rigid_body: None,
+            collider: None,
+            scripts: [
+                (
+                    script_uri: "luro.gameplay.collectible",
+                    params: {
+                        "points": "15",
+                    },
+                ),
+            ],
+        ),
+        (
+            uuid: "b6887e26-afc4-49e5-8d28-2ec92a49263b",
+            name: "Coin_4",
+            tag: Some("Collectible"),
+            parent: None,
+            transform: (
+                position: (3.0, -0.4, 0.1),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (0.5, 0.5, 0.5),
+            ),
+            sprite: Some((
+                texture_path: "",
+                color: (1.0, 0.85, 0.2, 1.0),
+                sorting_layer: 1,
+                flip_x: false,
+                flip_y: false,
+            )),
+            mesh: None,
+            camera: None,
+            light: None,
+            rigid_body: None,
+            collider: None,
+            scripts: [
+                (
+                    script_uri: "luro.gameplay.collectible",
+                    params: {
+                        "points": "15",
+                    },
+                ),
+            ],
+        ),
+    ],
+)
