@@ -1,10 +1,10 @@
-// Luro Engine v0.5 AAA Shader Suite:
+// Luro Engine v0.6 Unreal-Class AAA Shader Suite:
 // - Automatic GPU Instancing via Instance Vertex Buffer (locations 4..9)
-// - 3-Cascade Shadow Maps (CSM) using texture_depth_2d_array + PCF Soft Filtering
-// - Physical Procedural Skybox (Rayleigh/Mie scatter, sun disc, night stars)
-// - Stylized PBR + Normal Maps + Hemispheric/Specular IBL + 8 Point Lights + Animated Water
-// - Additive 3D Particles VFX + Debug Grid, Interactive Gizmos & Sims Placement Ring
-// - Real Depth-Buffer Screen-Space Ambient Occlusion (SSAO) + HDR Bloom + ACES Filmic Composite
+// - 3-Cascade 2048px Shadow Maps (CSM) + 12-tap Rotated Poisson PCF Soft Shadows
+// - True 3D World-Space Procedural Skybox (Rayleigh/Mie scatter + Volumetric FBM Clouds + Night Stars)
+// - Physically Based Rendering (Cook-Torrance GGX + Smith-GGX + Schlick Fresnel + Roughness IBL)
+// - 16 Dynamic Point Lights + Stylized Animated Water + Additive 3D Particles VFX
+// - 12-tap Rotated Depth-Buffer SSAO + HDR Bloom + FXAA Anti-Aliasing + ACES Filmic Composite
 
 struct PointLight {
     pos_radius: vec4<f32>,      // xyz = world position, w = radius
@@ -13,6 +13,7 @@ struct PointLight {
 
 struct FrameUniforms {
     view_proj: mat4x4<f32>,
+    inv_view_proj: mat4x4<f32>,
     light_view_proj_0: mat4x4<f32>,
     light_view_proj_1: mat4x4<f32>,
     light_view_proj_2: mat4x4<f32>,
@@ -63,8 +64,44 @@ struct InstanceIn {
     @location(9) material_flags: vec4<f32>,
 };
 
+const PI: f32 = 3.14159265359;
+
 fn build_model_matrix(inst: InstanceIn) -> mat4x4<f32> {
     return mat4x4<f32>(inst.model_c0, inst.model_c1, inst.model_c2, inst.model_c3);
+}
+
+fn ign_noise(pixel: vec2<f32>) -> f32 {
+    return fract(52.9829189 * fract(dot(pixel, vec2<f32>(0.06711056, 0.00583715))));
+}
+
+fn hash21(p: vec2<f32>) -> f32 {
+    let p3 = fract(vec3<f32>(p.x, p.y, p.x) * 0.1031);
+    let d = dot(p3, p3.yzx + vec3<f32>(33.33));
+    return fract((p3.x + p3.y) * d);
+}
+
+fn noise2d(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    let f = fract(p);
+    let u = f * f * (3.0 - 2.0 * f);
+    let a = hash21(i);
+    let b = hash21(i + vec2<f32>(1.0, 0.0));
+    let c = hash21(i + vec2<f32>(0.0, 1.0));
+    let d = hash21(i + vec2<f32>(1.0, 1.0));
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn fbm_clouds(p_in: vec2<f32>) -> f32 {
+    var p = p_in;
+    var val = 0.0;
+    var amp = 0.52;
+    let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+    for (var i = 0; i < 4; i++) {
+        val += amp * noise2d(p);
+        p = rot * p * 2.04 + vec2<f32>(17.3, 9.2);
+        amp *= 0.5;
+    }
+    return val;
 }
 
 // ============================================================================
@@ -86,12 +123,12 @@ fn vs_shadow(in: ShadowIn, inst: InstanceIn) -> @builtin(position) vec4<f32> {
 }
 
 // ============================================================================
-// PASS 1A: Physical Procedural Skybox + Sun Scattering + Night Stars
+// PASS 1A: True 3D Physical Skybox + Volumetric FBM Clouds + Sun + Stars
 // ============================================================================
 
 struct SkyOut {
     @builtin(position) clip_position: vec4<f32>,
-    @location(0) uv: vec2<f32>,
+    @location(0) ndc: vec2<f32>,
 };
 
 @vertex
@@ -104,73 +141,93 @@ fn vs_sky(@builtin(vertex_index) idx: u32) -> SkyOut {
     var out: SkyOut;
     let p = pos[idx];
     out.clip_position = vec4<f32>(p, 0.9999, 1.0);
-    out.uv = vec2<f32>(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
+    out.ndc = p;
     return out;
 }
 
-fn sample_sky_ibl(dir: vec3<f32>) -> vec3<f32> {
+fn evaluate_sky_radiance(dir: vec3<f32>, include_clouds: bool) -> vec3<f32> {
     let horizon = frame.fog_params.rgb;
     let zenith = frame.sky_params.rgb;
-    let ground = frame.ambient_color.rgb * 0.65 + vec3<f32>(0.04, 0.05, 0.06);
     let sun_dir = normalize(-frame.light_dir.xyz);
+    let ground_base = frame.ambient_color.rgb * 0.52 + vec3<f32>(0.03, 0.04, 0.055);
+    let night_factor = clamp(1.0 - (zenith.r + zenith.g + zenith.b) * 1.45, 0.0, 1.0);
 
     if (dir.y >= 0.0) {
-        let elev = pow(clamp(dir.y, 0.0, 1.0), 0.58);
+        let elev = pow(clamp(dir.y, 0.0, 1.0), 0.52);
         var sky = mix(horizon, zenith, elev);
-        let sun_cos = max(dot(dir, sun_dir), 0.0);
-        let mie = pow(sun_cos, 10.0) * 0.38 + pow(sun_cos, 140.0) * 1.85;
-        sky += frame.light_color.rgb * mie * 0.62;
+
+        // Warm atmospheric horizon band + Rayleigh scattering
+        let horizon_band = exp(-dir.y * 5.8);
+        let sun_dot = max(dot(dir, sun_dir), 0.0);
+        let sunset_warm = frame.light_color.rgb * (0.20 + 0.45 * pow(sun_dot, 3.0)) * horizon_band;
+        sky += sunset_warm * (1.0 - night_factor * 0.65);
+
+        // Mie forward-scattering solar corona + crisp solar disc
+        let mie_halo = pow(sun_dot, 12.0) * 0.36 + pow(sun_dot, 96.0) * 1.15;
+        let sun_disc = smoothstep(0.9982, 0.9995, sun_dot) * 5.5;
+        sky += frame.light_color.rgb * (mie_halo * 0.55 + sun_disc * (1.0 - night_factor * 0.85));
+
+        // 3D Procedural Volumetric Clouds projected on the upper sky dome
+        if (include_clouds && dir.y > 0.025) {
+            let t = frame.sky_params.w;
+            let cloud_uv = dir.xz / (dir.y + 0.16) * 0.58 + vec2<f32>(t * 0.0085, t * 0.0035);
+            let n1 = fbm_clouds(cloud_uv);
+            let n2 = fbm_clouds(cloud_uv * 2.1 - vec2<f32>(t * 0.005, 0.0));
+            let density = smoothstep(0.47, 0.78, n1 * 0.75 + n2 * 0.25);
+            let horizon_fade = smoothstep(0.025, 0.24, dir.y);
+            let cloud_alpha = density * horizon_fade * 0.72;
+
+            // Sunlit cloud top + cool sky-tinted cloud shadow underside
+            let light_sample = fbm_clouds(cloud_uv + sun_dir.xz * 0.09);
+            let self_shadow = clamp(1.0 - (light_sample - n1) * 2.2, 0.32, 1.0);
+            let silver_lining = pow(sun_dot, 6.0) * 0.65;
+            let cloud_lit = mix(horizon * 0.68, frame.light_color.rgb * 1.12 + vec3<f32>(0.22), self_shadow);
+            let cloud_col = cloud_lit * (1.0 - night_factor * 0.78) + frame.light_color.rgb * silver_lining * (1.0 - night_factor);
+            sky = mix(sky, cloud_col, cloud_alpha);
+        }
+
+        // Crisp 3D starfield at night
+        if (include_clouds && night_factor > 0.12 && dir.y > 0.05) {
+            let star_grid = floor(vec2<f32>(atan2(dir.z, dir.x) * 42.0, asin(clamp(dir.y, -1.0, 1.0)) * 84.0));
+            let h = hash21(star_grid);
+            if (h > 0.991) {
+                let twinkle = 0.55 + 0.45 * sin(frame.sky_params.w * 2.8 + h * 120.0);
+                sky += vec3<f32>(0.84, 0.91, 1.0) * night_factor * elev * twinkle * 1.4;
+            }
+        }
         return sky;
     } else {
-        let below = clamp(-dir.y * 2.2, 0.0, 1.0);
-        return mix(horizon * 0.72, ground, below);
+        let below = clamp(-dir.y * 2.6, 0.0, 1.0);
+        return mix(horizon * 0.76, ground_base, below);
     }
+}
+
+fn sample_sky_ibl(dir: vec3<f32>, roughness: f32) -> vec3<f32> {
+    let crisp = evaluate_sky_radiance(dir, false);
+    let hemi_up = frame.sky_params.rgb * 0.65 + frame.fog_params.rgb * 0.35;
+    let hemi_down = frame.ambient_color.rgb * 0.60 + vec3<f32>(0.04, 0.05, 0.06);
+    let diffuse_env = mix(hemi_down, hemi_up, clamp(dir.y * 0.5 + 0.5, 0.0, 1.0));
+    return mix(crisp, diffuse_env, clamp(roughness * roughness * 0.85, 0.0, 0.92));
 }
 
 @fragment
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
-    let t = clamp(in.uv.y, 0.0, 1.0);
-    let horizon = frame.fog_params.rgb;
-    let zenith = frame.sky_params.rgb;
-    let ground_haze = horizon * 0.48;
+    // True 3D camera ray reconstruction via inverse view-projection
+    let world_far = frame.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
+    let world_pos = world_far.xyz / max(abs(world_far.w), 1e-5) * sign(world_far.w);
+    let ray_dir = normalize(world_pos - frame.camera_pos.xyz);
 
-    let elev = (t - 0.44) / 0.56;
-    let az = (in.uv.x - 0.5) * 2.2;
-    let approx_dir = normalize(vec3<f32>(az, elev, -1.0));
-    let sun_dir = normalize(-frame.light_dir.xyz);
-
-    var col: vec3<f32>;
-    if (t > 0.44) {
-        let sky_t = pow(clamp(elev, 0.0, 1.0), 0.68);
-        col = mix(horizon, zenith, sky_t);
-
-        let horizon_glow = exp(-abs(elev) * 4.2) * 0.22;
-        col += frame.light_color.rgb * horizon_glow * 0.45;
-
-        let sun_uv = vec2<f32>(clamp(0.5 + sun_dir.x * 0.42, 0.12, 0.88), clamp(0.50 + sun_dir.y * 0.42, 0.50, 0.92));
-        let d = length(in.uv - sun_uv);
-        let sun_glow = exp(-d * 6.5) * 0.55 + exp(-d * 42.0) * 1.9;
-        col += frame.light_color.rgb * sun_glow * 0.58;
-
-        let night_factor = clamp(1.0 - (zenith.r + zenith.g + zenith.b) * 1.6, 0.0, 1.0);
-        if (night_factor > 0.15) {
-            let cell = floor(in.uv * vec2<f32>(220.0, 120.0));
-            let h = fract(sin(dot(cell, vec2<f32>(127.1, 311.7))) * 43758.5453);
-            if (h > 0.992) {
-                let twinkle = 0.55 + 0.45 * sin(frame.sky_params.w * 3.0 + h * 100.0);
-                col += vec3<f32>(0.85, 0.92, 1.0) * night_factor * sky_t * twinkle * 1.25;
-            }
-        }
-        col += vec3<f32>(0.02, 0.04, 0.07) * max(approx_dir.y, 0.0) * (1.0 - night_factor);
-    } else {
-        let low_t = clamp(t / 0.44, 0.0, 1.0);
-        col = mix(ground_haze, horizon, low_t);
+    // 2D Orthographic mode falls back to a sleek studio slate gradient
+    if (frame.fog_params.w < 0.00001) {
+        let t = clamp(in.ndc.y * 0.5 + 0.5, 0.0, 1.0);
+        let col = mix(frame.sky_params.rgb, frame.fog_params.rgb, t);
+        return vec4<f32>(col, 1.0);
     }
-    return vec4<f32>(col, 1.0);
+    return vec4<f32>(evaluate_sky_radiance(ray_dir, true), 1.0);
 }
 
 // ============================================================================
-// PASS 1B: Instanced PBR Lit Mesh + 3-Cascade PCF Shadows + IBL + Point Lights + Water
+// PASS 1B: Instanced Cook-Torrance GGX PBR + 3-Cascade Poisson PCF + IBL + Water
 // ============================================================================
 
 struct MeshVertexIn {
@@ -198,7 +255,7 @@ fn vs_mesh(in: MeshVertexIn, inst: InstanceIn) -> MeshVertexOut {
     let surface_mode = inst.material_flags.w;
     if (surface_mode > 2.5) {
         let t = frame.sky_params.w;
-        local_pos.y += sin(local_pos.x * 16.0 + t * 2.2) * 0.015 + cos(local_pos.z * 14.0 - t * 1.8) * 0.015;
+        local_pos.y += sin(local_pos.x * 16.0 + t * 2.1) * 0.014 + cos(local_pos.z * 14.0 - t * 1.7) * 0.014;
     }
     let world = model * vec4<f32>(local_pos, 1.0);
     out.clip_position = frame.view_proj * world;
@@ -227,33 +284,112 @@ fn perturb_normal(n: vec3<f32>, world_pos: vec3<f32>, uv: vec2<f32>, map_n: vec3
     return normalize(tbn_t * map_n.x + tbn_b * map_n.y + n * map_n.z);
 }
 
-fn sample_cascade_pcf(world_pos: vec3<f32>, normal: vec3<f32>, layer: i32, lvp: mat4x4<f32>, bias: f32) -> vec2<f32> {
-    let biased_pos = world_pos + normal * (0.045 + f32(layer) * 0.035);
+fn distribution_ggx(n: vec3<f32>, h: vec3<f32>, roughness: f32) -> f32 {
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let ndoth = max(dot(n, h), 0.0);
+    let ndoth2 = ndoth * ndoth;
+    let denom = ndoth2 * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * denom * denom, 1e-5);
+}
+
+fn geometry_schlick_ggx(ndotv: f32, roughness: f32) -> f32 {
+    let r = roughness + 1.0;
+    let k = (r * r) / 8.0;
+    return ndotv / max(ndotv * (1.0 - k) + k, 1e-5);
+}
+
+fn geometry_smith(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32) -> f32 {
+    let ndotv = max(dot(n, v), 0.0);
+    let ndotl = max(dot(n, l), 0.0);
+    return geometry_schlick_ggx(ndotv, roughness) * geometry_schlick_ggx(ndotl, roughness);
+}
+
+fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
+    return f0 + (vec3<f32>(1.0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
+}
+
+fn fresnel_schlick_roughness(cos_theta: f32, f0: vec3<f32>, roughness: f32) -> vec3<f32> {
+    return f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
+}
+
+fn evaluate_pbr_light(
+    albedo: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    l: vec3<f32>,
+    radiance: vec3<f32>,
+    metallic: f32,
+    roughness: f32,
+    f0: vec3<f32>,
+) -> vec3<f32> {
+    let ndotl = max(dot(n, l), 0.0);
+    if (ndotl <= 0.0001) {
+        return vec3<f32>(0.0);
+    }
+    let h = normalize(v + l);
+    let ndf = distribution_ggx(n, h, roughness);
+    let g = geometry_smith(n, v, l, roughness);
+    let f = fresnel_schlick(max(dot(h, v), 0.0), f0);
+
+    let ndotv = max(dot(n, v), 0.001);
+    let spec = (ndf * g * f) / max(4.0 * ndotv * ndotl, 0.001);
+    let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
+    return (kd * albedo / PI + spec) * radiance * ndotl;
+}
+
+fn sample_cascade_pcf(
+    world_pos: vec3<f32>,
+    normal: vec3<f32>,
+    layer: i32,
+    lvp: mat4x4<f32>,
+    bias: f32,
+    angle: f32,
+) -> vec2<f32> {
+    let biased_pos = world_pos + normal * (0.032 + f32(layer) * 0.028);
     let light_clip = lvp * vec4<f32>(biased_pos, 1.0);
     let proj = light_clip.xyz / max(light_clip.w, 1e-5);
     let uv = vec2<f32>(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
 
-    let inside = uv.x >= 0.02 && uv.x <= 0.98 && uv.y >= 0.02 && uv.y <= 0.98 && proj.z >= 0.0 && proj.z <= 1.0;
-    let texel = 1.0 / 1024.0;
+    let inside = uv.x >= 0.015 && uv.x <= 0.985 && uv.y >= 0.015 && uv.y <= 0.985 && proj.z >= 0.0 && proj.z <= 1.0;
+    let texel = (1.65 + f32(layer) * 0.45) / 2048.0;
     let depth = proj.z - bias;
+    let cs = cos(angle);
+    let sn = sin(angle);
+
+    let poisson = array<vec2<f32>, 12>(
+        vec2<f32>(-0.326, -0.406),
+        vec2<f32>(-0.840, -0.074),
+        vec2<f32>(-0.696,  0.457),
+        vec2<f32>(-0.203,  0.621),
+        vec2<f32>( 0.962, -0.195),
+        vec2<f32>( 0.473, -0.480),
+        vec2<f32>( 0.519,  0.767),
+        vec2<f32>( 0.185, -0.893),
+        vec2<f32>( 0.507,  0.064),
+        vec2<f32>( 0.896,  0.412),
+        vec2<f32>(-0.322, -0.933),
+        vec2<f32>(-0.792, -0.598),
+    );
+
     var vis = 0.0;
-    for (var y = -1; y <= 1; y++) {
-        for (var x = -1; x <= 1; x++) {
-            let off = vec2<f32>(f32(x), f32(y)) * texel * 1.35;
-            vis += textureSampleCompare(shadow_map, shadow_sampler, clamp(uv + off, vec2<f32>(0.0), vec2<f32>(1.0)), layer, depth);
-        }
+    for (var i = 0; i < 12; i++) {
+        let p = poisson[i];
+        let rot = vec2<f32>(p.x * cs - p.y * sn, p.x * sn + p.y * cs) * texel;
+        vis += textureSampleCompare(shadow_map, shadow_sampler, clamp(uv + rot, vec2<f32>(0.0), vec2<f32>(1.0)), layer, depth);
     }
-    return vec2<f32>(vis / 9.0, select(0.0, 1.0, inside));
+    return vec2<f32>(vis / 12.0, select(0.0, 1.0, inside));
 }
 
 // Returns vec2(visibility, selected_cascade_index 0..2)
-fn sample_csm_shadow(world_pos: vec3<f32>, normal: vec3<f32>) -> vec2<f32> {
+fn sample_csm_shadow(world_pos: vec3<f32>, normal: vec3<f32>, pixel: vec2<f32>) -> vec2<f32> {
     if (frame.render_flags.w < 0.5) {
         return vec2<f32>(1.0, 0.0);
     }
-    let c0 = sample_cascade_pcf(world_pos, normal, 0, frame.light_view_proj_0, 0.0009);
-    let c1 = sample_cascade_pcf(world_pos, normal, 1, frame.light_view_proj_1, 0.0014);
-    let c2 = sample_cascade_pcf(world_pos, normal, 2, frame.light_view_proj_2, 0.0022);
+    let angle = ign_noise(pixel) * 6.2831853;
+    let c0 = sample_cascade_pcf(world_pos, normal, 0, frame.light_view_proj_0, 0.00055, angle);
+    let c1 = sample_cascade_pcf(world_pos, normal, 1, frame.light_view_proj_1, 0.00095, angle);
+    let c2 = sample_cascade_pcf(world_pos, normal, 2, frame.light_view_proj_2, 0.0016, angle);
 
     if (c0.y > 0.5) {
         return vec2<f32>(c0.x, 0.0);
@@ -281,7 +417,7 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
     let debug_mode = i32(frame.render_flags.y + 0.5);
 
     let geom_n = normalize(in.world_normal);
-    let n = perturb_normal(geom_n, in.world_pos, in.uv, mix(vec3<f32>(0.0, 0.0, 1.0), map_sample, 0.55));
+    let n = perturb_normal(geom_n, in.world_pos, in.uv, mix(vec3<f32>(0.0, 0.0, 1.0), map_sample, 0.62));
     let v = normalize(frame.camera_pos.xyz - in.world_pos);
     let l = normalize(-frame.light_dir.xyz);
 
@@ -298,23 +434,24 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
     if (surface_mode > 0.5 && surface_mode < 1.5) {
         final_rgb = albedo.rgb;
     } else if (surface_mode > 2.5) {
+        // Stylized AAA Animated Water with 3D Skybox + Cloud Reflections & Specular Sun Glint
         let t = frame.sky_params.w;
-        let wave_x = cos(in.world_pos.x * 1.8 + t * 2.1) * 0.08 + sin(in.world_pos.z * 2.4 - t * 1.7) * 0.06;
-        let wave_z = sin(in.world_pos.z * 1.9 + t * 1.9) * 0.08;
-        let wn = normalize(vec3<f32>(wave_x, 1.0, wave_z));
-        let fresnel = pow(1.0 - clamp(dot(wn, v), 0.0, 1.0), 3.2);
-        let refl_col = sample_sky_ibl(reflect(-v, wn));
+        let wx = cos(in.world_pos.x * 1.9 + t * 2.1) * 0.065 + sin(in.world_pos.z * 2.7 - t * 1.6) * 0.045;
+        let wz = sin(in.world_pos.z * 2.1 + t * 1.8) * 0.065 + cos(in.world_pos.x * 3.1 + t * 1.3) * 0.035;
+        let wn = normalize(vec3<f32>(wx, 1.0, wz));
+        let fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(wn, v), 0.0, 1.0), 4.0);
+        let refl_col = evaluate_sky_radiance(reflect(-v, wn), true);
         let h = normalize(l + v);
-        let glint = pow(max(dot(wn, h), 0.0), 96.0) * 2.6;
-        let deep = vec3<f32>(0.04, 0.24, 0.38);
-        let shallow = vec3<f32>(0.10, 0.56, 0.68);
-        let foam = smoothstep(0.65, 0.92, sin(in.world_pos.x * 3.0 + t) * cos(in.world_pos.z * 3.0 - t * 0.8) * 0.5 + 0.5) * 0.22;
-        final_rgb = mix(mix(deep, shallow, 0.45), refl_col * 1.08, fresnel * 0.78)
+        let glint = pow(max(dot(wn, h), 0.0), 180.0) * 3.4;
+        let deep = vec3<f32>(0.025, 0.16, 0.28);
+        let shallow = vec3<f32>(0.06, 0.44, 0.56);
+        let foam = smoothstep(0.68, 0.94, sin(in.world_pos.x * 2.8 + t) * cos(in.world_pos.z * 2.8 - t * 0.8) * 0.5 + 0.5) * 0.16;
+        final_rgb = mix(mix(deep, shallow, 0.45), refl_col * 1.06, clamp(fresnel * 0.88, 0.08, 0.92))
             + frame.light_color.rgb * glint
             + vec3<f32>(foam);
-        out_alpha = 0.86;
+        out_alpha = 0.88;
     } else {
-        let csm = sample_csm_shadow(in.world_pos, geom_n);
+        let csm = sample_csm_shadow(in.world_pos, geom_n, in.clip_position.xy);
         let shadow = csm.x;
         let cascade_id = csm.y;
         if (debug_mode == 3) {
@@ -332,27 +469,14 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
 
         let metallic = clamp(in.material_flags.x, 0.0, 1.0);
         let roughness = clamp(in.material_flags.y, 0.05, 1.0);
-
-        let hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-        let sky_gi = mix(vec3<f32>(0.24, 0.32, 0.46), frame.sky_params.rgb * 0.95 + vec3<f32>(0.14), 0.68);
-        let ground_gi = frame.ambient_color.rgb * 0.75 + vec3<f32>(0.06, 0.07, 0.09);
-        let ambient = mix(ground_gi, sky_gi, hemi);
-
         let f0 = mix(vec3<f32>(0.04), albedo.rgb, metallic);
-        let ndotv = clamp(dot(n, v), 0.0, 1.0);
-        let fresnel_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 4.0);
-        let ibl_spec = sample_sky_ibl(reflect(-v, n)) * fresnel_ibl * (1.0 - roughness * 0.78) * 0.55;
+        let ndotv = max(dot(n, v), 0.001);
 
-        let h = normalize(l + v);
-        let ndotl = max(dot(n, l), 0.0);
-        let diffuse = albedo.rgb * (1.0 - metallic * 0.65) * frame.light_color.rgb * frame.light_color.w * ndotl * shadow;
+        // 1. Directional Sun (Cook-Torrance GGX + CSM Soft Shadows)
+        let sun_radiance = frame.light_color.rgb * frame.light_color.w * 1.45;
+        let sun_direct = evaluate_pbr_light(albedo.rgb, n, v, l, sun_radiance, metallic, roughness, f0) * shadow;
 
-        let shininess = mix(160.0, 10.0, roughness * roughness);
-        let spec_strength = mix(0.24, 1.0, metallic);
-        let spec = pow(max(dot(n, h), 0.0), shininess) * spec_strength * shadow;
-        let spec_tint = mix(vec3<f32>(1.0), albedo.rgb, metallic);
-        let specular = spec_tint * frame.light_color.rgb * spec * (0.35 + 0.65 * ndotl);
-
+        // 2. Up to 16 Dynamic Point Lights (Cook-Torrance GGX + smooth inverse-square windowing)
         var point_contrib = vec3<f32>(0.0);
         let pl_count = min(i32(frame.render_flags.x + 0.5), 16);
         for (var i = 0; i < pl_count; i++) {
@@ -361,37 +485,55 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
             let dist = length(to_light);
             let radius = max(pl.pos_radius.w, 0.1);
             if (dist < radius) {
-                let atten = pow(clamp(1.0 - dist / radius, 0.0, 1.0), 2.0);
+                let norm_d = clamp(1.0 - pow(dist / radius, 2.0), 0.0, 1.0);
+                let atten = (norm_d * norm_d) / (1.0 + dist * dist * 0.18);
                 let pl_dir = to_light / max(dist, 1e-4);
-                let pl_ndotl = max(dot(n, pl_dir), 0.0);
-                let pl_h = normalize(pl_dir + v);
-                let pl_spec = pow(max(dot(n, pl_h), 0.0), shininess * 0.5) * 0.45;
-                point_contrib += (albedo.rgb * pl_ndotl + spec_tint * pl_spec) * pl.color_intensity.rgb * pl.color_intensity.w * atten;
+                let pl_rad = pl.color_intensity.rgb * pl.color_intensity.w * 2.2 * atten;
+                point_contrib += evaluate_pbr_light(albedo.rgb, n, v, pl_dir, pl_rad, metallic, roughness, f0);
             }
         }
 
-        let rim = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 3.0) * 0.16 * frame.fog_params.rgb;
-        let ao = clamp(0.72 + 0.28 * clamp(in.world_pos.y * 0.65, 0.0, 1.0), 0.72, 1.0);
+        // 3. Hemisphere Sky GI + Split-Sum Approximate Specular IBL
+        let f_ibl = fresnel_schlick_roughness(ndotv, f0, roughness);
+        let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
+        let hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+        let sky_gi = mix(vec3<f32>(0.22, 0.30, 0.44), frame.sky_params.rgb * 0.85 + frame.fog_params.rgb * 0.30, 0.72);
+        let ground_gi = frame.ambient_color.rgb * 0.70 + vec3<f32>(0.055, 0.062, 0.075);
+        let irradiance = mix(ground_gi, sky_gi, hemi);
+        let diffuse_ibl = kd_ibl * albedo.rgb * irradiance * 1.15;
 
-        final_rgb = (albedo.rgb * ambient + diffuse) * ao + specular + ibl_spec * ao + point_contrib + rim;
+        let refl_dir = reflect(-v, n);
+        let prefiltered = sample_sky_ibl(refl_dir, roughness);
+        let spec_ibl = prefiltered * f_ibl * (1.0 - roughness * 0.68) * 0.72;
+
+        // Subtle height-based contact AO + grazing atmosphere rim
+        let height_ao = clamp(0.76 + 0.24 * clamp(in.world_pos.y * 0.55, 0.0, 1.0), 0.76, 1.0);
+        let rim = pow(1.0 - ndotv, 3.6) * 0.11 * frame.fog_params.rgb * (1.0 - roughness * 0.5);
+
+        final_rgb = (diffuse_ibl + spec_ibl) * height_ao + sun_direct + point_contrib + rim;
 
         if (surface_mode > 1.5 && surface_mode < 2.5) {
-            let pulse = 0.85 + 0.18 * sin(frame.sky_params.w * 3.5);
-            final_rgb += albedo.rgb * 1.45 * pulse;
+            let pulse = 0.88 + 0.15 * sin(frame.sky_params.w * 3.2);
+            final_rgb += albedo.rgb * 1.55 * pulse;
         }
 
+        // Exponential Height-Aware Atmospheric Fog + Sun In-Scattering
         let fog_density = frame.fog_params.w;
         if (fog_density > 0.0001) {
             let dist = length(frame.camera_pos.xyz - in.world_pos);
-            let fog_factor = 1.0 - exp(-pow(dist * fog_density, 1.65));
-            final_rgb = mix(final_rgb, frame.fog_params.rgb, clamp(fog_factor, 0.0, 0.90));
+            let height_damp = exp(-max(in.world_pos.y, 0.0) * 0.045);
+            let fog_factor = 1.0 - exp(-pow(dist * fog_density * (0.65 + 0.35 * height_damp), 1.55));
+            let sun_scatter = pow(max(dot(-v, l), 0.0), 6.0) * 0.32;
+            let fog_col = frame.fog_params.rgb + frame.light_color.rgb * sun_scatter;
+            final_rgb = mix(final_rgb, fog_col, clamp(fog_factor, 0.0, 0.88));
         }
     }
 
+    // Crisp Unreal-5 Orange-Gold Fresnel Selection Highlight
     if (selected > 0.5) {
-        let rim = pow(1.0 - clamp(abs(dot(geom_n, v)), 0.0, 1.0), 1.7);
-        let pulse = 0.80 + 0.20 * sin(frame.sky_params.w * 6.0);
-        final_rgb = mix(final_rgb, vec3<f32>(1.4, 1.1, 0.28), (0.14 + 0.55 * rim) * pulse);
+        let rim = pow(1.0 - clamp(abs(dot(geom_n, v)), 0.0, 1.0), 2.1);
+        let pulse = 0.86 + 0.14 * sin(frame.sky_params.w * 5.0);
+        final_rgb = mix(final_rgb, vec3<f32>(1.35, 0.72, 0.14), (0.10 + 0.68 * rim) * pulse);
     }
 
     return vec4<f32>(final_rgb, out_alpha);
@@ -458,7 +600,7 @@ fn fs_line(in: LineVertexOut) -> @location(0) vec4<f32> {
 }
 
 // ============================================================================
-// PASS 2 & 3: HDR Post-Processing (Bloom + Depth-Buffer SSAO + ACES Composite)
+// PASS 2 & 3: HDR Post-Processing (Bloom + Rotated SSAO + FXAA + ACES Filmic)
 // ============================================================================
 
 @group(0) @binding(0)
@@ -496,14 +638,17 @@ fn vs_post(@builtin(vertex_index) idx: u32) -> PostOut {
 fn fs_bloom_extract(in: PostOut) -> @location(0) vec4<f32> {
     let hdr = textureSample(post_tex_a, post_sampler, in.uv).rgb;
     let luma = dot(hdr, vec3<f32>(0.2126, 0.7152, 0.0722));
-    let bright = max(luma - 0.92, 0.0) / max(luma, 0.001);
-    return vec4<f32>(hdr * bright, 1.0);
+    // Soft knee bloom threshold for crisp highlights without washing out the scene
+    let knee = 0.25;
+    let soft = clamp(luma - 1.05 + knee, 0.0, 2.0 * knee);
+    let contrib = max(luma - 1.05, (soft * soft) / (4.0 * knee + 1e-5)) / max(luma, 0.001);
+    return vec4<f32>(hdr * contrib, 1.0);
 }
 
 @fragment
 fn fs_bloom_blur_h(in: PostOut) -> @location(0) vec4<f32> {
     let dims = vec2<f32>(textureDimensions(post_tex_a));
-    let step = vec2<f32>(1.6 / max(dims.x, 1.0), 0.0);
+    let step = vec2<f32>(1.8 / max(dims.x, 1.0), 0.0);
     var sum = textureSample(post_tex_a, post_sampler, in.uv).rgb * 0.227;
     sum += textureSample(post_tex_a, post_sampler, in.uv + step * 1.0).rgb * 0.194;
     sum += textureSample(post_tex_a, post_sampler, in.uv - step * 1.0).rgb * 0.194;
@@ -517,7 +662,7 @@ fn fs_bloom_blur_h(in: PostOut) -> @location(0) vec4<f32> {
 @fragment
 fn fs_bloom_blur_v(in: PostOut) -> @location(0) vec4<f32> {
     let dims = vec2<f32>(textureDimensions(post_tex_a));
-    let step = vec2<f32>(0.0, 1.6 / max(dims.y, 1.0));
+    let step = vec2<f32>(0.0, 1.8 / max(dims.y, 1.0));
     var sum = textureSample(post_tex_a, post_sampler, in.uv).rgb * 0.227;
     sum += textureSample(post_tex_a, post_sampler, in.uv + step * 1.0).rgb * 0.194;
     sum += textureSample(post_tex_a, post_sampler, in.uv - step * 1.0).rgb * 0.194;
@@ -534,7 +679,7 @@ fn linearize_depth(d: f32) -> f32 {
     return (near * far) / max(far - d * (far - near), 0.001);
 }
 
-fn compute_ssao(uv: vec2<f32>) -> f32 {
+fn compute_ssao(uv: vec2<f32>, pixel: vec2<f32>) -> f32 {
     let dims = vec2<i32>(textureDimensions(post_depth));
     let max_coord = max(dims - vec2<i32>(1, 1), vec2<i32>(0, 0));
     let center_px = clamp(vec2<i32>(uv * vec2<f32>(dims)), vec2<i32>(0, 0), max_coord);
@@ -543,41 +688,92 @@ fn compute_ssao(uv: vec2<f32>) -> f32 {
         return 1.0;
     }
     let center_z = linearize_depth(raw_d);
-    let offsets = array<vec2<i32>, 8>(
-        vec2<i32>(3, 0),
-        vec2<i32>(-3, 0),
-        vec2<i32>(0, 3),
-        vec2<i32>(0, -3),
-        vec2<i32>(5, 5),
-        vec2<i32>(-5, 5),
-        vec2<i32>(5, -5),
-        vec2<i32>(-5, -5),
-    );
+    let rot_ang = ign_noise(pixel) * 6.2831853;
+    let radius_px = clamp(18.0 / max(center_z * 0.35, 1.0), 3.0, 14.0);
+
     var occ = 0.0;
-    for (var i = 0; i < 8; i++) {
-        let sc = clamp(center_px + offsets[i], vec2<i32>(0, 0), max_coord);
+    for (var i = 0; i < 12; i++) {
+        let fi = f32(i) + 0.5;
+        let r = sqrt(fi / 12.0) * radius_px;
+        let theta = fi * 2.3999632 + rot_ang; // Golden angle Vogel spiral
+        let off = vec2<i32>(i32(round(cos(theta) * r)), i32(round(sin(theta) * r)));
+        let sc = clamp(center_px + off, vec2<i32>(0, 0), max_coord);
         let sample_z = linearize_depth(textureLoad(post_depth, sc, 0));
         let diff = center_z - sample_z;
-        if (diff > 0.06 && diff < 1.35) {
-            occ += smoothstep(1.35, 0.06, diff);
+        if (diff > 0.05 && diff < 1.45) {
+            occ += smoothstep(1.45, 0.05, diff);
         }
     }
-    return clamp(1.0 - (occ / 8.0) * 0.42, 0.58, 1.0);
+    return clamp(1.0 - (occ / 12.0) * 0.46, 0.54, 1.0);
+}
+
+fn rgb_luma(c: vec3<f32>) -> f32 {
+    return dot(c, vec3<f32>(0.299, 0.587, 0.114));
+}
+
+fn sample_fxaa_hdr(uv: vec2<f32>) -> vec3<f32> {
+    let dims = vec2<f32>(textureDimensions(post_tex_a));
+    let inv_res = vec2<f32>(1.0) / max(dims, vec2<f32>(1.0));
+
+    let rgb_m = textureSample(post_tex_a, post_sampler, uv).rgb;
+    let rgb_nw = textureSample(post_tex_a, post_sampler, uv + vec2<f32>(-1.0, -1.0) * inv_res).rgb;
+    let rgb_ne = textureSample(post_tex_a, post_sampler, uv + vec2<f32>( 1.0, -1.0) * inv_res).rgb;
+    let rgb_sw = textureSample(post_tex_a, post_sampler, uv + vec2<f32>(-1.0,  1.0) * inv_res).rgb;
+    let rgb_se = textureSample(post_tex_a, post_sampler, uv + vec2<f32>( 1.0,  1.0) * inv_res).rgb;
+
+    let luma_m = rgb_luma(rgb_m);
+    let luma_nw = rgb_luma(rgb_nw);
+    let luma_ne = rgb_luma(rgb_ne);
+    let luma_sw = rgb_luma(rgb_sw);
+    let luma_se = rgb_luma(rgb_se);
+
+    let luma_min = min(luma_m, min(min(luma_nw, luma_ne), min(luma_sw, luma_se)));
+    let luma_max = max(luma_m, max(max(luma_nw, luma_ne), max(luma_sw, luma_se)));
+    let luma_range = luma_max - luma_min;
+    if (luma_range < max(0.0312, luma_max * 0.08)) {
+        return rgb_m;
+    }
+
+    var dir = vec2<f32>(
+        -((luma_nw + luma_ne) - (luma_sw + luma_se)),
+        ((luma_nw + luma_sw) - (luma_ne + luma_se)),
+    );
+    let dir_reduce = max((luma_nw + luma_ne + luma_sw + luma_se) * 0.03125, 1.0 / 128.0);
+    let rcp_dir_min = 1.0 / (min(abs(dir.x), abs(dir.y)) + dir_reduce);
+    dir = clamp(dir * rcp_dir_min, vec2<f32>(-8.0), vec2<f32>(8.0)) * inv_res;
+
+    let rgb_a = 0.5 * (
+        textureSample(post_tex_a, post_sampler, uv + dir * (1.0 / 3.0 - 0.5)).rgb
+        + textureSample(post_tex_a, post_sampler, uv + dir * (2.0 / 3.0 - 0.5)).rgb
+    );
+    let rgb_b = rgb_a * 0.5 + 0.25 * (
+        textureSample(post_tex_a, post_sampler, uv + dir * -0.5).rgb
+        + textureSample(post_tex_a, post_sampler, uv + dir * 0.5).rgb
+    );
+    let luma_b = rgb_luma(rgb_b);
+    if (luma_b < luma_min || luma_b > luma_max) {
+        return rgb_a;
+    }
+    return rgb_b;
 }
 
 @fragment
 fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
-    let ssao = compute_ssao(in.uv);
-    let scene = textureSample(post_tex_a, post_sampler, in.uv).rgb * ssao;
+    let ssao = compute_ssao(in.uv, in.clip_position.xy);
+    let scene = sample_fxaa_hdr(in.uv) * ssao;
     let bloom = textureSample(post_tex_b, post_sampler, in.uv).rgb;
-    var hdr = scene + bloom * 0.65;
+    var hdr = scene + bloom * 0.52;
 
-    // ACES Filmic Tone Mapping
+    // ACES Filmic Tone Mapping (Unreal-style exposure & contrast)
+    hdr = hdr * 1.05;
     hdr = (hdr * (2.51 * hdr + 0.03)) / (hdr * (2.43 * hdr + 0.59) + 0.14);
     hdr = clamp(hdr, vec3<f32>(0.0), vec3<f32>(1.0));
 
-    // Subtle cinematic edge vignette
+    // Subtle filmic saturation boost + clean edge vignette
+    let luma = dot(hdr, vec3<f32>(0.2126, 0.7152, 0.0722));
+    hdr = clamp(mix(vec3<f32>(luma), hdr, 1.07), vec3<f32>(0.0), vec3<f32>(1.0));
+
     let centered = in.uv - vec2<f32>(0.5);
-    let vig = 1.0 - dot(centered, centered) * 0.34;
+    let vig = 1.0 - dot(centered, centered) * 0.24;
     return vec4<f32>(hdr * vig, 1.0);
 }

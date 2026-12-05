@@ -139,22 +139,43 @@ impl EditableTerrain {
                 let normal = Vec3::new((hl - hr) / (2.0 * cell), 1.0, (hd - hu) / (2.0 * cell))
                     .normalize_or_zero();
 
-                // Slope + altitude biome blending (sand near water, lush grass in valley, stone on steep cliffs, snow on peaks)
-                let slope = 1.0 - normal.y;
-                let color = if py < 0.05 {
-                    [0.86, 0.78, 0.58, 1.0] // sandy shore
-                } else if slope > 0.22 {
-                    [0.54, 0.56, 0.60, 1.0] // rocky cliff
-                } else if py > 3.6 {
-                    [0.92, 0.94, 0.98, 1.0] // highland snow
-                } else {
-                    [0.58, 0.88, 0.52, 1.0] // vibrant meadow
+                // Smooth organic biome blending (sand shore -> lush meadow -> earthy hills -> rocky cliffs -> snow peaks)
+                let smooth = |edge0: f32, edge1: f32, val: f32| -> f32 {
+                    let t = ((val - edge0) / (edge1 - edge0).max(1e-4)).clamp(0.0, 1.0);
+                    t * t * (3.0 - 2.0 * t)
                 };
+                let lerp3 = |a: [f32; 3], b: [f32; 3], t: f32| -> [f32; 3] {
+                    [
+                        a[0] + (b[0] - a[0]) * t,
+                        a[1] + (b[1] - a[1]) * t,
+                        a[2] + (b[2] - a[2]) * t,
+                    ]
+                };
+
+                let slope = 1.0 - normal.y;
+                let patch = ((px * 19.0).sin() * (pz * 17.0).cos() * 0.5 + 0.5) * 0.12 - 0.06;
+                let meadow_a = [0.44 + patch, 0.72 + patch * 0.8, 0.36];
+                let meadow_b = [0.56 + patch, 0.76 + patch * 0.6, 0.40];
+                let sand = [0.80, 0.73, 0.56];
+                let cliff = [0.46, 0.48, 0.52];
+                let snow = [0.92, 0.94, 0.98];
+
+                let mut rgb = lerp3(meadow_a, meadow_b, smooth(0.3, 2.2, py));
+                // Shore sand blend near water level
+                let sand_w = 1.0 - smooth(-0.08, 0.38, py);
+                rgb = lerp3(rgb, sand, sand_w * 0.85);
+                // Rocky cliff blend on steep slopes
+                let cliff_w = smooth(0.14, 0.34, slope);
+                rgb = lerp3(rgb, cliff, cliff_w);
+                // Highland snow on high non-vertical peaks
+                let snow_w = smooth(2.8, 4.3, py) * (1.0 - smooth(0.32, 0.55, slope));
+                rgb = lerp3(rgb, snow, snow_w);
+                let color = [rgb[0], rgb[1], rgb[2], 1.0];
 
                 vertices.push(Vertex3D {
                     position: [px, py, pz],
                     normal: normal.to_array(),
-                    uv: [u * 14.0, v * 14.0], // Tiled UVs for crisp grass/stone normal map detail!
+                    uv: [u * 18.0, v * 18.0], // High-density tiled UVs for crisp 256px normal map detail
                     color,
                 });
             }

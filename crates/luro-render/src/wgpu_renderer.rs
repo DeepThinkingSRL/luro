@@ -12,7 +12,7 @@ use std::time::Instant;
 use uuid::Uuid;
 use wgpu::util::DeviceExt;
 
-const SHADOW_MAP_SIZE: u32 = 1024;
+const SHADOW_MAP_SIZE: u32 = 2048;
 const CSM_CASCADES: u32 = 3;
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
@@ -27,6 +27,7 @@ struct PointLightGpu {
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct FrameUniforms {
     view_proj: [[f32; 4]; 4],
+    inv_view_proj: [[f32; 4]; 4],
     light_view_proj_0: [[f32; 4]; 4],
     light_view_proj_1: [[f32; 4]; 4],
     light_view_proj_2: [[f32; 4]; 4],
@@ -612,6 +613,7 @@ impl WgpuSceneRenderer {
 
         let init_uniform = FrameUniforms {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+            inv_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
             light_view_proj_0: Mat4::IDENTITY.to_cols_array_2d(),
             light_view_proj_1: Mat4::IDENTITY.to_cols_array_2d(),
             light_view_proj_2: Mat4::IDENTITY.to_cols_array_2d(),
@@ -764,7 +766,7 @@ impl WgpuSceneRenderer {
         renderer.upload_mesh(device, "builtin://chest", &mesh::stylized_chest());
         renderer.upload_mesh(device, "builtin://crate_wood", &mesh::stylized_crate());
 
-        let default_terrain = crate::terrain::EditableTerrain::default_valley(48, 48.0);
+        let default_terrain = crate::terrain::EditableTerrain::default_valley(64, 48.0);
         renderer.upload_mesh(device, "procedural://terrain", &default_terrain.build_mesh());
 
         renderer
@@ -1240,6 +1242,7 @@ impl WgpuSceneRenderer {
 
         let frame_uniforms = FrameUniforms {
             view_proj: view_proj.to_cols_array_2d(),
+            inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             light_view_proj_0: light_vps[0].to_cols_array_2d(),
             light_view_proj_1: light_vps[1].to_cols_array_2d(),
             light_view_proj_2: light_vps[2].to_cols_array_2d(),
@@ -1650,27 +1653,40 @@ fn push_line(out: &mut Vec<LineVertex>, a: Vec3, b: Vec3, color: [f32; 4]) {
 }
 
 fn push_grid_lines(out: &mut Vec<LineVertex>, mode: SceneMode) {
-    let half = 20;
-    let minor = [0.45, 0.54, 0.66, 0.24];
-    let axis_x = [0.95, 0.28, 0.30, 0.78];
-    let axis_z = [0.28, 0.62, 0.98, 0.78];
-    let axis_y = [0.30, 0.90, 0.44, 0.78];
+    let half = 25;
+    let minor = [0.46, 0.54, 0.68, 0.14];
+    let major = [0.58, 0.68, 0.84, 0.34];
+    let axis_x = [0.96, 0.26, 0.30, 0.88];
+    let axis_z = [0.24, 0.58, 0.98, 0.88];
+    let axis_y = [0.26, 0.90, 0.44, 0.88];
 
     match mode {
         SceneMode::D3 => {
             for i in -half..=half {
                 let f = i as f32;
-                let col_x = if i == 0 { axis_x } else { minor };
-                let col_z = if i == 0 { axis_z } else { minor };
-                push_line(out, Vec3::new(-half as f32, 0.03, f), Vec3::new(half as f32, 0.03, f), col_x);
-                push_line(out, Vec3::new(f, 0.03, -half as f32), Vec3::new(f, 0.03, half as f32), col_z);
+                let col_x = if i == 0 {
+                    axis_x
+                } else if i % 5 == 0 {
+                    major
+                } else {
+                    minor
+                };
+                let col_z = if i == 0 {
+                    axis_z
+                } else if i % 5 == 0 {
+                    major
+                } else {
+                    minor
+                };
+                push_line(out, Vec3::new(-half as f32, 0.035, f), Vec3::new(half as f32, 0.035, f), col_x);
+                push_line(out, Vec3::new(f, 0.035, -half as f32), Vec3::new(f, 0.035, half as f32), col_z);
             }
         }
         SceneMode::D2 => {
             for i in -half..=half {
                 let f = i as f32;
-                let col_x = if i == 0 { axis_x } else { minor };
-                let col_y = if i == 0 { axis_y } else { minor };
+                let col_x = if i == 0 { axis_x } else if i % 5 == 0 { major } else { minor };
+                let col_y = if i == 0 { axis_y } else if i % 5 == 0 { major } else { minor };
                 push_line(out, Vec3::new(-half as f32, f, -0.1), Vec3::new(half as f32, f, -0.1), col_x);
                 push_line(out, Vec3::new(f, -half as f32, -0.1), Vec3::new(f, half as f32, -0.1), col_y);
             }

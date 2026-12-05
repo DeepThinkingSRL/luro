@@ -80,90 +80,100 @@ fn height_to_normal(heights: &[f32], w: usize, h: usize, strength: f32) -> Vec<u
 }
 
 pub fn generate_pbr_texture(kind: &str) -> ProceduralPbrTexture {
-    let size = 128usize;
+    let size = 256usize;
     let mut albedo = vec![255u8; size * size * 4];
     let mut heights = vec![0.5f32; size * size];
     let normal_strength: f32;
 
     match kind {
         "tex://grass" => {
-            normal_strength = 3.2;
-            for y in 0..size {
-                for x in 0..size {
-                    let u = x as f32 / size as f32;
-                    let v = y as f32 / size as f32;
-                    let n1 = fbm_tile(u, v, 8, 11);
-                    let blades = value_noise_tile(u, v, 32, 37);
-                    let h = n1 * 0.65 + blades * 0.35;
-                    heights[y * size + x] = h;
-
-                    let idx = (y * size + x) * 4;
-                    albedo[idx] = ((0.64 + h * 0.24) * 255.0).clamp(0.0, 255.0) as u8;
-                    albedo[idx + 1] = ((0.76 + h * 0.22) * 255.0).clamp(0.0, 255.0) as u8;
-                    albedo[idx + 2] = ((0.60 + n1 * 0.18) * 255.0).clamp(0.0, 255.0) as u8;
-                }
-            }
-        }
-        "tex://stone" => {
-            normal_strength = 5.5;
-            for y in 0..size {
-                for x in 0..size {
-                    let u = x as f32 / size as f32;
-                    let v = y as f32 / size as f32;
-                    let row = (v * 6.0).floor() as i32;
-                    let u_off = (u * 4.0 + if row % 2 == 0 { 0.0 } else { 0.5 }).fract();
-                    let v_off = (v * 6.0).fract();
-                    let mortar = if u_off < 0.05 || u_off > 0.95 || v_off < 0.07 || v_off > 0.93 {
-                        0.15
-                    } else {
-                        1.0
-                    };
-                    let grain = fbm_tile(u, v, 12, 73);
-                    let h = mortar * (0.65 + grain * 0.35);
-                    heights[y * size + x] = h;
-
-                    let tone = 0.55 + h * 0.42;
-                    let idx = (y * size + x) * 4;
-                    albedo[idx] = (tone * 245.0).clamp(0.0, 255.0) as u8;
-                    albedo[idx + 1] = (tone * 248.0).clamp(0.0, 255.0) as u8;
-                    albedo[idx + 2] = (tone * 255.0).clamp(0.0, 255.0) as u8;
-                }
-            }
-        }
-        "tex://wood" => {
-            normal_strength = 4.0;
-            for y in 0..size {
-                for x in 0..size {
-                    let u = x as f32 / size as f32;
-                    let v = y as f32 / size as f32;
-                    let plank_seam = if (v * 5.0).fract() < 0.04 { 0.2 } else { 1.0 };
-                    let grain = ((u * 22.0 + fbm_tile(u, v, 6, 91) * 5.0).sin() * 0.5 + 0.5) * 0.35 + 0.65;
-                    let h = plank_seam * grain;
-                    heights[y * size + x] = h;
-
-                    let idx = (y * size + x) * 4;
-                    albedo[idx] = ((0.68 + h * 0.30) * 255.0).clamp(0.0, 255.0) as u8;
-                    albedo[idx + 1] = ((0.60 + h * 0.28) * 255.0).clamp(0.0, 255.0) as u8;
-                    albedo[idx + 2] = ((0.50 + h * 0.24) * 255.0).clamp(0.0, 255.0) as u8;
-                }
-            }
-        }
-        "tex://metal" => {
             normal_strength = 3.8;
             for y in 0..size {
                 for x in 0..size {
                     let u = x as f32 / size as f32;
                     let v = y as f32 / size as f32;
-                    let brushed = value_noise_tile(u * 0.25, v, 32, 131) * 0.16 + 0.84;
-                    let border = if u < 0.03 || u > 0.97 || v < 0.03 || v > 0.97 { 0.55 } else { 1.0 };
+                    let macro_n = fbm_tile(u, v, 6, 11);
+                    let mid_n = fbm_tile(u, v, 16, 29);
+                    let blades = value_noise_tile(u, v, 64, 37);
+                    let h = macro_n * 0.45 + mid_n * 0.30 + blades * 0.25;
+                    heights[y * size + x] = h;
+
+                    let idx = (y * size + x) * 4;
+                    albedo[idx] = ((0.60 + h * 0.24) * 255.0).clamp(0.0, 255.0) as u8;
+                    albedo[idx + 1] = ((0.74 + h * 0.22) * 255.0).clamp(0.0, 255.0) as u8;
+                    albedo[idx + 2] = ((0.55 + macro_n * 0.16) * 255.0).clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        "tex://stone" => {
+            normal_strength = 6.2;
+            for y in 0..size {
+                for x in 0..size {
+                    let u = x as f32 / size as f32;
+                    let v = y as f32 / size as f32;
+                    let row = (v * 6.0).floor() as i32;
+                    let col = (u * 4.0 + if row % 2 == 0 { 0.0 } else { 0.5 }).floor() as i32;
+                    let u_off = (u * 4.0 + if row % 2 == 0 { 0.0 } else { 0.5 }).fract();
+                    let v_off = (v * 6.0).fract();
+                    // Smooth bevel edge into mortar joints
+                    let edge_x = (u_off.min(1.0 - u_off) / 0.075).clamp(0.0, 1.0);
+                    let edge_y = (v_off.min(1.0 - v_off) / 0.10).clamp(0.0, 1.0);
+                    let bevel = edge_x.min(edge_y);
+                    let mortar = 0.14 + 0.86 * bevel * bevel * (3.0 - 2.0 * bevel);
+                    let block_tint = 0.88 + hash2(col.rem_euclid(4), row.rem_euclid(6), 99) * 0.22;
+                    let grain = fbm_tile(u, v, 16, 73);
+                    let h = mortar * (0.62 + grain * 0.38);
+                    heights[y * size + x] = h;
+
+                    let tone = (0.50 + h * 0.45) * block_tint;
+                    let idx = (y * size + x) * 4;
+                    albedo[idx] = (tone * 238.0).clamp(0.0, 255.0) as u8;
+                    albedo[idx + 1] = (tone * 242.0).clamp(0.0, 255.0) as u8;
+                    albedo[idx + 2] = (tone * 250.0).clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        "tex://wood" => {
+            normal_strength = 4.6;
+            for y in 0..size {
+                for x in 0..size {
+                    let u = x as f32 / size as f32;
+                    let v = y as f32 / size as f32;
+                    let plank_id = (v * 5.0).floor() as i32;
+                    let v_off = (v * 5.0).fract();
+                    let seam_t = (v_off.min(1.0 - v_off) / 0.06).clamp(0.0, 1.0);
+                    let plank_seam = 0.18 + 0.82 * seam_t;
+                    let plank_tint = 0.88 + hash2(plank_id, 3, 141) * 0.22;
+                    let warp = fbm_tile(u, v, 6, 91) * 5.5;
+                    let grain = ((u * 26.0 + warp).sin() * 0.5 + 0.5) * 0.32 + 0.68;
+                    let fine = value_noise_tile(u, v * 0.25, 48, 211) * 0.12 + 0.88;
+                    let h = plank_seam * grain * fine;
+                    heights[y * size + x] = h;
+
+                    let idx = (y * size + x) * 4;
+                    albedo[idx] = ((0.64 + h * 0.32) * plank_tint * 255.0).clamp(0.0, 255.0) as u8;
+                    albedo[idx + 1] = ((0.55 + h * 0.29) * plank_tint * 255.0).clamp(0.0, 255.0) as u8;
+                    albedo[idx + 2] = ((0.44 + h * 0.24) * plank_tint * 255.0).clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        "tex://metal" => {
+            normal_strength = 4.2;
+            for y in 0..size {
+                for x in 0..size {
+                    let u = x as f32 / size as f32;
+                    let v = y as f32 / size as f32;
+                    let brushed = value_noise_tile(u * 0.20, v, 64, 131) * 0.14 + 0.86;
+                    let edge = (u.min(1.0 - u).min(v.min(1.0 - v)) / 0.04).clamp(0.0, 1.0);
+                    let border = 0.45 + 0.55 * edge;
                     let h = brushed * border;
                     heights[y * size + x] = h;
 
-                    let c = (h * 250.0).clamp(0.0, 255.0) as u8;
+                    let c = (h * 246.0).clamp(0.0, 255.0) as u8;
                     let idx = (y * size + x) * 4;
                     albedo[idx] = c;
-                    albedo[idx + 1] = c;
-                    albedo[idx + 2] = (c as f32 * 1.02).min(255.0) as u8;
+                    albedo[idx + 1] = (c as f32 * 1.01).min(255.0) as u8;
+                    albedo[idx + 2] = (c as f32 * 1.04).min(255.0) as u8;
                 }
             }
         }

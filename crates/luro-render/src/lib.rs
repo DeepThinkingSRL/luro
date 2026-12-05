@@ -79,6 +79,27 @@ pub enum GraphicsQuality {
     HighDesktop,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CameraViewPreset {
+    Perspective,
+    Top,
+    Front,
+    Side,
+    Isometric,
+}
+
+impl CameraViewPreset {
+    pub fn label(&self) -> &'static str {
+        match self {
+            CameraViewPreset::Perspective => "Perspectiva",
+            CameraViewPreset::Top => "Superior (Top)",
+            CameraViewPreset::Front => "Frontal (Z+)",
+            CameraViewPreset::Side => "Lateral (X+)",
+            CameraViewPreset::Isometric => "Isométrica",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ViewportCamera {
     pub position: Vec3,
@@ -187,6 +208,50 @@ impl ViewportCamera {
                 self.ortho_size = (self.ortho_size * factor).clamp(1.5, 60.0);
             }
         }
+    }
+
+    /// Returns camera orthonormal basis `(right, up, forward)` in world space (for 3D orientation compass).
+    pub fn camera_basis(&self) -> (Vec3, Vec3, Vec3) {
+        let forward = (self.target - self.position).normalize_or_zero();
+        let right = forward.cross(self.up).normalize_or_zero();
+        let cam_up = right.cross(forward).normalize_or_zero();
+        (right, cam_up, forward)
+    }
+
+    /// Snaps the camera around its current target to a standard Unreal/Unity view angle.
+    pub fn apply_view_preset(&mut self, preset: CameraViewPreset) {
+        let dist = (self.position - self.target).length().clamp(6.0, 42.0);
+        match preset {
+            CameraViewPreset::Perspective => {
+                self.position = self.target + Vec3::new(0.0, dist * 0.45, dist * 0.90);
+            }
+            CameraViewPreset::Top => {
+                self.position = self.target + Vec3::new(0.0, dist * 1.15, 0.15);
+            }
+            CameraViewPreset::Front => {
+                self.position = self.target + Vec3::new(0.0, dist * 0.12, dist);
+            }
+            CameraViewPreset::Side => {
+                self.position = self.target + Vec3::new(dist, dist * 0.12, 0.0);
+            }
+            CameraViewPreset::Isometric => {
+                let d = dist * 0.65;
+                self.position = self.target + Vec3::new(d, d * 0.85, d);
+            }
+        }
+    }
+
+    /// Smoothly frames an object at `center` with approximate `radius` (Unreal/Unity `F` shortcut).
+    pub fn focus_on(&mut self, center: Vec3, radius: f32) {
+        let dir = (self.position - self.target).normalize_or_zero();
+        let dir = if dir.length_squared() < 0.01 {
+            Vec3::new(0.0, 0.45, 0.89).normalize()
+        } else {
+            dir
+        };
+        let dist = (radius * 3.6).clamp(4.5, 28.0);
+        self.target = center;
+        self.position = center + dir * dist;
     }
 
     pub fn pan(&mut self, dx: f32, dy: f32, mode: SceneMode) {
@@ -401,6 +466,19 @@ mod tests {
             .ray_terrain_hit(ro, rd, |x, z| 2.0 * (-((x * x + z * z) / 25.0)).exp())
             .expect("should hit hill");
         assert!(hit.y > 0.5, "Hit should land on elevated hill, got {hit:?}");
+    }
+
+    #[test]
+    fn camera_view_presets_preserve_target_and_orthonormal_basis() {
+        let mut cam = ViewportCamera::default();
+        cam.focus_on(Vec3::new(4.0, 1.0, -2.0), 2.0);
+        assert_eq!(cam.target, Vec3::new(4.0, 1.0, -2.0));
+        cam.apply_view_preset(CameraViewPreset::Top);
+        assert!(cam.position.y > cam.target.y + 5.0);
+        let (r, u, f) = cam.camera_basis();
+        assert!((r.length() - 1.0).abs() < 1e-3);
+        assert!((u.length() - 1.0).abs() < 1e-3);
+        assert!((f.length() - 1.0).abs() < 1e-3);
     }
 
     #[test]
