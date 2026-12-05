@@ -6,7 +6,7 @@ use glam::{Quat, Vec3};
 use luro_core::{
     ColliderShape, EntityBlueprint, LightComponent, LightKind, LuroWorld, MeshComponent,
     RigidBodyKind, SceneDocument, SceneMode, ScriptAttachment, ScriptList, SpriteComponent,
-    StableId, Tag, Transform3D,
+    StableId, Tag, Transform3D, UiAnchor, UiCanvas, UiWidget, UiWidgetKind,
 };
 use luro_input::InputState;
 use luro_physics::{resolve_horizontal_collision_3d, NavGrid, PhysicsWorld};
@@ -400,9 +400,314 @@ fn parse_f32(params: &BTreeMap<String, String>, key: &str, default: f32) -> f32 
         .unwrap_or(default)
 }
 
-/// Deterministic procedural level generators (0 AI tokens!).
+/// Deterministic procedural level generators & playable game templates (0 AI tokens!).
 pub mod procedural {
     use super::*;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum GameTemplateKind {
+        Adventure3D,
+        FpsNeonArena3D,
+        Platformer2D,
+        TopDownDungeon2D,
+    }
+
+    impl GameTemplateKind {
+        pub fn all() -> &'static [GameTemplateKind] {
+            &[
+                GameTemplateKind::Adventure3D,
+                GameTemplateKind::FpsNeonArena3D,
+                GameTemplateKind::Platformer2D,
+                GameTemplateKind::TopDownDungeon2D,
+            ]
+        }
+
+        pub fn from_cli_name(s: &str) -> Option<Self> {
+            match s.to_lowercase().as_str() {
+                "adventure3d" | "rpg3d" | "3d" => Some(Self::Adventure3D),
+                "fps" | "shooter" | "arena3d" => Some(Self::FpsNeonArena3D),
+                "platformer2d" | "platformer" | "2d" => Some(Self::Platformer2D),
+                "topdown2d" | "dungeon2d" | "topdown" => Some(Self::TopDownDungeon2D),
+                _ => None,
+            }
+        }
+
+        pub fn label(&self) -> &'static str {
+            match self {
+                GameTemplateKind::Adventure3D => "🗺 Aventura RPG 3D",
+                GameTemplateKind::FpsNeonArena3D => "🔫 Arena Shooter Neon 3D",
+                GameTemplateKind::Platformer2D => "🏃 Plataformas 2D",
+                GameTemplateKind::TopDownDungeon2D => "⚔ Dungeon Top-Down 2D",
+            }
+        }
+    }
+
+    pub fn generate_template(kind: GameTemplateKind, title: &str, seed: u32) -> SceneDocument {
+        match kind {
+            GameTemplateKind::Adventure3D => generate_3d_adventure_scene(title, seed),
+            GameTemplateKind::FpsNeonArena3D => generate_fps_arena_scene(title, seed),
+            GameTemplateKind::Platformer2D => generate_2d_scene(title, true),
+            GameTemplateKind::TopDownDungeon2D => generate_topdown_dungeon_scene(title),
+        }
+    }
+
+    /// Generates a playable 3D Neon Sci-Fi FPS Arena with cover pillars, 16-light ready neon beacons,
+    /// A* patrolling sentinels, energy cores, and an FPS HUD with crosshair + ammo + HP (0 AI tokens!).
+    pub fn generate_fps_arena_scene(title: &str, seed: u32) -> SceneDocument {
+        let mut scene = SceneDocument::new(title, SceneMode::D3);
+        scene.ambient_color = [0.09, 0.08, 0.24, 1.0];
+        let _ = seed;
+
+        let mut moon = EntityBlueprint::new("NeonMoonLight");
+        moon.transform = Transform3D::from_xyz(-12.0, 22.0, 10.0);
+        moon.light = Some(LightComponent {
+            kind: LightKind::Directional,
+            color: [0.58, 0.68, 1.0],
+            intensity: 1.5,
+            shadows: true,
+        });
+        scene.entities.push(moon);
+
+        let mut floor = EntityBlueprint::new("ArenaFloor");
+        floor.transform.scale = Vec3::new(40.0, 1.0, 40.0);
+        floor.mesh = Some(MeshComponent {
+            mesh_uri: "builtin://plane".into(),
+            material_uri: Some("tex://metal".into()),
+            base_color: [0.16, 0.20, 0.28, 1.0],
+            metallic: 0.45,
+            roughness: 0.35,
+            cast_shadows: false,
+        });
+        floor.rigid_body = Some(RigidBodyKind::Static);
+        floor.collider = Some(ColliderShape::Box {
+            half_extents: [20.0, 0.1, 20.0],
+        });
+        scene.entities.push(floor);
+
+        let mut player = EntityBlueprint::new("HeroPlayer");
+        player.tag = Some("Player".into());
+        player.transform = Transform3D::from_xyz(0.0, 0.85, 8.0);
+        player.mesh = Some(MeshComponent {
+            mesh_uri: "builtin://hero".into(),
+            material_uri: Some("tex://metal".into()),
+            base_color: [0.35, 0.90, 1.0, 1.0],
+            metallic: 0.6,
+            roughness: 0.25,
+            cast_shadows: true,
+        });
+        player.rigid_body = Some(RigidBodyKind::Kinematic);
+        player.collider = Some(ColliderShape::Capsule {
+            half_height: 0.55,
+            radius: 0.38,
+        });
+        player.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.fps_3d".into(),
+            params: BTreeMap::from([
+                ("walk_speed".into(), "11.0".into()),
+                ("jump_force".into(), "12.0".into()),
+            ]),
+        });
+        scene.entities.push(player);
+
+        // 4 tactical cover pillars with static colliders + neon point lights
+        let pillars = [
+            (-5.5_f32, -3.5_f32, [0.18, 0.88, 1.0]),
+            (5.5, -3.5, [0.95, 0.24, 0.85]),
+            (-5.5, 4.5, [0.95, 0.24, 0.85]),
+            (5.5, 4.5, [0.18, 0.88, 1.0]),
+        ];
+        for (i, &(x, z, col)) in pillars.iter().enumerate() {
+            let mut pillar = EntityBlueprint::new(format!("CoverPillar_{}", i + 1));
+            pillar.transform = Transform3D::from_xyz(x, 1.5, z);
+            pillar.transform.scale = Vec3::new(1.8, 3.0, 1.8);
+            pillar.mesh = Some(MeshComponent {
+                mesh_uri: "builtin://cube".into(),
+                material_uri: Some("tex://metal".into()),
+                base_color: [0.22, 0.26, 0.36, 1.0],
+                metallic: 0.55,
+                roughness: 0.3,
+                cast_shadows: true,
+            });
+            pillar.rigid_body = Some(RigidBodyKind::Static);
+            pillar.collider = Some(ColliderShape::Box {
+                half_extents: [0.9, 1.5, 0.9],
+            });
+            scene.entities.push(pillar);
+
+            let mut pl = EntityBlueprint::new(format!("NeonBeacon_{}", i + 1));
+            pl.transform = Transform3D::from_xyz(x, 3.4, z);
+            pl.transform.scale = Vec3::splat(0.32);
+            pl.light = Some(LightComponent {
+                kind: LightKind::Point,
+                color: col,
+                intensity: 3.4,
+                shadows: false,
+            });
+            pl.mesh = Some(MeshComponent {
+                mesh_uri: "builtin://sphere".into(),
+                material_uri: None,
+                base_color: [col[0], col[1], col[2], 1.0],
+                metallic: 0.9,
+                roughness: 0.15,
+                cast_shadows: false,
+            });
+            scene.entities.push(pl);
+        }
+
+        // Arena central arch & flank towers
+        let mut arch = EntityBlueprint::new("CyberGate");
+        arch.transform = Transform3D::from_xyz(0.0, 0.0, -9.0);
+        arch.transform.scale = Vec3::splat(1.3);
+        arch.mesh = Some(MeshComponent::primitive("builtin://ruin_arch", [0.42, 0.82, 1.0, 1.0]));
+        arch.rigid_body = Some(RigidBodyKind::Static);
+        arch.collider = Some(ColliderShape::Box {
+            half_extents: [1.5, 2.2, 0.7],
+        });
+        scene.entities.push(arch);
+
+        for (idx, x) in [-11.0_f32, 11.0].into_iter().enumerate() {
+            let mut tower = EntityBlueprint::new(format!("NeonTower_{}", idx + 1));
+            tower.transform = Transform3D::from_xyz(x, 0.0, -8.5);
+            tower.mesh = Some(MeshComponent::primitive("builtin://tower", [0.32, 0.65, 0.98, 1.0]));
+            tower.rigid_body = Some(RigidBodyKind::Static);
+            tower.collider = Some(ColliderShape::Box {
+                half_extents: [1.3, 2.5, 1.3],
+            });
+            scene.entities.push(tower);
+        }
+
+        // 4 A* patrolling sentinels
+        for (i, &(x, z)) in [(-8.0_f32, -1.0_f32), (8.0, -1.0), (-3.0, -7.0), (3.0, -7.0)].iter().enumerate() {
+            let mut enemy = EntityBlueprint::new(format!("CyberSentinel_{}", i + 1));
+            enemy.tag = Some("Enemy".into());
+            enemy.transform = Transform3D::from_xyz(x, 1.25, z);
+            enemy.mesh = Some(MeshComponent {
+                mesh_uri: "builtin://sentinel".into(),
+                material_uri: None,
+                base_color: [1.0, 0.35, 0.45, 1.0],
+                metallic: 0.75,
+                roughness: 0.22,
+                cast_shadows: true,
+            });
+            enemy.scripts.push(ScriptAttachment {
+                script_uri: "luro.ai.patrol_enemy".into(),
+                params: BTreeMap::from([
+                    ("patrol_speed".into(), "2.8".into()),
+                    ("patrol_radius".into(), "3.5".into()),
+                    ("aggro_range".into(), "9.5".into()),
+                ]),
+            });
+            scene.entities.push(enemy);
+        }
+
+        // 6 Glowing energy cores
+        for i in 0..6 {
+            let angle = (i as f32 / 6.0) * std::f32::consts::TAU;
+            let mut core = EntityBlueprint::new(format!("PlasmaCore_{}", i + 1));
+            core.tag = Some("Collectible".into());
+            core.transform = Transform3D::from_xyz(angle.cos() * 3.8, 0.5, angle.sin() * 3.8);
+            core.transform.scale = Vec3::splat(0.75);
+            core.mesh = Some(MeshComponent {
+                mesh_uri: "builtin://crystal".into(),
+                material_uri: None,
+                base_color: [0.20, 0.96, 1.0, 1.0],
+                metallic: 0.85,
+                roughness: 0.14,
+                cast_shadows: true,
+            });
+            core.scripts.push(ScriptAttachment {
+                script_uri: "luro.gameplay.collectible".into(),
+                params: BTreeMap::from([("points".into(), "50".into())]),
+            });
+            scene.entities.push(core);
+        }
+
+        // Custom FPS HUD with crosshair + shield bar + ammo counter
+        let mut hud = UiCanvas::default_hud();
+        let mut crosshair = UiWidget::new(
+            "Crosshair",
+            UiAnchor::Center,
+            [0.0, 0.0],
+            [24.0, 24.0],
+            UiWidgetKind::Label {
+                text: "+".into(),
+                font_size: 22.0,
+            },
+        );
+        crosshair.bg_color = [0.0, 0.0, 0.0, 0.0];
+        crosshair.text_color = [0.20, 0.96, 1.0, 0.92];
+        hud.widgets.push(crosshair);
+
+        let ammo = UiWidget::new(
+            "AmmoCounter",
+            UiAnchor::BottomCenter,
+            [0.0, -24.0],
+            [170.0, 34.0],
+            UiWidgetKind::Label {
+                text: "⚡ PLASMA 30/30".into(),
+                font_size: 16.0,
+            },
+        );
+        hud.widgets.push(ammo);
+        scene.ui_canvas = hud;
+
+        scene
+    }
+
+    /// Generates a playable 2D Top-Down Dungeon RPG with chamber walls, collectibles, and enemies (0 AI tokens!).
+    pub fn generate_topdown_dungeon_scene(title: &str) -> SceneDocument {
+        let mut scene = generate_2d_scene(title, false);
+        scene.ambient_color = [0.10, 0.09, 0.16, 1.0];
+
+        // Dungeon boundary walls
+        for (name, pos, scale) in [
+            ("WallNorth", Vec3::new(0.0, 4.2, 0.0), Vec3::new(14.0, 0.7, 1.0)),
+            ("WallSouth", Vec3::new(0.0, -4.2, 0.0), Vec3::new(14.0, 0.7, 1.0)),
+            ("WallWest", Vec3::new(-7.0, 0.0, 0.0), Vec3::new(0.7, 9.0, 1.0)),
+            ("WallEast", Vec3::new(7.0, 0.0, 0.0), Vec3::new(0.7, 9.0, 1.0)),
+        ] {
+            let mut wall = EntityBlueprint::new(name);
+            wall.transform = Transform3D::from_xyz(pos.x, pos.y, pos.z);
+            wall.transform.scale = scale;
+            wall.sprite = Some(SpriteComponent {
+                texture_path: String::new(),
+                color: [0.28, 0.30, 0.38, 1.0],
+                sorting_layer: 0,
+                flip_x: false,
+                flip_y: false,
+            });
+            wall.rigid_body = Some(RigidBodyKind::Static);
+            wall.collider = Some(ColliderShape::Box {
+                half_extents: [scale.x * 0.5, scale.y * 0.5, 0.5],
+            });
+            scene.entities.push(wall);
+        }
+
+        // Dungeon patrolling slimes/sentinels
+        for i in 0..2 {
+            let mut enemy = EntityBlueprint::new(format!("DungeonGuard_{}", i + 1));
+            enemy.tag = Some("Enemy".into());
+            enemy.transform = Transform3D::from_xyz(if i == 0 { -3.5 } else { 3.5 }, -1.8, 0.15);
+            enemy.transform.scale = Vec3::splat(0.7);
+            enemy.sprite = Some(SpriteComponent {
+                texture_path: String::new(),
+                color: [0.92, 0.26, 0.32, 1.0],
+                sorting_layer: 2,
+                flip_x: false,
+                flip_y: false,
+            });
+            enemy.scripts.push(ScriptAttachment {
+                script_uri: "luro.ai.patrol_enemy".into(),
+                params: BTreeMap::from([
+                    ("patrol_speed".into(), "2.0".into()),
+                    ("patrol_radius".into(), "2.5".into()),
+                ]),
+            });
+            scene.entities.push(enemy);
+        }
+
+        scene
+    }
 
     /// Generates a rich stylized 3D adventure world with procedural terrain, armored hero,
     /// pine forest, ancient ruin arch, village cottage, watchtower, glowing crystals, treasure chest,
@@ -1015,5 +1320,23 @@ mod tests {
             max_lateral_detour > 2.2,
             "Enemy should detour laterally around the center wall via A*, max |x|={max_lateral_detour}"
         );
+    }
+
+    #[test]
+    fn all_four_playable_game_templates_generate_valid_scenes() {
+        for &kind in procedural::GameTemplateKind::all() {
+            let doc = procedural::generate_template(kind, "TemplateTest", 42);
+            assert!(
+                doc.entities.len() >= 5,
+                "Template {:?} should spawn playable entities",
+                kind
+            );
+            let has_player = doc
+                .entities
+                .iter()
+                .any(|e| e.tag.as_deref() == Some("Player"));
+            assert!(has_player, "Template {:?} missing Player entity", kind);
+            assert!(doc.ui_canvas.enabled);
+        }
     }
 }

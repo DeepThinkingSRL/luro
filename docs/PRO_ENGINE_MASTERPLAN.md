@@ -115,7 +115,7 @@ Cada sprint entrega una mejora visual y funcional enorme, compilando y pasando p
 - [x] Integrar **`egui_dock`** con layouts guardables y paneles separables (15 pestañas acoplables).
 - [x] **Gizmos 3D/2D interactivos reales + Arrastre libre estilo *The Sims*** (agarrar cualquier objeto directamente con el mouse sobre el terreno con *grab offset*, seguimiento automático de altura, snap a cuadrícula `Shift`/`Alt`, rotación rápida 45° `Q`/`E` o `,`/`.` y anillo verde/rojo de colocación, conservando flechas XYZ para eje/Y).
 - [x] **Jerarquía colapsable en árbol** (carpetas colapsables por categoría, subárboles padre-hijo con `▸`/`▾`, Colapsar/Expandir todo y drag-and-drop para reparentar).
-- [x] **Cámara Fly estilo Unreal** (`RMB + WASD/QE`), `Ctrl+D`, `F`, modos de vista (*Lit/Wireframe/Normals/Colliders*).
+- [x] **Cámara Fly estilo Unreal** (`RMB + WASD/QE`), **multi-selección (`Shift+Click` + Marquee Box + arrastre/duplicado/borrado en grupo)**, `Ctrl+D`, `F`, modos de vista (*Lit/Unlit/Normals/Shadows/CSM Cascades*).
 - [x] **Content Browser visual** con **Drag & Drop** de prefabs `.lprefab`, modelos `.glb` y assets directamente al Viewport 3D y Jerarquía (pendiente thumbnails GPU).
 - [x] **Brochas de Esculpido de Terreno** en vivo (`EditableTerrain`, elevar/bajar/suavizar/aplanar) con muestreo de altura en Play Mode.
 - [x] **Undo/Redo completo** transaccional (entidades, prefabs y acciones del Copiloto IA con **Live AI Preview**).
@@ -123,7 +123,7 @@ Cada sprint entrega una mejora visual y funcional enorme, compilando y pasando p
 
 ### Sprint 3 (`v0.5`) — Gameplay AAA: Física Real con Terreno, Animación Esquelética glTF, NavMesh, Audio 3D y Editor Luau/UI
 - [x] **Character Controller físico real** de Rapier 3D (`KinematicCharacterController` con colisión real, autostep y **wall sliding**) + muestreo de terreno.
-- [x] **Animación Esquelética `.glb`** + rig integrado de 6 huesos (*Idle / Run / Slash*) sincronizado en Play Mode (pendiente GPU Skinning completo y State Machine visual).
+- [x] **Animación Esquelética `.glb`** + **Animation Timeline & State Machine visual** (`Idle ↔ Run ↔ HeroSlash` con scrubber de keyframes por hueso y ataque `F` en Play Mode).
 - [x] **NavGrid A\* dinámico** (evasión de obstáculos estáticos y pendientes del terreno) integrado con IA de enemigos en Play Mode.
 - [x] **UI Canvas Designer visual (WYSIWYG)** con vista previa de **PC 16:9**, **Steam Deck 16:10**, **Android** e **iOS** + overlay vivo e interactivo (controles táctiles) en Play Mode.
 - [x] **Editor de código Luau integrado** con validación `--!strict` + sistema de **Prefabs (`.lprefab`)** con herencia de hijos y overrides.

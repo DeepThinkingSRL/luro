@@ -38,7 +38,7 @@ fn print_usage() {
     println!("Luro Engine CLI v{} (Luau + Rust + Open)", env!("CARGO_PKG_VERSION"));
     println!("Usage:");
     println!("  luro info                                    Show engine & stdlib summary");
-    println!("  luro new <name> [--2d | --3d]                Scaffold a new playable Luro project");
+    println!("  luro new <name> [--template adventure3d|fps|platformer2d|topdown2d]");
     println!("  luro play [scene.lscene | game.lpak]         Launch standalone native wgpu runtime");
     println!("  luro vault search <query>                    Search local Luro Vault v2 (BM25 + 0 AI tokens)");
     println!("  luro vault export <asset_id> <out.lpkg>      Export SHA-256 verified .lpkg package");
@@ -61,10 +61,23 @@ fn cmd_new(args: &[String]) {
         eprintln!("Usage: luro new <project_name> [--2d | --3d]");
         std::process::exit(1);
     };
-    let mode = if args.iter().any(|a| a == "--2d") {
-        SceneMode::D2
+    let mut template = if args.iter().any(|a| a == "--2d") {
+        procedural::GameTemplateKind::Platformer2D
     } else {
-        SceneMode::D3
+        procedural::GameTemplateKind::Adventure3D
+    };
+    for idx in 1..args.len() {
+        if args[idx] == "--template" && idx + 1 < args.len() {
+            if let Some(t) = procedural::GameTemplateKind::from_cli_name(&args[idx + 1]) {
+                template = t;
+            }
+        }
+    }
+    let mode = match template {
+        procedural::GameTemplateKind::Adventure3D
+        | procedural::GameTemplateKind::FpsNeonArena3D => SceneMode::D3,
+        procedural::GameTemplateKind::Platformer2D
+        | procedural::GameTemplateKind::TopDownDungeon2D => SceneMode::D2,
     };
 
     let root = PathBuf::from(name);
@@ -85,10 +98,7 @@ fn cmd_new(args: &[String]) {
         std::process::exit(1);
     }
 
-    let starter_scene = match mode {
-        SceneMode::D3 => procedural::generate_3d_adventure_scene(name, 42),
-        SceneMode::D2 => procedural::generate_2d_scene(name, true),
-    };
+    let starter_scene = procedural::generate_template(template, name, 42);
     if let Err(err) = starter_scene.save_to_file(scenes_dir.join("main.lscene")) {
         eprintln!("Failed to write main.lscene: {err}");
         std::process::exit(1);

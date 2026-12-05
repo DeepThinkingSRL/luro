@@ -135,11 +135,12 @@ fn apply_command(world: &mut LuroWorld, cmd: &EditorCommand, reverse: bool) {
     }
 }
 
-/// Core editor session state supporting Unity-style Play/Stop scene snapshots.
+/// Core editor session state supporting Unity-style Play/Stop scene snapshots & Multi-Selection.
 pub struct EditorSession {
     pub play_state: EditorPlayState,
     pub gizmo_mode: GizmoMode,
     pub selected_entity: Option<Uuid>,
+    pub selected_entities: Vec<Uuid>,
     pub undo_stack: UndoStack,
     edit_snapshot: Option<SceneDocument>,
 }
@@ -150,6 +151,7 @@ impl Default for EditorSession {
             play_state: EditorPlayState::Editing,
             gizmo_mode: GizmoMode::Translate,
             selected_entity: None,
+            selected_entities: Vec::new(),
             undo_stack: UndoStack::default(),
             edit_snapshot: None,
         }
@@ -157,6 +159,44 @@ impl Default for EditorSession {
 }
 
 impl EditorSession {
+    pub fn select_single(&mut self, id: Option<Uuid>) {
+        self.selected_entity = id;
+        self.selected_entities.clear();
+        if let Some(u) = id {
+            self.selected_entities.push(u);
+        }
+    }
+
+    pub fn toggle_select(&mut self, id: Uuid) {
+        if let Some(pos) = self.selected_entities.iter().position(|&u| u == id) {
+            self.selected_entities.remove(pos);
+            if self.selected_entity == Some(id) {
+                self.selected_entity = self.selected_entities.last().copied();
+            }
+        } else {
+            self.selected_entities.push(id);
+            self.selected_entity = Some(id);
+        }
+    }
+
+    pub fn set_multi_selection(&mut self, ids: Vec<Uuid>) {
+        self.selected_entities = ids;
+        self.selected_entity = self.selected_entities.first().copied();
+    }
+
+    pub fn is_selected(&self, id: Uuid) -> bool {
+        self.selected_entity == Some(id) || self.selected_entities.contains(&id)
+    }
+
+    pub fn all_selected(&self) -> Vec<Uuid> {
+        let mut out = self.selected_entities.clone();
+        if let Some(primary) = self.selected_entity {
+            if !out.contains(&primary) {
+                out.push(primary);
+            }
+        }
+        out
+    }
     pub fn enter_play_mode(&mut self, world: &LuroWorld) {
         if self.play_state == EditorPlayState::Editing {
             self.edit_snapshot = Some(world.to_scene_document());
@@ -214,7 +254,7 @@ impl EditorSession {
             after,
         });
         if let Some(&root_id) = spawned.first() {
-            self.selected_entity = Some(root_id);
+            self.select_single(Some(root_id));
         }
         spawned
     }
@@ -290,5 +330,29 @@ mod tests {
 
         assert_eq!(UiPreviewDevice::SteamDeck16x10.resolution(), [1280.0, 800.0]);
         assert_eq!(UiPreviewDevice::IosPortrait.resolution(), [1170.0, 2532.0]);
+    }
+
+    #[test]
+    fn multi_selection_shift_toggle_and_marquee_batch() {
+        let mut editor = EditorSession::default();
+        let a = Uuid::new_v4();
+        let b = Uuid::new_v4();
+        let c = Uuid::new_v4();
+
+        editor.select_single(Some(a));
+        assert!(editor.is_selected(a));
+        assert_eq!(editor.all_selected().len(), 1);
+
+        editor.toggle_select(b);
+        assert!(editor.is_selected(a) && editor.is_selected(b));
+        assert_eq!(editor.all_selected().len(), 2);
+
+        editor.toggle_select(a);
+        assert!(!editor.is_selected(a) && editor.is_selected(b));
+        assert_eq!(editor.selected_entity, Some(b));
+
+        editor.set_multi_selection(vec![a, b, c]);
+        assert_eq!(editor.all_selected().len(), 3);
+        assert_eq!(editor.selected_entity, Some(a));
     }
 }

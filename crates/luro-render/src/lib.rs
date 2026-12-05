@@ -219,6 +219,19 @@ impl ViewportCamera {
         (near, (far - near).normalize_or_zero())
     }
 
+    /// Projects a world-space point into normalized `[0..1, 0..1]` viewport coordinates (for Marquee Box selection).
+    pub fn world_to_screen_norm(&self, world_pos: Vec3, mode: SceneMode) -> Option<(f32, f32)> {
+        let clip = self.view_projection_for_mode(mode) * world_pos.extend(1.0);
+        if clip.w <= 1e-4 {
+            return None;
+        }
+        let ndc = clip.truncate() / clip.w;
+        if ndc.z < 0.0 || ndc.z > 1.0 {
+            return None;
+        }
+        Some(((ndc.x + 1.0) * 0.5, (1.0 - ndc.y) * 0.5))
+    }
+
     /// Tests if a world ray hits one of the X/Y/Z axis handles of a gizmo at `origin`.
     pub fn pick_gizmo_axis(&self, ray_origin: Vec3, ray_dir: Vec3, origin: Vec3, len: f32) -> GizmoAxis {
         let axes = [

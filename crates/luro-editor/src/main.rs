@@ -36,7 +36,8 @@ use luro_render::{
 };
 use luro_runtime::{cook_and_export, CookReport, ExportTarget, LuroRuntime};
 use luro_scripting::{SandboxPolicy, ScriptHost};
-use luro_stdlib::{procedural, CapabilityMode, StdlibRuntimeState};
+use luro_stdlib::procedural::{self, GameTemplateKind};
+use luro_stdlib::{CapabilityMode, StdlibRuntimeState};
 use luro_vault::{AssetKind, AssetManifest, AssetOrigin, VaultIndex, VaultQuery};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -130,11 +131,14 @@ enum DragAssetPayload {
 
 struct FreeDragState {
     entity_uuid: uuid::Uuid,
+    before_scene: SceneDocument,
     start_transform: Transform3D,
     grab_offset_xz: Vec3,
     height_above_terrain: f32,
     footprint_radius: f32,
     is_clear: bool,
+    /// Additional multi-selected peers moved together as a cohesive group: `(uuid, offset_xz_from_primary, height_above_terrain)`.
+    peers: Vec<(uuid::Uuid, Vec3, f32)>,
 }
 
 struct LiveAiSession {
@@ -220,12 +224,13 @@ struct LuroEditorApp {
     audio: AudioEngine,
     vault: VaultIndex,
 
-    // Skeletal Animation Engine
+    // Skeletal Animation Engine & State Machine
     skinned_rig: SkinnedAsset,
     anim_clip_idx: usize,
     anim_time: f32,
     anim_playing: bool,
     anim_speed: f32,
+    anim_attack_timer: f32,
     anim_glb_path: String,
     anim_status: String,
 
@@ -252,12 +257,15 @@ struct LuroEditorApp {
     mobile_touch_preview: bool,
     fly_speed: f32,
 
-    // Interactive Gizmo, Sims-Style Free Drag & Terrain Sculptor state
+    // Interactive Gizmo, Sims-Style Free Drag, Marquee Box & Terrain Sculptor state
     active_gizmo_axis: GizmoAxis,
     gizmo_drag_start_transform: Option<Transform3D>,
     free_drag: Option<FreeDragState>,
+    marquee_start: Option<egui::Pos2>,
+    marquee_current: Option<egui::Pos2>,
     sims_grid_snap: bool,
     sims_snap_step: f32,
+    time_of_day: f32,
     sculpt_mode: bool,
     sculpt_brush: TerrainBrush,
     sculpt_radius: f32,
@@ -427,6 +435,7 @@ impl LuroEditorApp {
             anim_time: 0.0,
             anim_playing: true,
             anim_speed: 1.0,
+            anim_attack_timer: 0.0,
             anim_glb_path: "assets/models/mixamo_character.glb".into(),
             anim_status: "Rig integrado activo: 6 huesos (Idle / Run / HeroSlash)".into(),
             shader_graph,
@@ -449,8 +458,11 @@ impl LuroEditorApp {
             active_gizmo_axis: GizmoAxis::None,
             gizmo_drag_start_transform: None,
             free_drag: None,
+            marquee_start: None,
+            marquee_current: None,
             sims_grid_snap: false,
             sims_snap_step: 0.5,
+            time_of_day: 13.5,
             sculpt_mode: false,
             sculpt_brush: TerrainBrush::Raise,
             sculpt_radius: 5.5,
@@ -560,6 +572,12 @@ impl LuroEditorApp {
             self.input.set_source(InputSource::Key("D".into()), i.key_down(egui::Key::D) || i.key_down(egui::Key::ArrowRight));
             self.input.set_source(InputSource::Key("Space".into()), i.key_down(egui::Key::Space));
             self.input.set_source(InputSource::Key("Shift".into()), i.modifiers.shift);
+            if i.key_pressed(egui::Key::F) && self.skinned_rig.clips.len() >= 3 && self.anim_attack_timer <= 0.0 {
+                self.anim_attack_timer = self.skinned_rig.clips[2].duration;
+                self.anim_clip_idx = 2;
+                self.anim_time = 0.0;
+                self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.4);
+            }
         });
     }
 
@@ -573,14 +591,22 @@ impl LuroEditorApp {
             |x, z| terrain_ref.sample_height(x, z),
         );
 
-        // Automatically switch Hero skeletal rig between Idle (0) and Run (1) when moving!
-        let moving = self.input.is_action_pressed("move_up")
-            || self.input.is_action_pressed("move_down")
-            || self.input.is_action_pressed("move_left")
-            || self.input.is_action_pressed("move_right");
-        if self.skinned_rig.clips.len() >= 2 {
-            self.anim_clip_idx = if moving { 1 } else { 0 };
-            self.anim_speed = if self.input.is_action_pressed("sprint") { 1.65 } else { 1.0 };
+        // Live Animation State Machine: Idle (0) <-> Run (1) <-> HeroSlash (2)
+        if self.anim_attack_timer > 0.0 {
+            self.anim_attack_timer = (self.anim_attack_timer - dt).max(0.0);
+            if self.skinned_rig.clips.len() >= 3 {
+                self.anim_clip_idx = 2;
+                self.anim_speed = 1.0;
+            }
+        } else {
+            let moving = self.input.is_action_pressed("move_up")
+                || self.input.is_action_pressed("move_down")
+                || self.input.is_action_pressed("move_left")
+                || self.input.is_action_pressed("move_right");
+            if self.skinned_rig.clips.len() >= 2 {
+                self.anim_clip_idx = if moving { 1 } else { 0 };
+                self.anim_speed = if self.input.is_action_pressed("sprint") { 1.65 } else { 1.0 };
+            }
         }
 
         for ev in &self.stdlib.events_emitted {
@@ -905,21 +931,85 @@ impl LuroEditorApp {
     }
 
     fn duplicate_selected(&mut self) {
-        let Some(sel) = self.session.selected_entity else { return };
-        let doc = self.world.to_scene_document();
-        if let Some(mut bp) = doc.entities.into_iter().find(|e| e.uuid == sel) {
-            let before = self.world.to_scene_document();
-            bp.uuid = uuid::Uuid::new_v4();
-            bp.name = format!("{}_Copy", bp.name);
-            bp.transform.position += Vec3::new(1.5, 0.0, 0.0);
-            let new_id = bp.uuid;
-            self.world.spawn_blueprint(&bp);
+        let selected_ids = self.session.all_selected();
+        if selected_ids.is_empty() {
+            return;
+        }
+        let before = self.world.to_scene_document();
+        let mut new_ids = Vec::new();
+        for sel in selected_ids {
+            if let Some(mut bp) = self.world.extract_blueprint(sel) {
+                bp.uuid = uuid::Uuid::new_v4();
+                bp.name = format!("{}_Copy", bp.name);
+                bp.transform.position += Vec3::new(1.5, 0.0, 0.0);
+                let nid = bp.uuid;
+                self.world.spawn_blueprint(&bp);
+                new_ids.push(nid);
+            }
+        }
+        if !new_ids.is_empty() {
             self.world.propagate_transforms();
             let after = self.world.to_scene_document();
-            self.session.undo_stack.push(EditorCommand::SceneSnapshot { label: "Duplicate".into(), before, after });
-            self.session.selected_entity = Some(new_id);
-            self.toast("Entidad duplicada (Ctrl+D)");
+            let count = new_ids.len();
+            self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+                label: format!("Duplicate {count} entity(s)"),
+                before,
+                after,
+            });
+            self.session.set_multi_selection(new_ids);
+            self.toast(format!("Duplicada(s) {count} entidad(es) (Ctrl+D)"));
         }
+    }
+
+    fn delete_selected_entities(&mut self) {
+        let selected_ids = self.session.all_selected();
+        if selected_ids.is_empty() {
+            return;
+        }
+        let before = self.world.to_scene_document();
+        let count = selected_ids.len();
+        for id in selected_ids {
+            self.world.despawn_by_uuid(id);
+        }
+        let after = self.world.to_scene_document();
+        self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+            label: format!("Delete {count} entity(s)"),
+            before,
+            after,
+        });
+        self.session.select_single(None);
+        self.toast(format!("Eliminada(s) {count} entidad(es) (Ctrl+Z disponible)"));
+    }
+
+    fn apply_time_of_day(&mut self, hour: f32) {
+        self.time_of_day = hour.clamp(5.0, 23.0);
+        // Sun arc across sky from 6:00 (east) -> 12:00 (zenith) -> 18:30 (west) -> night
+        let day_t = ((self.time_of_day - 6.0) / 12.5).clamp(-0.2, 1.3);
+        let elev_angle = (day_t * std::f32::consts::PI).sin();
+        let azimuth = (day_t - 0.5) * 2.6;
+        let sun_pos = Vec3::new(
+            azimuth.sin() * 24.0,
+            (elev_angle * 26.0).max(3.5),
+            azimuth.cos() * 14.0,
+        );
+
+        let (amb, sun_col, intensity) = if self.time_of_day < 7.5 || self.time_of_day > 19.5 {
+            ([0.09, 0.09, 0.24, 1.0], [0.55, 0.66, 1.0], 1.35)
+        } else if self.time_of_day < 9.2 || self.time_of_day > 17.2 {
+            ([0.30, 0.18, 0.12, 1.0], [1.0, 0.68, 0.38], 2.35)
+        } else {
+            ([0.22, 0.25, 0.28, 1.0], [1.0, 0.96, 0.88], 2.25)
+        };
+
+        self.world.ambient_color = amb;
+        for (_e, (light, transform)) in self.world.ecs.query_mut::<(&mut LightComponent, &mut Transform3D)>() {
+            if light.kind == LightKind::Directional {
+                transform.position = sun_pos;
+                light.color = sun_col;
+                light.intensity = intensity;
+            }
+        }
+        self.world.propagate_transforms();
     }
 
     fn spawn_asset(&mut self, name: &str, mesh_uri: &str, color: [f32; 4], y_offset: f32, dynamic: bool, tag: Option<&str>) {
@@ -1185,6 +1275,19 @@ impl LuroEditorApp {
                         }
                     }
 
+                    egui::ComboBox::from_id_salt("game_templates_menu")
+                        .width(116.0)
+                        .selected_text("🎮 Templates")
+                        .show_ui(ui, |ui| {
+                            for &kind in GameTemplateKind::all() {
+                                if ui.selectable_label(false, kind.label()).clicked() {
+                                    let doc = procedural::generate_template(kind, kind.label(), 42);
+                                    self.load_scene_doc(doc, kind.label());
+                                    self.toast(format!("Cargado template: {}", kind.label()));
+                                }
+                            }
+                        });
+
                     ui.separator();
 
                     let is_playing = self.session.play_state == EditorPlayState::Playing;
@@ -1251,6 +1354,20 @@ impl LuroEditorApp {
                     ui.separator();
                     ui.checkbox(&mut self.sims_grid_snap, "🧲 Snap Sims")
                         .on_hover_text("Ajuste a cuadrícula estilo The Sims al arrastrar libremente (Shift = snap temporal, Alt = libre, Q/E o ,/. = rotar 45°)");
+                    let mut tod = self.time_of_day;
+                    if ui
+                        .add(
+                            egui::DragValue::new(&mut tod)
+                                .range(5.0..=23.0)
+                                .speed(0.1)
+                                .prefix("☀ ")
+                                .suffix("h"),
+                        )
+                        .on_hover_text("Hora del día: mueve el Sol 3D, Skybox físico y Cascaded Shadows en vivo")
+                        .changed()
+                    {
+                        self.apply_time_of_day(tod);
+                    }
                     ui.checkbox(&mut self.enable_shadows, "Sombras");
                     ui.checkbox(&mut self.enable_bloom, "Bloom");
                     ui.checkbox(&mut self.show_grid, "Grid");
@@ -1371,6 +1488,11 @@ impl LuroEditorApp {
                     } else {
                         None
                     },
+                    multi_selected: if self.session.play_state == EditorPlayState::Editing && !self.sculpt_mode {
+                        self.session.all_selected()
+                    } else {
+                        Vec::new()
+                    },
                     free_drag_ring,
                     clear_color: [0.08, 0.10, 0.15, 1.0],
                 },
@@ -1455,50 +1577,91 @@ impl LuroEditorApp {
                                 }
                             }
 
-                            // 2. Otherwise: The Sims-style Free Ground-Plane Drag!
-                            // Grab any entity body directly with the mouse and slide it freely across the terrain!
+                            // 2. Otherwise: The Sims-style Free Ground-Plane Drag OR Marquee Box Selection!
                             if hit_axis == GizmoAxis::None {
-                                if let Some(picked) = self.world.pick_entity_ray(ro, rd) {
-                                    if !self.is_ground_or_terrain(picked) {
+                                let picked_non_ground = self
+                                    .world
+                                    .pick_entity_ray(ro, rd)
+                                    .filter(|&id| !self.is_ground_or_terrain(id));
+
+                                if let Some(picked) = picked_non_ground {
+                                    if !self.session.is_selected(picked) {
+                                        self.session.select_single(Some(picked));
+                                    } else {
                                         self.session.selected_entity = Some(picked);
-                                        if let Some(e) = self.world.entity_by_uuid(picked) {
-                                            if let Ok(t) = self.world.ecs.get::<&Transform3D>(e) {
-                                                let t_copy = *t;
-                                                let footprint_radius = self.estimate_entity_footprint(picked);
-                                                let (grab_offset_xz, height_above_terrain) = match self.world.mode {
-                                                    SceneMode::D3 => {
-                                                        let ground_at_obj = self.terrain.sample_height(t_copy.position.x, t_copy.position.z);
-                                                        let hit = self
-                                                            .camera
-                                                            .ray_terrain_hit(ro, rd, |x, z| self.terrain.sample_height(x, z))
-                                                            .unwrap_or(Vec3::new(t_copy.position.x, ground_at_obj, t_copy.position.z));
-                                                        (
-                                                            Vec3::new(t_copy.position.x - hit.x, 0.0, t_copy.position.z - hit.z),
-                                                            t_copy.position.y - ground_at_obj,
-                                                        )
+                                    }
+                                    if let Some(e) = self.world.entity_by_uuid(picked) {
+                                        if let Ok(t) = self.world.ecs.get::<&Transform3D>(e) {
+                                            let t_copy = *t;
+                                            let footprint_radius = self.estimate_entity_footprint(picked);
+                                            let (grab_offset_xz, height_above_terrain) = match self.world.mode {
+                                                SceneMode::D3 => {
+                                                    let ground_at_obj = self.terrain.sample_height(t_copy.position.x, t_copy.position.z);
+                                                    let hit = self
+                                                        .camera
+                                                        .ray_terrain_hit(ro, rd, |x, z| self.terrain.sample_height(x, z))
+                                                        .unwrap_or(Vec3::new(t_copy.position.x, ground_at_obj, t_copy.position.z));
+                                                    (
+                                                        Vec3::new(t_copy.position.x - hit.x, 0.0, t_copy.position.z - hit.z),
+                                                        t_copy.position.y - ground_at_obj,
+                                                    )
+                                                }
+                                                SceneMode::D2 => {
+                                                    (Vec3::new(t_copy.position.x - ro.x, t_copy.position.y - ro.y, 0.0), 0.0)
+                                                }
+                                            };
+                                            // Capture multi-selected peers so the whole group glides together!
+                                            let mut peers = Vec::new();
+                                            for peer_id in self.session.all_selected() {
+                                                if peer_id == picked || self.is_ground_or_terrain(peer_id) {
+                                                    continue;
+                                                }
+                                                if let Some(pe) = self.world.entity_by_uuid(peer_id) {
+                                                    if let Ok(pt) = self.world.ecs.get::<&Transform3D>(pe) {
+                                                        let peer_ground = if self.world.mode == SceneMode::D3 {
+                                                            self.terrain.sample_height(pt.position.x, pt.position.z)
+                                                        } else {
+                                                            0.0
+                                                        };
+                                                        let rel_off = Vec3::new(
+                                                            pt.position.x - t_copy.position.x,
+                                                            pt.position.y - t_copy.position.y,
+                                                            pt.position.z - t_copy.position.z,
+                                                        );
+                                                        peers.push((peer_id, rel_off, pt.position.y - peer_ground));
                                                     }
-                                                    SceneMode::D2 => {
-                                                        (Vec3::new(t_copy.position.x - ro.x, t_copy.position.y - ro.y, 0.0), 0.0)
-                                                    }
-                                                };
-                                                let is_clear = self.check_placement_clear(picked, t_copy.position, footprint_radius);
-                                                self.free_drag = Some(FreeDragState {
-                                                    entity_uuid: picked,
-                                                    start_transform: t_copy,
-                                                    grab_offset_xz,
-                                                    height_above_terrain,
-                                                    footprint_radius,
-                                                    is_clear,
-                                                });
+                                                }
                                             }
+                                            let is_clear = self.check_placement_clear(picked, t_copy.position, footprint_radius);
+                                            self.free_drag = Some(FreeDragState {
+                                                entity_uuid: picked,
+                                                before_scene: self.world.to_scene_document(),
+                                                start_transform: t_copy,
+                                                grab_offset_xz,
+                                                height_above_terrain,
+                                                footprint_radius,
+                                                is_clear,
+                                                peers,
+                                            });
                                         }
                                     }
+                                } else {
+                                    // Clicked on empty ground/sky -> Start Marquee Box Multi-Selection!
+                                    self.marquee_start = Some(pos);
+                                    self.marquee_current = Some(pos);
                                 }
                             }
                         }
                     }
 
-                    // Active Sims-Style Free Ground-Plane Dragging!
+                    // Active Marquee Box Selection update
+                    if response.dragged_by(egui::PointerButton::Primary) && self.marquee_start.is_some() {
+                        if let Some(pos) = response.interact_pointer_pos() {
+                            self.marquee_current = Some(pos);
+                        }
+                    }
+
+                    // Active Sims-Style Free Ground-Plane Dragging (single or multi-selected group)!
                     if response.dragged_by(egui::PointerButton::Primary) && self.free_drag.is_some() {
                         if let Some(pos) = response.interact_pointer_pos() {
                             let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
@@ -1518,9 +1681,15 @@ impl LuroEditorApp {
                             let use_snap = (self.sims_grid_snap && !alt_down) || (!self.sims_grid_snap && shift_down);
                             let snap_step = self.sims_snap_step.max(0.25);
 
-                            let (entity_uuid, grab_off, height_off, footprint_r) = {
+                            let (entity_uuid, grab_off, height_off, footprint_r, peers_snapshot) = {
                                 let fd = self.free_drag.as_ref().unwrap();
-                                (fd.entity_uuid, fd.grab_offset_xz, fd.height_above_terrain, fd.footprint_radius)
+                                (
+                                    fd.entity_uuid,
+                                    fd.grab_offset_xz,
+                                    fd.height_above_terrain,
+                                    fd.footprint_radius,
+                                    fd.peers.clone(),
+                                )
                             };
 
                             let mut updated_pos = None;
@@ -1560,6 +1729,27 @@ impl LuroEditorApp {
                                         t.rotation = (Quat::from_rotation_y(45.0_f32.to_radians()) * t.rotation).normalize();
                                     }
                                     updated_pos = Some(t.position);
+                                }
+                                // Move all multi-selected peers together conforming to the terrain!
+                                if let Some(primary_pos) = updated_pos {
+                                    for (peer_id, rel_off, peer_h) in &peers_snapshot {
+                                        if let Some(pe) = self.world.entity_by_uuid(*peer_id) {
+                                            if let Ok(mut pt) = self.world.ecs.get::<&mut Transform3D>(pe) {
+                                                match self.world.mode {
+                                                    SceneMode::D3 => {
+                                                        let px = (primary_pos.x + rel_off.x).clamp(-22.5, 22.5);
+                                                        let pz = (primary_pos.z + rel_off.z).clamp(-22.5, 22.5);
+                                                        let py = self.terrain.sample_height(px, pz) + *peer_h;
+                                                        pt.position = Vec3::new(px, py, pz);
+                                                    }
+                                                    SceneMode::D2 => {
+                                                        pt.position.x = primary_pos.x + rel_off.x;
+                                                        pt.position.y = primary_pos.y + rel_off.y;
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                                 self.world.propagate_transforms();
                             }
@@ -1619,7 +1809,15 @@ impl LuroEditorApp {
 
                     if response.drag_stopped_by(egui::PointerButton::Primary) {
                         if let Some(fd) = self.free_drag.take() {
-                            if let Some(e) = self.world.entity_by_uuid(fd.entity_uuid) {
+                            if !fd.peers.is_empty() {
+                                let after = self.world.to_scene_document();
+                                self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+                                    label: format!("Move {} entities", fd.peers.len() + 1),
+                                    before: fd.before_scene,
+                                    after,
+                                });
+                                self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.22);
+                            } else if let Some(e) = self.world.entity_by_uuid(fd.entity_uuid) {
                                 if let Ok(after) = self.world.ecs.get::<&Transform3D>(e) {
                                     if *after != fd.start_transform {
                                         self.session.undo_stack.push(EditorCommand::SetTransform {
@@ -1629,6 +1827,28 @@ impl LuroEditorApp {
                                         });
                                         self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.2);
                                     }
+                                }
+                            }
+                        }
+                        if let (Some(m_start), Some(m_end)) = (self.marquee_start.take(), self.marquee_current.take()) {
+                            let mrect = egui::Rect::from_two_pos(m_start, m_end);
+                            if mrect.width() > 6.0 || mrect.height() > 6.0 {
+                                let mut hits = Vec::new();
+                                for (_e, (stable, t)) in self.world.ecs.query::<(&luro_core::StableId, &Transform3D)>().iter() {
+                                    if self.is_ground_or_terrain(stable.0) {
+                                        continue;
+                                    }
+                                    if let Some((sx, sy)) = self.camera.world_to_screen_norm(t.position, self.world.mode) {
+                                        let sp = egui::pos2(rect.min.x + sx * rect.width(), rect.min.y + sy * rect.height());
+                                        if mrect.contains(sp) {
+                                            hits.push(stable.0);
+                                        }
+                                    }
+                                }
+                                let count = hits.len();
+                                self.session.set_multi_selection(hits);
+                                if count > 0 {
+                                    self.toast(format!("🟦 Seleccionadas {count} entidad(es) (arrastra cualquiera juntas o Ctrl+D)"));
                                 }
                             }
                         }
@@ -1651,8 +1871,31 @@ impl LuroEditorApp {
                             let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
                             let ny = (pos.y - rect.min.y) / rect.height().max(1.0);
                             let (origin, dir) = self.camera.screen_to_ray(nx, ny, self.world.mode);
-                            self.session.selected_entity = self.world.pick_entity_ray(origin, dir);
+                            let picked = self.world.pick_entity_ray(origin, dir);
+                            let shift = ui.input(|i| i.modifiers.shift);
+                            if shift {
+                                if let Some(id) = picked {
+                                    self.session.toggle_select(id);
+                                }
+                            } else {
+                                self.session.select_single(picked);
+                            }
                         }
+                    }
+
+                    // Render live translucent cyan Marquee Box overlay while dragging on empty space
+                    if let (Some(m_start), Some(m_end)) = (self.marquee_start, self.marquee_current) {
+                        let mrect = egui::Rect::from_two_pos(m_start, m_end);
+                        ui.painter().rect_filled(
+                            mrect,
+                            2.0,
+                            egui::Color32::from_rgba_unmultiplied(56, 189, 248, 42),
+                        );
+                        ui.painter().rect_stroke(
+                            mrect,
+                            2.0,
+                            egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(56, 189, 248)),
+                        );
                     }
                 }
             }
@@ -1936,7 +2179,7 @@ impl LuroEditorApp {
         let has_kids = !kids.is_empty();
         let is_collapsed = self.collapsed_entities.contains(&uuid);
         let icon = entity_icon(name);
-        let selected = self.session.selected_entity == Some(uuid);
+        let selected = self.session.is_selected(uuid);
 
         let row_resp = ui
             .horizontal(|ui| {
@@ -1968,7 +2211,11 @@ impl LuroEditorApp {
                         .sense(egui::Sense::click_and_drag()),
                 );
                 if resp.clicked() {
-                    self.session.selected_entity = Some(uuid);
+                    if ui.input(|i| i.modifiers.shift) {
+                        self.session.toggle_select(uuid);
+                    } else {
+                        self.session.select_single(Some(uuid));
+                    }
                 }
                 if resp.drag_started() {
                     self.dragging_hierarchy_entity = Some(uuid);
@@ -2184,11 +2431,7 @@ impl LuroEditorApp {
                     self.save_selected_as_prefab();
                 }
                 if ui.small_button("🗑 Del").clicked() {
-                    let before = self.world.to_scene_document();
-                    self.world.despawn_by_uuid(sel);
-                    let after = self.world.to_scene_document();
-                    self.session.undo_stack.push(EditorCommand::SceneSnapshot { label: "Delete".into(), before, after });
-                    self.session.selected_entity = None;
+                    self.delete_selected_entities();
                 }
             });
         }
@@ -2597,14 +2840,20 @@ impl LuroEditorApp {
 
     fn ui_animator(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.strong(format!("Rig: {} ({} huesos)", self.skinned_rig.name, self.skinned_rig.bones.len()));
+            ui.strong(format!("🦴 {} ({} huesos)", self.skinned_rig.name, self.skinned_rig.bones.len()));
             ui.separator();
             ui.checkbox(&mut self.anim_playing, "▶ Reproducir");
-            ui.add(egui::Slider::new(&mut self.anim_speed, 0.1..=2.5).text("Velocidad"));
+            ui.add(egui::Slider::new(&mut self.anim_speed, 0.1..=2.5).text("Vel."));
+            if self.skinned_rig.clips.len() >= 3 && ui.small_button("⚔ Probar Slash (F)").clicked() {
+                self.anim_clip_idx = 2;
+                self.anim_time = 0.0;
+                self.anim_playing = true;
+                self.anim_attack_timer = self.skinned_rig.clips[2].duration;
+            }
             ui.separator();
-            ui.label("Importar Mixamo/Blender .glb:");
-            ui.add(egui::TextEdit::singleline(&mut self.anim_glb_path).desired_width(210.0));
-            if ui.small_button("📥 Cargar Rig .glb").clicked() {
+            ui.label(".glb:");
+            ui.add(egui::TextEdit::singleline(&mut self.anim_glb_path).desired_width(175.0));
+            if ui.small_button("📥 Cargar").clicked() {
                 match SkinnedAsset::load_gltf(&self.anim_glb_path) {
                     Ok(asset) => {
                         self.anim_status = format!(
@@ -2621,26 +2870,166 @@ impl LuroEditorApp {
                     Err(e) => self.anim_status = format!("❌ {e}"),
                 }
             }
-            if ui.small_button("🛡 Rig Héroe Default").clicked() {
+            if ui.small_button("🛡 Rig Default").clicked() {
                 self.skinned_rig = SkinnedAsset::procedural_rigged_hero();
                 self.anim_clip_idx = 0;
                 self.anim_status = "Rig integrado activo: 6 huesos (Idle / Run / HeroSlash)".into();
             }
         });
 
-        ui.horizontal_wrapped(|ui| {
-            ui.label("Clips de Animación:");
-            for (idx, clip) in self.skinned_rig.clips.iter().enumerate() {
-                if ui.selectable_label(self.anim_clip_idx == idx, format!("🎞 {} ({:.2}s)", clip.name, clip.duration)).clicked() {
+        ui.columns(2, |cols| {
+            // Left: Visual Animation State Machine Graph (Idle <-> Run <-> HeroSlash)
+            cols[0].strong("🔀 State Machine Visual");
+            let sm_size = egui::vec2(cols[0].available_width(), (cols[0].available_height() - 18.0).max(115.0));
+            let (sm_rect, _) = cols[0].allocate_exact_size(sm_size, egui::Sense::hover());
+            let painter = cols[0].painter_at(sm_rect);
+            painter.rect_filled(sm_rect, 6.0, egui::Color32::from_rgb(13, 18, 28));
+            painter.rect_stroke(sm_rect, 6.0, egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(45, 58, 78)));
+
+            let clip_count = self.skinned_rig.clips.len();
+            let node_w = 104.0_f32;
+            let node_h = 34.0_f32;
+            let positions = [
+                sm_rect.min + egui::vec2(16.0, 26.0),
+                sm_rect.min + egui::vec2((sm_rect.width() * 0.5 - node_w * 0.5).max(132.0), 26.0),
+                sm_rect.min + egui::vec2((sm_rect.width() * 0.34).max(80.0), (sm_rect.height() - node_h - 14.0).max(74.0)),
+            ];
+
+            // Draw transition wires between states
+            if clip_count >= 2 {
+                let p0 = positions[0] + egui::vec2(node_w, node_h * 0.5);
+                let p1 = positions[1] + egui::vec2(0.0, node_h * 0.5);
+                painter.line_segment([p0, p1], egui::Stroke::new(1.8_f32, egui::Color32::from_rgb(56, 189, 248)));
+                painter.text(
+                    egui::pos2((p0.x + p1.x) * 0.5, p0.y - 10.0),
+                    egui::Align2::CENTER_CENTER,
+                    "speed > 0.1",
+                    egui::FontId::proportional(9.5),
+                    egui::Color32::from_rgb(148, 163, 184),
+                );
+            }
+            if clip_count >= 3 {
+                let p0 = positions[0] + egui::vec2(node_w * 0.5, node_h);
+                let p1 = positions[1] + egui::vec2(node_w * 0.5, node_h);
+                let p2 = positions[2] + egui::vec2(node_w * 0.5, 0.0);
+                painter.line_segment([p0, p2], egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(251, 191, 36)));
+                painter.line_segment([p1, p2], egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(251, 191, 36)));
+                painter.text(
+                    egui::pos2(p2.x + 48.0, (p0.y + p2.y) * 0.5),
+                    egui::Align2::CENTER_CENTER,
+                    "F / Slash",
+                    egui::FontId::proportional(9.5),
+                    egui::Color32::from_rgb(251, 191, 36),
+                );
+            }
+
+            for (idx, clip) in self.skinned_rig.clips.iter().take(3).enumerate() {
+                let nr = egui::Rect::from_min_size(positions[idx], egui::vec2(node_w, node_h));
+                let active = self.anim_clip_idx == idx;
+                let fill = if active {
+                    egui::Color32::from_rgb(16, 132, 86)
+                } else {
+                    egui::Color32::from_rgb(28, 36, 52)
+                };
+                painter.rect_filled(nr, 6.0, fill);
+                painter.rect_stroke(
+                    nr,
+                    6.0,
+                    egui::Stroke::new(
+                        if active { 2.0_f32 } else { 1.0_f32 },
+                        if active {
+                            egui::Color32::from_rgb(110, 231, 183)
+                        } else {
+                            egui::Color32::from_rgb(80, 96, 120)
+                        },
+                    ),
+                );
+                painter.text(
+                    nr.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("{} ({:.1}s)", clip.name, clip.duration),
+                    egui::FontId::proportional(11.0),
+                    egui::Color32::WHITE,
+                );
+                let resp = cols[0].interact(nr, egui::Id::new(("sm_state", idx)), egui::Sense::click());
+                if resp.clicked() {
                     self.anim_clip_idx = idx;
                     self.anim_time = 0.0;
                 }
             }
-        });
 
-        let dur = self.skinned_rig.clips.get(self.anim_clip_idx).map(|c| c.duration).unwrap_or(1.0).max(0.05);
-        ui.add(egui::Slider::new(&mut self.anim_time, 0.0..=dur).text("Timeline (s)"));
-        ui.colored_label(egui::Color32::from_rgb(110, 231, 183), &self.anim_status);
+            // Right: Interactive Keyframe Timeline Scrubber per Bone
+            let dur = self.skinned_rig.clips.get(self.anim_clip_idx).map(|c| c.duration).unwrap_or(1.0).max(0.05);
+            cols[1].horizontal(|ui| {
+                ui.strong(format!("🎞 Timeline ({:.2}s / {:.2}s)", self.anim_time, dur));
+                ui.colored_label(egui::Color32::from_rgb(110, 231, 183), &self.anim_status);
+            });
+            let tl_size = egui::vec2(cols[1].available_width(), (cols[1].available_height() - 18.0).max(115.0));
+            let (tl_rect, tl_resp) = cols[1].allocate_exact_size(tl_size, egui::Sense::click_and_drag());
+            let tp = cols[1].painter_at(tl_rect);
+            tp.rect_filled(tl_rect, 6.0, egui::Color32::from_rgb(12, 16, 24));
+            let label_w = 72.0_f32;
+            let track_x0 = tl_rect.min.x + label_w;
+            let track_w = (tl_rect.width() - label_w - 8.0).max(40.0);
+
+            if tl_resp.clicked() || tl_resp.dragged() {
+                if let Some(pos) = tl_resp.interact_pointer_pos() {
+                    let norm = ((pos.x - track_x0) / track_w).clamp(0.0, 1.0);
+                    self.anim_time = norm * dur;
+                }
+            }
+
+            let row_h = (tl_rect.height() / self.skinned_rig.bones.len().max(1) as f32).clamp(16.0, 24.0);
+            for (b_idx, bone) in self.skinned_rig.bones.iter().enumerate() {
+                let y = tl_rect.min.y + b_idx as f32 * row_h;
+                if y + row_h > tl_rect.max.y + 2.0 {
+                    break;
+                }
+                let row_bg = if b_idx % 2 == 0 {
+                    egui::Color32::from_rgb(18, 24, 34)
+                } else {
+                    egui::Color32::from_rgb(14, 19, 28)
+                };
+                tp.rect_filled(
+                    egui::Rect::from_min_size(egui::pos2(tl_rect.min.x, y), egui::vec2(tl_rect.width(), row_h)),
+                    0.0,
+                    row_bg,
+                );
+                tp.text(
+                    egui::pos2(tl_rect.min.x + 6.0, y + row_h * 0.5),
+                    egui::Align2::LEFT_CENTER,
+                    &bone.name,
+                    egui::FontId::proportional(10.5),
+                    egui::Color32::from_rgb(203, 213, 225),
+                );
+                if let Some(clip) = self.skinned_rig.clips.get(self.anim_clip_idx) {
+                    for ch in clip.channels.iter().filter(|c| c.bone_index == b_idx) {
+                        for &kt in &ch.times {
+                            let kx = track_x0 + (kt / dur).clamp(0.0, 1.0) * track_w;
+                            let ky = y + row_h * 0.5;
+                            let d = 4.0;
+                            tp.add(egui::Shape::convex_polygon(
+                                vec![
+                                    egui::pos2(kx, ky - d),
+                                    egui::pos2(kx + d, ky),
+                                    egui::pos2(kx, ky + d),
+                                    egui::pos2(kx - d, ky),
+                                ],
+                                egui::Color32::from_rgb(250, 204, 21),
+                                egui::Stroke::NONE,
+                            ));
+                        }
+                    }
+                }
+            }
+
+            // Red draggable playhead line
+            let ph_x = track_x0 + (self.anim_time / dur).clamp(0.0, 1.0) * track_w;
+            tp.line_segment(
+                [egui::pos2(ph_x, tl_rect.min.y), egui::pos2(ph_x, tl_rect.max.y)],
+                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(244, 63, 94)),
+            );
+        });
     }
 
     fn ui_multimodal_ai(&mut self, ui: &mut egui::Ui) {
@@ -3620,6 +4009,7 @@ impl eframe::App for LuroEditorApp {
 
         if !ctx.wants_keyboard_input() && self.session.play_state == EditorPlayState::Editing {
             let mut want_dup = false;
+            let mut want_del = false;
             ctx.input(|i| {
                 if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
                     self.session.undo_stack.undo(&mut self.world);
@@ -3629,6 +4019,9 @@ impl eframe::App for LuroEditorApp {
                 }
                 if i.modifiers.ctrl && i.key_pressed(egui::Key::D) {
                     want_dup = true;
+                }
+                if i.key_pressed(egui::Key::Delete) {
+                    want_del = true;
                 }
                 if !i.pointer.secondary_down() && self.free_drag.is_none() {
                     if i.key_pressed(egui::Key::W) {
@@ -3647,6 +4040,9 @@ impl eframe::App for LuroEditorApp {
             });
             if want_dup {
                 self.duplicate_selected();
+            }
+            if want_del {
+                self.delete_selected_entities();
             }
         }
 

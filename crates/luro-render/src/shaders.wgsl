@@ -28,7 +28,7 @@ struct FrameUniforms {
     render_flags: vec4<f32>,
     // x = csm_split0, y = csm_split1, z = csm_split2, w = ssao_strength
     csm_params: vec4<f32>,
-    point_lights: array<PointLight, 8>,
+    point_lights: array<PointLight, 16>,
 };
 
 struct ShadowCascadeUniform {
@@ -354,7 +354,7 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
         let specular = spec_tint * frame.light_color.rgb * spec * (0.35 + 0.65 * ndotl);
 
         var point_contrib = vec3<f32>(0.0);
-        let pl_count = min(i32(frame.render_flags.x + 0.5), 8);
+        let pl_count = min(i32(frame.render_flags.x + 0.5), 16);
         for (var i = 0; i < pl_count; i++) {
             let pl = frame.point_lights[i];
             let to_light = pl.pos_radius.xyz - in.world_pos;

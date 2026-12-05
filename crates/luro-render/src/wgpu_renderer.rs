@@ -38,7 +38,7 @@ struct FrameUniforms {
     sky_params: [f32; 4],
     render_flags: [f32; 4],
     csm_params: [f32; 4],
-    point_lights: [PointLightGpu; 8],
+    point_lights: [PointLightGpu; 16],
 }
 
 #[repr(C)]
@@ -139,7 +139,7 @@ struct PostTargets {
     composite_bg: wgpu::BindGroup,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct RenderOverlayOptions {
     pub show_grid: bool,
     pub show_colliders: bool,
@@ -149,6 +149,8 @@ pub struct RenderOverlayOptions {
     pub debug_mode: RenderDebugMode,
     pub active_gizmo_axis: GizmoAxis,
     pub selected_entity: Option<Uuid>,
+    /// Additional entities highlighted during multi-selection (`Shift+Click` / Marquee Box).
+    pub multi_selected: Vec<Uuid>,
     /// Optional Sims-style ground placement ring `(center, radius, yaw_rad, is_clear)`.
     pub free_drag_ring: Option<(Vec3, f32, f32, bool)>,
     pub clear_color: [f64; 4],
@@ -165,6 +167,7 @@ impl Default for RenderOverlayOptions {
             debug_mode: RenderDebugMode::LitPbr,
             active_gizmo_axis: GizmoAxis::None,
             selected_entity: None,
+            multi_selected: Vec::new(),
             free_drag_ring: None,
             clear_color: [0.08, 0.10, 0.14, 1.0],
         }
@@ -620,7 +623,7 @@ impl WgpuSceneRenderer {
             sky_params: [0.14, 0.34, 0.64, 0.0],
             render_flags: [0.0, 0.0, 0.65, 1.0],
             csm_params: [14.0, 34.0, 75.0, 1.0],
-            point_lights: [PointLightGpu::default(); 8],
+            point_lights: [PointLightGpu::default(); 16],
         };
         let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("luro_frame_uniforms"),
@@ -1064,10 +1067,10 @@ impl WgpuSceneRenderer {
 
         let elapsed = self.started_at.elapsed().as_secs_f32();
 
-        // Extract directional light + up to 8 dynamic point lights (including glowing crystals/towers!)
+        // Extract directional light + up to 16 dynamic point lights (including glowing crystals/towers!)
         let mut light_dir = Vec3::new(-0.48, -0.80, -0.36).normalize();
         let mut light_color = [1.0, 0.96, 0.88, 2.2];
-        let mut point_lights = [PointLightGpu::default(); 8];
+        let mut point_lights = [PointLightGpu::default(); 16];
         let mut pl_count = 0usize;
 
         for (_e, (light, global)) in world.ecs.query::<(&LightComponent, &GlobalTransform)>().iter() {
@@ -1080,7 +1083,7 @@ impl WgpuSceneRenderer {
                     light_color = [light.color[0], light.color[1], light.color[2], light.intensity];
                 }
                 LightKind::Point | LightKind::Spot => {
-                    if pl_count < 8 {
+                    if pl_count < 16 {
                         point_lights[pl_count] = PointLightGpu {
                             pos_radius: [pos.x, pos.y, pos.z, 12.0],
                             color_intensity: [light.color[0], light.color[1], light.color[2], light.intensity * 1.4],
@@ -1128,8 +1131,9 @@ impl WgpuSceneRenderer {
         for (entity, (stable, global)) in world.ecs.query::<(&StableId, &GlobalTransform)>().iter() {
             let (scale, _r, world_pos) = global.0.to_scale_rotation_translation();
             let max_scale = scale.x.abs().max(scale.y.abs()).max(scale.z.abs()).max(0.1);
-            let is_selected = overlay.selected_entity == Some(stable.0);
-            if is_selected {
+            let is_primary_selected = overlay.selected_entity == Some(stable.0);
+            let is_selected = is_primary_selected || overlay.multi_selected.contains(&stable.0);
+            if is_primary_selected {
                 selected_pos = Some(world_pos);
             }
 
@@ -1141,14 +1145,14 @@ impl WgpuSceneRenderer {
                 // Auto-attach dynamic point lights & glowing particle anchors to crystals, towers, and sentinels!
                 if mesh_comp.mesh_uri == "builtin://crystal" {
                     particle_anchors.push((world_pos + Vec3::Y * 0.7, [0.35, 0.92, 1.0, 0.9]));
-                    if pl_count < 8 {
+                    if pl_count < 16 {
                         point_lights[pl_count] = PointLightGpu {
                             pos_radius: [world_pos.x, world_pos.y + 0.9, world_pos.z, 8.5],
                             color_intensity: [0.30, 0.88, 1.0, 2.2],
                         };
                         pl_count += 1;
                     }
-                } else if mesh_comp.mesh_uri == "builtin://tower" && pl_count < 8 {
+                } else if mesh_comp.mesh_uri == "builtin://tower" && pl_count < 16 {
                     particle_anchors.push((world_pos + Vec3::Y * 5.2, [1.0, 0.82, 0.35, 0.9]));
                     point_lights[pl_count] = PointLightGpu {
                         pos_radius: [world_pos.x, world_pos.y + 5.2, world_pos.z, 14.0],

@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-05  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `36/36` tests en verde (`cargo test --workspace`) incluyendo validación `naga` de `shaders.wgsl` (CSM 3x + SSAO), BM25/embeddings en Vault v2 y Asset Cooker v2.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `39/39` tests en verde (`cargo test --workspace`) incluyendo test offscreen real en GPU (`wgpu` CSM 3x + 16 Point Lights + SSAO), BM25/embeddings en Vault v2, multi-selección, templates jugables y Asset Cooker v2.
 
 ---
 
@@ -25,7 +25,7 @@
 - **Arquitectura base (12 crates Rust):** `luro-core`, `luro-render`, `luro-editor`, `luro-physics`, `luro-audio`, `luro-input`, `luro-scripting`, `luro-stdlib`, `luro-vault`, `luro-ai`, `luro-runtime`, `luro-cli`.
 - **Renderer 2D/3D PBR + Escalabilidad (`crates/luro-render/src/wgpu_renderer.rs`, `shaders.wgsl`, `lib.rs`):**
   - **GPU Instancing automático** por `(Mesh, Material)` (instancing vertex buffer en sombra y pase principal) + **Frustum Culling** de 6 planos por esfera envolvente + métricas en vivo en Profiler (`Instanced Batches`, `Culled`, `Triángulos`).
-  - **Cascaded Shadow Maps (CSM 3 cascadas reales)** en `texture_depth_2d_array` + modo debug `CSM Cascades` + **SSAO real sobre depth buffer** + **Skybox físico procedural** + **IBL especular/hemisférico** (Fresnel Schlick) + Normal Maps procedurales + HDR Bloom + agua animada + partículas 3D + anillo de colocación estilo *The Sims*.
+  - **Cascaded Shadow Maps (CSM 3 cascadas reales)** en `texture_depth_2d_array` + modo debug `CSM Cascades` + **16 Point Lights dinámicas** + **control de Hora del Día (Sol dinámico)** + **SSAO real sobre depth buffer** + **Skybox físico procedural** + **IBL especular/hemisférico** (Fresnel Schlick) + Normal Maps procedurales + HDR Bloom + agua animada + partículas 3D + anillo de colocación estilo *The Sims*.
   - Gizmos XYZ arrastrables, **arrastre libre en el suelo estilo *The Sims*** (`ray_terrain_hit`, *grab offset*, conformado al terreno, snap `Shift`/`Alt`, rotación 45° `Q`/`E`/`,`/`.`), cámara Unreal Fly (`RMB + WASD/QE`) y escultor de terreno en vivo (`terrain.rs`).
 - **Motor de AI Tool-Calling JSON + World Dressing Determinista (`crates/luro-ai/src/agent.rs`, `crates/luro-ai/src/lib.rs`):**
   - Protocolo tipado `AiToolCall` / `ToolCallPlan` con 9 herramientas atómicas (`spawn_entity`, `sculpt_terrain`, `dress_biome`, `set_atmosphere`, `spawn_water`, `spawn_light`, `tune_player`, `attach_script`, `delete_entities`) conectado a `OllamaProvider` y `OpenAiCompatibleProvider`.
@@ -40,6 +40,9 @@
   - Esquema completo de `UiCanvas`, `UiWidget`, `UiWidgetKind` (`Panel`, `Label`, `Button`, `ProgressBar`, `TouchJoystick`, `TouchButton`) y `UiAnchor` dentro de `SceneDocument` con `#[serde(default)]` (100% retrocompatible con `.lscene` previos).
 - **Editor Visual Pro (`crates/luro-editor/src/main.rs`, `crates/luro-editor/src/lib.rs`):**
   - **Docking libre (`egui_dock`)** con 15 pestañas reordenables/acoplables.
+  - **Multi-selección completa**: `Shift+Click` (Viewport y Jerarquía), **Marquee Box** en el Viewport, resaltado múltiple en GPU, **arrastre libre estilo Sims en grupo**, `Ctrl+D` y `Delete` en 1 transacción Undo.
+  - **Animation Timeline & State Machine visual** (`EditorTab::Animator`): grafo interactivo `Idle ↔ Run ↔ HeroSlash`, scrubber de keyframes por hueso y ataque `F` en Play Mode.
+  - **Biblioteca de Templates jugables en 1 clic (`🎮 Templates` y `luro new --template`)**: *Aventura RPG 3D*, *Arena Shooter Neon 3D*, *Plataformas 2D* y *Dungeon Top-Down 2D* (0 tokens).
   - **Jerarquía colapsable en árbol**: carpetas colapsables por categoría, subárboles padre-hijo con `▸`/`▾`, Colapsar/Expandir todo y reparentado arrastrando entidades dentro de la Jerarquía.
   - **UI Canvas Designer (WYSIWYG)** (`EditorTab::UiDesigner`): vista previa interactiva con drag de widgets en resoluciones **PC 16:9**, **Steam Deck 16:10**, **Android** e **iOS**, más **overlay vivo e interactivo en Play Mode**.
   - **Content Browser con Drag & Drop**: arrastrar prefabs `.lprefab`, modelos `.glb` y assets directamente al Viewport 3D (con raycast al terreno) o Jerarquía, y guardar cualquier entidad seleccionada como `.lprefab` con soporte Undo/Redo.
@@ -69,4 +72,4 @@
 Todos los pilares del plan maestro `v0.3 → v1.0` ya cuentan con implementación funcional, compilando limpio y testeados en el workspace. Los siguientes pasos de evolución son:
 - **Renderizado avanzado opcional:** MSAA 4x configurable, importación de skyboxes `.hdr`/`.exr`, iluminación Clustered/Forward+ para > 8 luces puntuales y GPU Skinning en vertex shader.
 - **Tooling nativo de tienda:** compilar binarios finales Android `.aab` (instalando `cargo-ndk` + Android NDK) y enlazar `steamworks-rs` dinámico con AppID real en Steamworks Partner.
-- **Experiencia de usuario del Editor:** multi-selección (`Shift+Click` / marquee box), Animation Timeline / State Machine visual y biblioteca de templates jugables (RPG, Shooter, Platformer, Top-Down).
+- **Experiencia de usuario del Editor:** presets de cámara rápida (`Top`/`Front`/`Side`), búsqueda global rápida (`Ctrl+K`) y thumbnails en GPU en el Content Browser.
