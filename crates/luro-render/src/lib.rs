@@ -389,4 +389,64 @@ mod tests {
             .expect("should hit hill");
         assert!(hit.y > 0.5, "Hit should land on elevated hill, got {hit:?}");
     }
+
+    #[test]
+    fn wgpu_renderer_renders_csm_instanced_frame_offscreen() {
+        let instance = wgpu::Instance::default();
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        }))
+        .or_else(|| {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            }))
+        });
+        let Some(adapter) = adapter else {
+            return; // Headless CI without GPU adapter
+        };
+        let Ok((device, queue)) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
+        else {
+            return;
+        };
+
+        let fmt = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let mut renderer = WgpuSceneRenderer::new(&device, &queue, fmt);
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("test_offscreen_target"),
+            size: wgpu::Extent3d {
+                width: 256,
+                height: 144,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: fmt,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let doc = luro_core::SceneDocument::default_starter(SceneMode::D3);
+        let world = LuroWorld::from_scene(&doc);
+        let cam = ViewportCamera::default();
+        let stats = renderer.render_to_view(
+            &device,
+            &queue,
+            &view,
+            256,
+            144,
+            &world,
+            &cam,
+            RenderOverlayOptions::default(),
+        );
+        assert!(stats.rendered_entities > 0);
+        assert!(stats.instanced_batches > 0);
+        assert!(stats.draw_calls > 0);
+    }
 }
