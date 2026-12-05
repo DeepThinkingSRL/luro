@@ -21,6 +21,14 @@ edition = "2021"
 license = "MIT"
 repository = "https://github.com/DeepThinkingSRL/Luro"
 
+# Compile external engine dependencies (wgpu, rapier, egui, glam) with full optimizations
+# so `cargo run -p luro-editor` runs at 60-144 FPS smoothly even in dev builds.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
 [workspace.dependencies]
 bytemuck = { version = "1.19", features = ["derive"] }
 eframe = { version = "0.30", default-features = false, features = ["wgpu", "default_fonts"] }

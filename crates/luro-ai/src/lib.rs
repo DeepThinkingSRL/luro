@@ -4,6 +4,11 @@
 //! - Real local Ollama provider (`http://localhost:11434`) & BYOK OpenAI-compatible / Gemini providers
 //! - Resolve-Before-Generate (RBG) engine minimizing token usage
 //! - Zero-to-100 AI Director assembling complete, playable, manually-editable `.lscene` worlds
+//! - Interactive `AiSceneAgent` that modifies live scenes/projects directly from chat prompts
+
+pub mod agent;
+
+pub use agent::{AgentReply, AiSceneAgent};
 
 use luro_core::{AiBudgetMode, SceneDocument, SceneMode};
 use luro_stdlib::{procedural, CapabilityMode};

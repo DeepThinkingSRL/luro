@@ -81,6 +81,7 @@ impl StdlibRuntimeState {
         let move_y = (input.is_action_pressed("move_up") as i32
             - input.is_action_pressed("move_down") as i32) as f32;
         let jump_pressed = input.is_action_just_pressed("jump") || input.is_action_pressed("jump");
+        let sprinting = input.is_action_pressed("sprint");
 
         let mut player_pos: Option<Vec3> = None;
         let mut collected_uuids: Vec<Uuid> = Vec::new();
@@ -99,35 +100,44 @@ impl StdlibRuntimeState {
             let Some(entity) = world.entity_by_uuid(uuid) else { continue };
             match uri.as_str() {
                 "luro.movement.tps_3d" | "luro.movement.fps_3d" => {
-                    let speed = parse_f32(&params, "walk_speed", 5.5);
-                    let jump_force = parse_f32(&params, "jump_force", 7.5);
+                    let base_speed = parse_f32(&params, "walk_speed", 9.0);
+                    let speed = if sprinting { base_speed * 1.65 } else { base_speed };
+                    let jump_force = parse_f32(&params, "jump_force", 11.5);
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
                         let dir = Vec3::new(move_x, 0.0, -move_y).normalize_or_zero();
                         t.position += dir * speed * dt;
                         if dir.length_squared() > 0.01 {
                             let target_yaw = dir.x.atan2(dir.z);
-                            t.rotation = Quat::from_rotation_y(target_yaw);
+                            let target_rot = Quat::from_rotation_y(target_yaw);
+                            t.rotation = t.rotation.slerp(target_rot, (dt * 14.0).min(1.0));
                         }
 
-                        // Simple responsive ground + jump arc for kinematic player controller
+                        // Responsive ground + crisp jump arc with subtle run bobbing
                         let vy = self.vertical_velocity.entry(uuid).or_insert(0.0);
-                        let grounded = t.position.y <= 1.05;
+                        let ground_y = 0.85;
+                        let grounded = t.position.y <= ground_y + 0.06;
                         if grounded && *vy <= 0.0 {
-                            t.position.y = 1.0;
+                            let bob = if dir.length_squared() > 0.01 {
+                                (self.elapsed * if sprinting { 16.0 } else { 11.0 }).sin().abs() * 0.12
+                            } else {
+                                0.0
+                            };
+                            t.position.y = ground_y + bob;
                             *vy = 0.0;
                             if jump_pressed {
                                 *vy = jump_force;
                                 self.events_emitted.push("sfx:jump".into());
                             }
                         } else {
-                            *vy -= 20.0 * dt;
-                            t.position.y = (t.position.y + *vy * dt).max(1.0);
+                            *vy -= 28.0 * dt;
+                            t.position.y = (t.position.y + *vy * dt).max(ground_y);
                         }
                         player_pos = Some(t.position);
                     }
                 }
                 "luro.movement.topdown_2d" => {
-                    let speed = parse_f32(&params, "speed", 5.0);
+                    let base_speed = parse_f32(&params, "speed", 7.5);
+                    let speed = if sprinting { base_speed * 1.5 } else { base_speed };
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
                         let dir = Vec3::new(move_x, move_y, 0.0).normalize_or_zero();
                         t.position += dir * speed * dt;
@@ -135,8 +145,9 @@ impl StdlibRuntimeState {
                     }
                 }
                 "luro.movement.platformer_2d" => {
-                    let speed = parse_f32(&params, "move_speed", 6.0);
-                    let jump_force = parse_f32(&params, "jump_force", 9.5);
+                    let base_speed = parse_f32(&params, "move_speed", 8.0);
+                    let speed = if sprinting { base_speed * 1.45 } else { base_speed };
+                    let jump_force = parse_f32(&params, "jump_force", 11.5);
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
                         t.position.x += move_x * speed * dt;
                         let vy = self.vertical_velocity.entry(uuid).or_insert(0.0);
@@ -145,7 +156,7 @@ impl StdlibRuntimeState {
                         if t.position.y <= -1.5 && *vy <= 0.0 {
                             t.position.y = -1.5;
                             *vy = 0.0;
-                            *coyote = 0.12; // 120ms coyote time
+                            *coyote = 0.14;
                         } else {
                             *coyote = (*coyote - dt).max(0.0);
                         }
@@ -155,7 +166,7 @@ impl StdlibRuntimeState {
                             *coyote = 0.0;
                             self.events_emitted.push("sfx:jump".into());
                         } else if t.position.y > -1.5 || *vy > 0.0 {
-                            *vy -= 24.0 * dt;
+                            *vy -= 28.0 * dt;
                             t.position.y = (t.position.y + *vy * dt).max(-1.5);
                         }
                         player_pos = Some(t.position);
@@ -163,16 +174,18 @@ impl StdlibRuntimeState {
                 }
                 "luro.gameplay.collectible" => {
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
-                        t.rotation = Quat::from_rotation_y(self.elapsed * 2.2);
-                        t.position.y += (self.elapsed * 3.0).sin() * 0.18 * dt;
+                        t.rotation = Quat::from_rotation_y(self.elapsed * 2.4);
+                        t.position.y += (self.elapsed * 3.2).sin() * 0.25 * dt;
                     }
                 }
                 "luro.ai.patrol_enemy" => {
-                    let speed = parse_f32(&params, "patrol_speed", 2.0);
-                    let radius = parse_f32(&params, "patrol_radius", 3.0);
+                    let speed = parse_f32(&params, "patrol_speed", 2.4);
+                    let radius = parse_f32(&params, "patrol_radius", 3.5);
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
-                        t.position.x += (self.elapsed * speed).cos() * radius * 0.4 * dt;
-                        t.rotation = Quat::from_rotation_y((self.elapsed * speed).sin());
+                        let vx = (self.elapsed * speed).cos() * radius * 0.55;
+                        t.position.x += vx * dt;
+                        t.position.y = 1.2 + (self.elapsed * 3.0).sin() * 0.16;
+                        t.rotation = Quat::from_rotation_y(if vx >= 0.0 { 1.4 } else { -1.4 });
                     }
                 }
                 _ => {}
@@ -217,10 +230,12 @@ fn parse_f32(params: &BTreeMap<String, String>, key: &str, default: f32) -> f32 
 pub mod procedural {
     use super::*;
 
-    /// Generates a playable 3D adventure arena with procedural terrain, player, collectibles,
-    /// crates, obstacles, and patrolling enemies.
+    /// Generates a rich stylized 3D adventure world with procedural terrain, armored hero,
+    /// pine forest, ancient ruin arch, village cottage, watchtower, glowing crystals, treasure chest,
+    /// rocks, and floating guardian sentinels (0 AI tokens!).
     pub fn generate_3d_adventure_scene(title: &str, seed: u32) -> SceneDocument {
         let mut scene = SceneDocument::new(title, SceneMode::D3);
+        scene.ambient_color = [0.22, 0.25, 0.28, 1.0];
         let mut rng = seed.max(1);
         let mut next_f32 = || -> f32 {
             rng = rng.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -229,112 +244,165 @@ pub mod procedural {
 
         // Sun light
         let mut sun = EntityBlueprint::new("SunLight");
-        sun.transform = Transform3D::from_xyz(12.0, 22.0, 10.0);
+        sun.transform = Transform3D::from_xyz(14.0, 24.0, 12.0);
         sun.light = Some(LightComponent {
             kind: LightKind::Directional,
             color: [1.0, 0.96, 0.88],
-            intensity: 2.3,
+            intensity: 2.2,
             shadows: true,
         });
         scene.entities.push(sun);
 
-        // Procedural terrain ground
-        let mut terrain = EntityBlueprint::new("ProceduralTerrain");
-        terrain.transform.scale = Vec3::new(36.0, 12.0, 36.0);
+        // Scenic Procedural Terrain
+        let mut terrain = EntityBlueprint::new("ValleyTerrain");
+        terrain.transform.scale = Vec3::new(48.0, 18.0, 48.0);
         terrain.mesh = Some(MeshComponent {
             mesh_uri: "procedural://terrain".into(),
             material_uri: None,
-            base_color: [0.24, 0.38, 0.28, 1.0],
+            base_color: [0.36, 0.56, 0.36, 1.0],
             metallic: 0.02,
-            roughness: 0.9,
+            roughness: 0.92,
             cast_shadows: false,
         });
         terrain.rigid_body = Some(RigidBodyKind::Static);
         terrain.collider = Some(ColliderShape::Box {
-            half_extents: [18.0, 0.1, 18.0],
+            half_extents: [24.0, 0.1, 24.0],
         });
         scene.entities.push(terrain);
 
-        // Player
-        let mut player = EntityBlueprint::new("Player");
+        // Armored Hero Player
+        let mut player = EntityBlueprint::new("HeroPlayer");
         player.tag = Some("Player".into());
-        player.transform = Transform3D::from_xyz(0.0, 1.0, 0.0);
-        player.mesh = Some(MeshComponent::primitive(
-            "builtin://capsule",
-            [0.20, 0.72, 0.98, 1.0],
-        ));
+        player.transform = Transform3D::from_xyz(0.0, 0.85, 2.0);
+        player.mesh = Some(MeshComponent {
+            mesh_uri: "builtin://hero".into(),
+            material_uri: None,
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            metallic: 0.28,
+            roughness: 0.36,
+            cast_shadows: true,
+        });
         player.rigid_body = Some(RigidBodyKind::Kinematic);
         player.collider = Some(ColliderShape::Capsule {
-            half_height: 0.5,
-            radius: 0.35,
+            half_height: 0.55,
+            radius: 0.38,
         });
         player.scripts.push(ScriptAttachment {
             script_uri: "luro.movement.tps_3d".into(),
             params: BTreeMap::from([
-                ("walk_speed".into(), "6.0".into()),
-                ("jump_force".into(), "8.0".into()),
+                ("walk_speed".into(), "9.5".into()),
+                ("jump_force".into(), "11.5".into()),
             ]),
         });
         scene.entities.push(player);
 
-        // Procedural ruins/pillars
-        for i in 0..6 {
-            let angle = (i as f32 / 6.0) * std::f32::consts::TAU + next_f32() * 0.3;
-            let dist = 5.5 + next_f32() * 5.0;
-            let height = 1.6 + next_f32() * 2.4;
-            let mut pillar = EntityBlueprint::new(format!("Pillar_{}", i + 1));
-            pillar.transform = Transform3D::from_xyz(angle.cos() * dist, height * 0.5, angle.sin() * dist);
-            pillar.transform.scale = Vec3::new(1.1, height, 1.1);
-            pillar.mesh = Some(MeshComponent::primitive(
-                "builtin://cube",
-                [0.52, 0.55, 0.62, 1.0],
-            ));
-            pillar.rigid_body = Some(RigidBodyKind::Static);
-            pillar.collider = Some(ColliderShape::Box {
-                half_extents: [0.55, height * 0.5, 0.55],
+        // Ancient Temple Ruin Arch ahead of Player
+        let mut arch = EntityBlueprint::new("TemplePortal");
+        arch.transform = Transform3D::from_xyz(0.0, 0.0, -6.5);
+        arch.transform.scale = Vec3::splat(1.25);
+        arch.mesh = Some(MeshComponent::primitive("builtin://ruin_arch", [1.0, 1.0, 1.0, 1.0]));
+        scene.entities.push(arch);
+
+        // Village Cottage & Watchtower
+        let mut cottage = EntityBlueprint::new("VillageCottage");
+        cottage.transform = Transform3D::from_xyz(-7.5, 0.0, -3.5);
+        cottage.transform.rotation = Quat::from_rotation_y(0.55);
+        cottage.mesh = Some(MeshComponent::primitive("builtin://house", [1.0, 1.0, 1.0, 1.0]));
+        scene.entities.push(cottage);
+
+        let mut tower = EntityBlueprint::new("WatchTower");
+        tower.transform = Transform3D::from_xyz(8.0, 0.0, -5.0);
+        tower.mesh = Some(MeshComponent::primitive("builtin://tower", [1.0, 1.0, 1.0, 1.0]));
+        scene.entities.push(tower);
+
+        // Treasure Chest & Supply Crates
+        let mut chest = EntityBlueprint::new("TreasureChest");
+        chest.tag = Some("Collectible".into());
+        chest.transform = Transform3D::from_xyz(0.0, 0.0, -8.5);
+        chest.mesh = Some(MeshComponent::primitive("builtin://chest", [1.0, 1.0, 1.0, 1.0]));
+        chest.scripts.push(ScriptAttachment {
+            script_uri: "luro.gameplay.collectible".into(),
+            params: BTreeMap::from([("points".into(), "100".into())]),
+        });
+        scene.entities.push(chest);
+
+        for i in 0..2 {
+            let mut crate_bp = EntityBlueprint::new(format!("SupplyCrate_{}", i + 1));
+            crate_bp.transform = Transform3D::from_xyz(-4.8 + i as f32 * 1.2, 0.5, -1.8);
+            crate_bp.mesh = Some(MeshComponent::primitive("builtin://crate_wood", [1.0, 1.0, 1.0, 1.0]));
+            crate_bp.rigid_body = Some(RigidBodyKind::Dynamic);
+            crate_bp.collider = Some(ColliderShape::Box {
+                half_extents: [0.5, 0.5, 0.5],
             });
-            scene.entities.push(pillar);
+            scene.entities.push(crate_bp);
         }
 
-        // Collectibles
+        // Stylized Pine Forest Ring
+        for i in 0..10 {
+            let angle = (i as f32 / 10.0) * std::f32::consts::TAU + next_f32() * 0.25;
+            let dist = 10.5 + next_f32() * 5.0;
+            let s = 0.85 + next_f32() * 0.65;
+            let mut tree = EntityBlueprint::new(format!("PineTree_{}", i + 1));
+            tree.transform = Transform3D::from_xyz(angle.cos() * dist, 0.0, angle.sin() * dist);
+            tree.transform.scale = Vec3::splat(s);
+            tree.mesh = Some(MeshComponent::primitive("builtin://pine_tree", [1.0, 1.0, 1.0, 1.0]));
+            scene.entities.push(tree);
+        }
+
+        // Granite Boulders
+        for i in 0..5 {
+            let angle = (i as f32 / 5.0) * std::f32::consts::TAU + 0.4;
+            let dist = 7.0 + next_f32() * 4.0;
+            let mut rock = EntityBlueprint::new(format!("Boulder_{}", i + 1));
+            rock.transform = Transform3D::from_xyz(angle.cos() * dist, 0.0, angle.sin() * dist);
+            rock.transform.scale = Vec3::splat(0.75 + next_f32() * 0.6);
+            rock.mesh = Some(MeshComponent::primitive("builtin://rock", [1.0, 1.0, 1.0, 1.0]));
+            scene.entities.push(rock);
+        }
+
+        // Glowing Energy Crystal Collectibles
         for i in 0..5 {
             let angle = (i as f32 / 5.0) * std::f32::consts::TAU + 0.5;
-            let dist = 3.5 + next_f32() * 3.5;
-            let mut core = EntityBlueprint::new(format!("EnergyCore_{}", i + 1));
-            core.tag = Some("Collectible".into());
-            core.transform = Transform3D::from_xyz(angle.cos() * dist, 1.0, angle.sin() * dist);
-            core.transform.scale = Vec3::splat(0.55);
-            core.mesh = Some(MeshComponent {
-                mesh_uri: "builtin://sphere".into(),
+            let dist = 3.8 + next_f32() * 2.8;
+            let mut crystal = EntityBlueprint::new(format!("EnergyCrystal_{}", i + 1));
+            crystal.tag = Some("Collectible".into());
+            crystal.transform = Transform3D::from_xyz(angle.cos() * dist, 0.45, angle.sin() * dist);
+            crystal.transform.scale = Vec3::splat(0.75);
+            crystal.mesh = Some(MeshComponent {
+                mesh_uri: "builtin://crystal".into(),
                 material_uri: None,
-                base_color: [1.0, 0.84, 0.22, 1.0],
+                base_color: [1.0, 1.0, 1.0, 1.0],
                 metallic: 0.85,
-                roughness: 0.18,
+                roughness: 0.16,
                 cast_shadows: true,
             });
-            core.scripts.push(ScriptAttachment {
+            crystal.scripts.push(ScriptAttachment {
                 script_uri: "luro.gameplay.collectible".into(),
                 params: BTreeMap::from([("points".into(), "25".into())]),
             });
-            scene.entities.push(core);
+            scene.entities.push(crystal);
         }
 
-        // Patrol Enemies
+        // Armored Floating Guardian Sentinels
         for i in 0..2 {
-            let mut enemy = EntityBlueprint::new(format!("Sentinel_{}", i + 1));
+            let mut enemy = EntityBlueprint::new(format!("GuardianSentinel_{}", i + 1));
             enemy.tag = Some("Enemy".into());
-            let x = if i == 0 { -4.0 } else { 4.5 };
-            let z = if i == 0 { -4.5 } else { 3.5 };
-            enemy.transform = Transform3D::from_xyz(x, 0.9, z);
-            enemy.mesh = Some(MeshComponent::primitive(
-                "builtin://pyramid",
-                [0.92, 0.26, 0.30, 1.0],
-            ));
+            let x = if i == 0 { -3.5 } else { 4.2 };
+            let z = if i == 0 { -3.5 } else { -2.2 };
+            enemy.transform = Transform3D::from_xyz(x, 1.25, z);
+            enemy.mesh = Some(MeshComponent {
+                mesh_uri: "builtin://sentinel".into(),
+                material_uri: None,
+                base_color: [1.0, 1.0, 1.0, 1.0],
+                metallic: 0.65,
+                roughness: 0.30,
+                cast_shadows: true,
+            });
             enemy.scripts.push(ScriptAttachment {
                 script_uri: "luro.ai.patrol_enemy".into(),
                 params: BTreeMap::from([
-                    ("patrol_speed".into(), "1.8".into()),
-                    ("patrol_radius".into(), "2.5".into()),
+                    ("patrol_speed".into(), "2.2".into()),
+                    ("patrol_radius".into(), "3.2".into()),
                 ]),
             });
             scene.entities.push(enemy);
@@ -681,7 +749,7 @@ mod tests {
             .ecs
             .query::<(&StableId, &Name)>()
             .iter()
-            .find(|(_, (_, n))| n.0 == "Player")
+            .find(|(_, (_, n))| n.0 == "HeroPlayer")
             .map(|(_, (s, _))| s.0)
             .unwrap();
 

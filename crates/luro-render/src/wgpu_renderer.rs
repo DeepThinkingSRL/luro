@@ -7,6 +7,7 @@ use luro_core::{
     SpriteComponent, StableId,
 };
 use std::collections::HashMap;
+use std::time::Instant;
 use uuid::Uuid;
 use wgpu::util::DeviceExt;
 
@@ -18,6 +19,8 @@ struct FrameUniforms {
     light_dir: [f32; 4],
     light_color: [f32; 4],
     ambient_color: [f32; 4],
+    fog_params: [f32; 4],
+    sky_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -36,6 +39,11 @@ struct GpuMesh {
 
 struct GpuTexture {
     _texture: wgpu::Texture,
+    bind_group: wgpu::BindGroup,
+}
+
+struct ObjectUniformSlot {
+    buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
 }
 
@@ -58,9 +66,10 @@ impl Default for RenderOverlayOptions {
     }
 }
 
-/// Real unified 2D/3D `wgpu` renderer shared by both `luro-editor` and `luro-runtime`.
+/// High-performance unified 2D/3D `wgpu` renderer with zero per-frame GPU buffer allocations.
 pub struct WgpuSceneRenderer {
     format: wgpu::TextureFormat,
+    sky_pipeline: wgpu::RenderPipeline,
     mesh_pipeline: wgpu::RenderPipeline,
     line_pipeline: wgpu::RenderPipeline,
     frame_buffer: wgpu::Buffer,
@@ -71,7 +80,10 @@ pub struct WgpuSceneRenderer {
     white_texture: GpuTexture,
     textures: HashMap<String, GpuTexture>,
     meshes: HashMap<String, GpuMesh>,
+    object_pool: Vec<ObjectUniformSlot>,
+    line_buffer: Option<(usize, wgpu::Buffer)>,
     depth_texture: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
+    started_at: Instant,
 }
 
 impl WgpuSceneRenderer {
@@ -134,6 +146,45 @@ impl WgpuSceneRenderer {
                 ],
             });
 
+        // Sky gradient background pipeline
+        let sky_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("luro_sky_pipeline_layout"),
+            bind_group_layouts: &[&frame_bind_group_layout],
+            push_constant_ranges: &[],
+        });
+
+        let sky_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("luro_sky_pipeline"),
+            layout: Some(&sky_pipeline_layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_sky"),
+                buffers: &[],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_sky"),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+            }),
+            primitive: wgpu::PrimitiveState::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: false,
+                depth_compare: wgpu::CompareFunction::LessEqual,
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            multiview: None,
+            cache: None,
+        });
+
         let mesh_pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("luro_mesh_pipeline_layout"),
             bind_group_layouts: &[
@@ -167,7 +218,7 @@ impl WgpuSceneRenderer {
                 topology: wgpu::PrimitiveTopology::TriangleList,
                 strip_index_format: None,
                 front_face: wgpu::FrontFace::Ccw,
-                cull_mode: None, // Allow double-sided planes & 2D flipped sprites cleanly
+                cull_mode: None,
                 polygon_mode: wgpu::PolygonMode::Fill,
                 unclipped_depth: false,
                 conservative: false,
@@ -231,6 +282,8 @@ impl WgpuSceneRenderer {
             light_dir: [-0.4, -0.8, -0.35, 0.0],
             light_color: [1.0, 0.97, 0.92, 1.8],
             ambient_color: [0.15, 0.17, 0.22, 1.0],
+            fog_params: [0.48, 0.64, 0.82, 0.014],
+            sky_params: [0.14, 0.30, 0.56, 0.0],
         };
         let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("luro_frame_uniforms"),
@@ -268,6 +321,7 @@ impl WgpuSceneRenderer {
 
         let mut renderer = Self {
             format,
+            sky_pipeline,
             mesh_pipeline,
             line_pipeline,
             frame_buffer,
@@ -278,20 +332,33 @@ impl WgpuSceneRenderer {
             white_texture,
             textures: HashMap::new(),
             meshes: HashMap::new(),
+            object_pool: Vec::new(),
+            line_buffer: None,
             depth_texture: None,
+            started_at: Instant::now(),
         };
 
-        // Pre-upload built-in 2D/3D procedural primitives
+        // Pre-upload primitives + rich stylized multi-part 3D models (0 AI tokens)
         renderer.upload_mesh(device, "builtin://cube", &mesh::cube());
         renderer.upload_mesh(device, "builtin://plane", &mesh::plane());
-        renderer.upload_mesh(device, "builtin://sphere", &mesh::sphere(24, 16));
-        renderer.upload_mesh(device, "builtin://capsule", &mesh::capsule(0.35, 0.5, 20, 8));
+        renderer.upload_mesh(device, "builtin://sphere", &mesh::sphere(20, 14));
+        renderer.upload_mesh(device, "builtin://capsule", &mesh::capsule(0.35, 0.5, 18, 7));
         renderer.upload_mesh(device, "builtin://pyramid", &mesh::pyramid());
         renderer.upload_mesh(device, "builtin://quad2d", &mesh::quad_2d());
+        renderer.upload_mesh(device, "builtin://hero", &mesh::stylized_hero());
+        renderer.upload_mesh(device, "builtin://pine_tree", &mesh::stylized_pine_tree());
+        renderer.upload_mesh(device, "builtin://crystal", &mesh::stylized_crystal());
+        renderer.upload_mesh(device, "builtin://ruin_arch", &mesh::stylized_ruin_arch());
+        renderer.upload_mesh(device, "builtin://sentinel", &mesh::stylized_sentinel());
+        renderer.upload_mesh(device, "builtin://house", &mesh::stylized_house());
+        renderer.upload_mesh(device, "builtin://tower", &mesh::stylized_tower());
+        renderer.upload_mesh(device, "builtin://rock", &mesh::stylized_rock());
+        renderer.upload_mesh(device, "builtin://chest", &mesh::stylized_chest());
+        renderer.upload_mesh(device, "builtin://crate_wood", &mesh::stylized_crate());
         renderer.upload_mesh(
             device,
             "procedural://terrain",
-            &mesh::procedural_terrain(32, 0.14),
+            &mesh::procedural_terrain(44, 0.16),
         );
 
         renderer
@@ -320,6 +387,26 @@ impl WgpuSceneRenderer {
                 index_count: data.indices.len() as u32,
             },
         );
+    }
+
+    fn ensure_object_pool(&mut self, device: &wgpu::Device, required: usize) {
+        while self.object_pool.len() < required {
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("luro_obj_pool_u"),
+                size: std::mem::size_of::<ObjectUniforms>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("luro_obj_pool_bg"),
+                layout: &self.object_bind_group_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                }],
+            });
+            self.object_pool.push(ObjectUniformSlot { buffer, bind_group });
+        }
     }
 
     fn ensure_mesh_loaded(&mut self, device: &wgpu::Device, uri: &str) {
@@ -447,7 +534,6 @@ impl WgpuSceneRenderer {
         }
     }
 
-    /// Renders `world` into `target_view` (`width` x `height`) with optional Editor grid/gizmos.
     pub fn render_to_view(
         &mut self,
         device: &wgpu::Device,
@@ -463,9 +549,11 @@ impl WgpuSceneRenderer {
         let h = height.max(1);
         self.ensure_depth(device, w, h);
 
-        // Extract directional light from scene if present
+        let elapsed = self.started_at.elapsed().as_secs_f32();
+
+        // Extract directional light from scene
         let mut light_dir = Vec3::new(-0.45, -0.82, -0.35).normalize();
-        let mut light_color = [1.0, 0.97, 0.92, 1.85];
+        let mut light_color = [1.0, 0.96, 0.88, 2.1];
         for (_e, (light, global)) in world
             .ecs
             .query::<(&LightComponent, &GlobalTransform)>()
@@ -481,23 +569,39 @@ impl WgpuSceneRenderer {
             }
         }
 
+        // Derive atmospheric horizon & zenith sky colors from scene ambient_color
+        let amb = world.ambient_color;
+        let (fog_params, sky_params) = if world.mode == SceneMode::D2 {
+            ([0.11, 0.13, 0.18, 0.0], [0.07, 0.09, 0.13, elapsed])
+        } else if amb[2] > amb[0] + 0.06 {
+            // Neon / Night / Sci-Fi atmosphere
+            ([0.16, 0.14, 0.34, 0.015], [0.04, 0.05, 0.14, elapsed])
+        } else if amb[0] > amb[2] + 0.06 {
+            // Warm Sunset / Desert atmosphere
+            ([0.82, 0.56, 0.38, 0.012], [0.24, 0.22, 0.44, elapsed])
+        } else {
+            // Crisp Stylized Daylight sky
+            ([0.52, 0.72, 0.88, 0.011], [0.14, 0.34, 0.64, elapsed])
+        };
+
         let frame_uniforms = FrameUniforms {
             view_proj: camera.view_projection_for_mode(world.mode).to_cols_array_2d(),
             camera_pos: [camera.position.x, camera.position.y, camera.position.z, 1.0],
             light_dir: [light_dir.x, light_dir.y, light_dir.z, 0.0],
             light_color,
-            ambient_color: world.ambient_color,
+            ambient_color: amb,
+            fog_params,
+            sky_params,
         };
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
 
-        // Gather draw calls (3D meshes + 2D sprites)
         struct DrawItem {
             mesh_uri: String,
             texture_path: Option<String>,
             uniform: ObjectUniforms,
         }
 
-        let mut items = Vec::new();
+        let mut items = Vec::with_capacity(world.entity_count());
         let mut selected_pos: Option<Vec3> = None;
         let mut uris_to_load = Vec::new();
         let mut tex_to_load = Vec::new();
@@ -514,7 +618,11 @@ impl WgpuSceneRenderer {
             }
 
             if let Ok(mesh_comp) = world.ecs.get::<&MeshComponent>(entity) {
-                uris_to_load.push(mesh_comp.mesh_uri.clone());
+                if !self.meshes.contains_key(mesh_comp.mesh_uri.as_str()) {
+                    uris_to_load.push(mesh_comp.mesh_uri.clone());
+                }
+                let is_emissive = mesh_comp.mesh_uri == "builtin://crystal"
+                    || (mesh_comp.metallic > 0.75 && mesh_comp.roughness < 0.25);
                 items.push(DrawItem {
                     mesh_uri: mesh_comp.mesh_uri.clone(),
                     texture_path: None,
@@ -525,14 +633,16 @@ impl WgpuSceneRenderer {
                             mesh_comp.metallic,
                             mesh_comp.roughness,
                             if is_selected { 1.0 } else { 0.0 },
-                            0.0,
+                            if is_emissive { 2.0 } else { 0.0 },
                         ],
                     },
                 });
             }
 
             if let Ok(sprite) = world.ecs.get::<&SpriteComponent>(entity) {
-                tex_to_load.push(sprite.texture_path.clone());
+                if !sprite.texture_path.is_empty() && !self.textures.contains_key(&sprite.texture_path) {
+                    tex_to_load.push(sprite.texture_path.clone());
+                }
                 let mut model = global.0;
                 if sprite.flip_x {
                     model *= Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0));
@@ -559,48 +669,48 @@ impl WgpuSceneRenderer {
             self.ensure_texture_loaded(device, queue, &path);
         }
 
-        // Pre-create per-object uniform buffers & bind groups for this frame
-        let prepared: Vec<(String, Option<String>, wgpu::BindGroup)> = items
-            .into_iter()
-            .map(|item| {
-                let buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("luro_obj_u"),
-                    contents: bytemuck::bytes_of(&item.uniform),
-                    usage: wgpu::BufferUsages::UNIFORM,
-                });
-                let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("luro_obj_bg"),
-                    layout: &self.object_bind_group_layout,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: buf.as_entire_binding(),
-                    }],
-                });
-                (item.mesh_uri, item.texture_path, bg)
-            })
-            .collect();
+        // Reuse pre-allocated uniform pool — ZERO per-frame GPU allocations!
+        self.ensure_object_pool(device, items.len());
+        for (idx, item) in items.iter().enumerate() {
+            queue.write_buffer(
+                &self.object_pool[idx].buffer,
+                0,
+                bytemuck::bytes_of(&item.uniform),
+            );
+        }
 
-        // Build debug lines (Grid + Selected Axis Gizmo + Physics Collider Wireframes)
+        // Build debug lines & reuse GPU vertex buffer
         let mut line_verts = Vec::new();
         if overlay.show_grid {
             push_grid_lines(&mut line_verts, world.mode);
         }
         if let Some(pos) = selected_pos {
-            push_axis_gizmo(&mut line_verts, pos, 1.45);
+            push_axis_gizmo(&mut line_verts, pos, 1.65);
         }
         if overlay.show_colliders {
             push_collider_wireframes(&mut line_verts, world);
         }
 
-        let line_buffer = if !line_verts.is_empty() {
-            Some(device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("luro_debug_lines"),
-                contents: bytemuck::cast_slice(&line_verts),
-                usage: wgpu::BufferUsages::VERTEX,
-            }))
-        } else {
-            None
-        };
+        if !line_verts.is_empty() {
+            let needed = line_verts.len();
+            let recreate = match &self.line_buffer {
+                Some((cap, _)) => *cap < needed,
+                None => true,
+            };
+            if recreate {
+                let cap = needed.next_power_of_two().max(256);
+                let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("luro_debug_lines_pool"),
+                    size: (cap * std::mem::size_of::<LineVertex>()) as u64,
+                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                self.line_buffer = Some((cap, buf));
+            }
+            if let Some((_, buf)) = &self.line_buffer {
+                queue.write_buffer(buf, 0, bytemuck::cast_slice(&line_verts));
+            }
+        }
 
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("luro_scene_encoder"),
@@ -637,24 +747,31 @@ impl WgpuSceneRenderer {
                 occlusion_query_set: None,
             });
 
-            // 1. Render 3D meshes & 2D sprites
+            // 1. Atmospheric Sky Gradient Backdrop
+            rpass.set_pipeline(&self.sky_pipeline);
+            rpass.set_bind_group(0, &self.frame_bind_group, &[]);
+            rpass.draw(0..3, 0..1);
+            draw_calls += 1;
+
+            // 2. Render 3D Stylized Meshes & 2D Sprites
             rpass.set_pipeline(&self.mesh_pipeline);
             rpass.set_bind_group(0, &self.frame_bind_group, &[]);
 
-            for (mesh_uri, tex_path, obj_bg) in &prepared {
+            for (idx, item) in items.iter().enumerate() {
                 let gpu_mesh = self
                     .meshes
-                    .get(mesh_uri.as_str())
+                    .get(item.mesh_uri.as_str())
                     .or_else(|| self.meshes.get("builtin://cube"));
                 let Some(mesh) = gpu_mesh else { continue };
 
-                let tex_bg = tex_path
+                let tex_bg = item
+                    .texture_path
                     .as_deref()
                     .and_then(|p| self.textures.get(p))
                     .map(|t| &t.bind_group)
                     .unwrap_or(&self.white_texture.bind_group);
 
-                rpass.set_bind_group(1, obj_bg, &[]);
+                rpass.set_bind_group(1, &self.object_pool[idx].bind_group, &[]);
                 rpass.set_bind_group(2, tex_bg, &[]);
                 rpass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                 rpass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
@@ -662,20 +779,22 @@ impl WgpuSceneRenderer {
                 draw_calls += 1;
             }
 
-            // 2. Render Grid, Gizmos, and Collider Wireframes
-            if let Some(lb) = &line_buffer {
-                rpass.set_pipeline(&self.line_pipeline);
-                rpass.set_bind_group(0, &self.frame_bind_group, &[]);
-                rpass.set_vertex_buffer(0, lb.slice(..));
-                rpass.draw(0..line_verts.len() as u32, 0..1);
-                draw_calls += 1;
+            // 3. Render Grid, Gizmos, and Collider Wireframes
+            if !line_verts.is_empty() {
+                if let Some((_, lb)) = &self.line_buffer {
+                    rpass.set_pipeline(&self.line_pipeline);
+                    rpass.set_bind_group(0, &self.frame_bind_group, &[]);
+                    rpass.set_vertex_buffer(0, lb.slice(..));
+                    rpass.draw(0..line_verts.len() as u32, 0..1);
+                    draw_calls += 1;
+                }
             }
         }
 
         queue.submit(Some(encoder.finish()));
 
         FrameStats {
-            rendered_entities: prepared.len(),
+            rendered_entities: items.len(),
             draw_calls,
         }
     }
@@ -693,11 +812,11 @@ fn push_line(out: &mut Vec<LineVertex>, a: Vec3, b: Vec3, color: [f32; 4]) {
 }
 
 fn push_grid_lines(out: &mut Vec<LineVertex>, mode: SceneMode) {
-    let half = 16;
-    let minor = [0.24, 0.28, 0.35, 0.55];
-    let axis_x = [0.85, 0.26, 0.28, 0.85];
-    let axis_z = [0.26, 0.56, 0.92, 0.85];
-    let axis_y = [0.30, 0.85, 0.42, 0.85];
+    let half = 18;
+    let minor = [0.45, 0.52, 0.62, 0.25];
+    let axis_x = [0.95, 0.28, 0.30, 0.78];
+    let axis_z = [0.28, 0.62, 0.98, 0.78];
+    let axis_y = [0.30, 0.90, 0.44, 0.78];
 
     match mode {
         SceneMode::D3 => {
@@ -705,8 +824,8 @@ fn push_grid_lines(out: &mut Vec<LineVertex>, mode: SceneMode) {
                 let f = i as f32;
                 let col_x = if i == 0 { axis_x } else { minor };
                 let col_z = if i == 0 { axis_z } else { minor };
-                push_line(out, Vec3::new(-half as f32, 0.005, f), Vec3::new(half as f32, 0.005, f), col_x);
-                push_line(out, Vec3::new(f, 0.005, -half as f32), Vec3::new(f, 0.005, half as f32), col_z);
+                push_line(out, Vec3::new(-half as f32, 0.02, f), Vec3::new(half as f32, 0.02, f), col_x);
+                push_line(out, Vec3::new(f, 0.02, -half as f32), Vec3::new(f, 0.02, half as f32), col_z);
             }
         }
         SceneMode::D2 => {
@@ -722,13 +841,13 @@ fn push_grid_lines(out: &mut Vec<LineVertex>, mode: SceneMode) {
 }
 
 fn push_axis_gizmo(out: &mut Vec<LineVertex>, origin: Vec3, len: f32) {
-    push_line(out, origin, origin + Vec3::X * len, [1.0, 0.22, 0.22, 1.0]);
-    push_line(out, origin, origin + Vec3::Y * len, [0.22, 1.0, 0.34, 1.0]);
-    push_line(out, origin, origin + Vec3::Z * len, [0.25, 0.58, 1.0, 1.0]);
+    push_line(out, origin, origin + Vec3::X * len, [1.0, 0.24, 0.24, 1.0]);
+    push_line(out, origin, origin + Vec3::Y * len, [0.24, 1.0, 0.36, 1.0]);
+    push_line(out, origin, origin + Vec3::Z * len, [0.28, 0.62, 1.0, 1.0]);
 }
 
 fn push_collider_wireframes(out: &mut Vec<LineVertex>, world: &LuroWorld) {
-    let green = [0.25, 0.95, 0.45, 0.9];
+    let green = [0.25, 0.95, 0.48, 0.85];
     for (_e, (collider, global)) in world
         .ecs
         .query::<(&ColliderShape, &GlobalTransform)>()

@@ -295,6 +295,7 @@ impl ApplicationHandler for StandaloneApp {
                         KeyCode::KeyA | KeyCode::ArrowLeft => Some("A"),
                         KeyCode::KeyD | KeyCode::ArrowRight => Some("D"),
                         KeyCode::Space => Some("Space"),
+                        KeyCode::ShiftLeft | KeyCode::ShiftRight => Some("Shift"),
                         KeyCode::Escape if down => {
                             event_loop.exit();
                             None

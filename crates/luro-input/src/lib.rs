@@ -52,6 +52,14 @@ impl InputMap {
                 InputSource::TouchVirtualButton("Jump".into()),
             ],
         );
+        actions.insert(
+            "sprint".to_string(),
+            vec![
+                InputSource::Key("Shift".into()),
+                InputSource::GamepadButton("LeftThumb".into()),
+                InputSource::TouchVirtualButton("Sprint".into()),
+            ],
+        );
         Self { actions }
     }
 }

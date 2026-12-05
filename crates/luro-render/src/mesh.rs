@@ -1,5 +1,6 @@
 use bytemuck::{Pod, Zeroable};
-use std::f32::consts::PI;
+use glam::{Mat4, Quat, Vec3};
+use std::f32::consts::{PI, TAU};
 use std::path::Path;
 
 #[repr(C)]
@@ -78,19 +79,81 @@ pub struct MeshData {
 
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 
+/// Composable procedural 3D model builder for multi-part stylized low-poly PBR assets (0 AI tokens).
+struct MeshBuilder {
+    vertices: Vec<Vertex3D>,
+    indices: Vec<u32>,
+}
+
+impl MeshBuilder {
+    fn new() -> Self {
+        Self {
+            vertices: Vec::new(),
+            indices: Vec::new(),
+        }
+    }
+
+    fn finish(self) -> MeshData {
+        MeshData {
+            vertices: self.vertices,
+            indices: self.indices,
+        }
+    }
+
+    fn append_mesh(&mut self, part: &MeshData, transform: Mat4, tint: [f32; 4]) {
+        let base = self.vertices.len() as u32;
+        for v in &part.vertices {
+            let p = transform.transform_point3(Vec3::from_array(v.position));
+            let n = transform
+                .transform_vector3(Vec3::from_array(v.normal))
+                .normalize_or_zero();
+            self.vertices.push(Vertex3D {
+                position: p.to_array(),
+                normal: n.to_array(),
+                uv: v.uv,
+                color: [
+                    v.color[0] * tint[0],
+                    v.color[1] * tint[1],
+                    v.color[2] * tint[2],
+                    v.color[3] * tint[3],
+                ],
+            });
+        }
+        for &idx in &part.indices {
+            self.indices.push(base + idx);
+        }
+    }
+
+    fn add_box(&mut self, pos: Vec3, scale: Vec3, rot: Quat, color: [f32; 4]) {
+        let m = Mat4::from_scale_rotation_translation(scale, rot, pos);
+        self.append_mesh(&cube(), m, color);
+    }
+
+    fn add_sphere(&mut self, pos: Vec3, scale: Vec3, color: [f32; 4]) {
+        let m = Mat4::from_scale_rotation_translation(scale, Quat::IDENTITY, pos);
+        self.append_mesh(&sphere(14, 10), m, color);
+    }
+
+    fn add_cone(&mut self, pos: Vec3, radius: f32, height: f32, sides: u32, rot: Quat, color: [f32; 4]) {
+        let part = cone(sides);
+        let m = Mat4::from_scale_rotation_translation(Vec3::new(radius * 2.0, height, radius * 2.0), rot, pos);
+        self.append_mesh(&part, m, color);
+    }
+
+    fn add_cylinder(&mut self, pos: Vec3, radius_top: f32, radius_bot: f32, height: f32, sides: u32, rot: Quat, color: [f32; 4]) {
+        let part = tapered_cylinder(radius_top, radius_bot, sides);
+        let m = Mat4::from_scale_rotation_translation(Vec3::new(1.0, height, 1.0), rot, pos);
+        self.append_mesh(&part, m, color);
+    }
+}
+
 pub fn cube() -> MeshData {
     let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
-        // +Z
         ([0.0, 0.0, 1.0], [[-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]]),
-        // -Z
         ([0.0, 0.0, -1.0], [[0.5, -0.5, -0.5], [-0.5, -0.5, -0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, -0.5]]),
-        // +X
         ([1.0, 0.0, 0.0], [[0.5, -0.5, 0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5]]),
-        // -X
         ([-1.0, 0.0, 0.0], [[-0.5, -0.5, -0.5], [-0.5, -0.5, 0.5], [-0.5, 0.5, 0.5], [-0.5, 0.5, -0.5]]),
-        // +Y
         ([0.0, 1.0, 0.0], [[-0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5]]),
-        // -Y
         ([0.0, -1.0, 0.0], [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, -0.5, 0.5], [-0.5, -0.5, 0.5]]),
     ];
 
@@ -135,6 +198,64 @@ pub fn quad_2d() -> MeshData {
     MeshData { vertices, indices }
 }
 
+pub fn cone(sides: u32) -> MeshData {
+    let n = sides.max(4);
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    let apex = Vec3::new(0.0, 0.5, 0.0);
+
+    for i in 0..n {
+        let a0 = (i as f32 / n as f32) * TAU;
+        let a1 = ((i + 1) as f32 / n as f32) * TAU;
+        let p0 = Vec3::new(a0.cos() * 0.5, -0.5, a0.sin() * 0.5);
+        let p1 = Vec3::new(a1.cos() * 0.5, -0.5, a1.sin() * 0.5);
+        let normal = (p1 - p0).cross(apex - p0).normalize_or_zero().to_array();
+        let base = vertices.len() as u32;
+        vertices.push(Vertex3D { position: p0.to_array(), normal, uv: [0.0, 1.0], color: WHITE });
+        vertices.push(Vertex3D { position: p1.to_array(), normal, uv: [1.0, 1.0], color: WHITE });
+        vertices.push(Vertex3D { position: apex.to_array(), normal, uv: [0.5, 0.0], color: WHITE });
+        indices.extend_from_slice(&[base, base + 1, base + 2]);
+
+        // Cap bottom
+        let b2 = vertices.len() as u32;
+        vertices.push(Vertex3D { position: [0.0, -0.5, 0.0], normal: [0.0, -1.0, 0.0], uv: [0.5, 0.5], color: WHITE });
+        vertices.push(Vertex3D { position: p1.to_array(), normal: [0.0, -1.0, 0.0], uv: [1.0, 1.0], color: WHITE });
+        vertices.push(Vertex3D { position: p0.to_array(), normal: [0.0, -1.0, 0.0], uv: [0.0, 1.0], color: WHITE });
+        indices.extend_from_slice(&[b2, b2 + 1, b2 + 2]);
+    }
+    MeshData { vertices, indices }
+}
+
+pub fn tapered_cylinder(r_top: f32, r_bot: f32, sides: u32) -> MeshData {
+    let n = sides.max(5);
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+
+    for i in 0..n {
+        let a0 = (i as f32 / n as f32) * TAU;
+        let a1 = ((i + 1) as f32 / n as f32) * TAU;
+        let b0 = Vec3::new(a0.cos() * r_bot, -0.5, a0.sin() * r_bot);
+        let b1 = Vec3::new(a1.cos() * r_bot, -0.5, a1.sin() * r_bot);
+        let t0 = Vec3::new(a0.cos() * r_top, 0.5, a0.sin() * r_top);
+        let t1 = Vec3::new(a1.cos() * r_top, 0.5, a1.sin() * r_top);
+        let normal = (b1 - b0).cross(t0 - b0).normalize_or_zero().to_array();
+        let base = vertices.len() as u32;
+        vertices.push(Vertex3D { position: b0.to_array(), normal, uv: [0.0, 1.0], color: WHITE });
+        vertices.push(Vertex3D { position: b1.to_array(), normal, uv: [1.0, 1.0], color: WHITE });
+        vertices.push(Vertex3D { position: t1.to_array(), normal, uv: [1.0, 0.0], color: WHITE });
+        vertices.push(Vertex3D { position: t0.to_array(), normal, uv: [0.0, 0.0], color: WHITE });
+        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+
+        // Top cap
+        let tc = vertices.len() as u32;
+        vertices.push(Vertex3D { position: [0.0, 0.5, 0.0], normal: [0.0, 1.0, 0.0], uv: [0.5, 0.5], color: WHITE });
+        vertices.push(Vertex3D { position: t0.to_array(), normal: [0.0, 1.0, 0.0], uv: [0.0, 0.0], color: WHITE });
+        vertices.push(Vertex3D { position: t1.to_array(), normal: [0.0, 1.0, 0.0], uv: [1.0, 0.0], color: WHITE });
+        indices.extend_from_slice(&[tc, tc + 1, tc + 2]);
+    }
+    MeshData { vertices, indices }
+}
+
 pub fn sphere(segments: u32, rings: u32) -> MeshData {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
@@ -144,8 +265,7 @@ pub fn sphere(segments: u32, rings: u32) -> MeshData {
         let phi = v * PI;
         for s in 0..=segments {
             let u = s as f32 / segments as f32;
-            let theta = u * 2.0 * PI;
-
+            let theta = u * TAU;
             let x = phi.sin() * theta.cos();
             let y = phi.cos();
             let z = phi.sin() * theta.sin();
@@ -190,8 +310,7 @@ pub fn capsule(radius: f32, half_height: f32, segments: u32, hemi_rings: u32) ->
         let v = r as f32 / total_rings as f32;
         for s in 0..=segments {
             let u = s as f32 / segments as f32;
-            let theta = u * 2.0 * PI;
-
+            let theta = u * TAU;
             let nx = phi.sin() * theta.cos();
             let ny = phi.cos();
             let nz = phi.sin() * theta.sin();
@@ -220,39 +339,220 @@ pub fn capsule(radius: f32, half_height: f32, segments: u32, hemi_rings: u32) ->
 }
 
 pub fn pyramid() -> MeshData {
-    let apex = [0.0, 0.5, 0.0];
-    let b0 = [-0.5, -0.5, 0.5];
-    let b1 = [0.5, -0.5, 0.5];
-    let b2 = [0.5, -0.5, -0.5];
-    let b3 = [-0.5, -0.5, -0.5];
-
-    let mut vertices = Vec::new();
-    let mut indices = Vec::new();
-
-    let mut push_tri = |a: [f32; 3], b: [f32; 3], c: [f32; 3]| {
-        let va = glam::Vec3::from_array(a);
-        let vb = glam::Vec3::from_array(b);
-        let vc = glam::Vec3::from_array(c);
-        let n = (vb - va).cross(vc - va).normalize_or_zero().to_array();
-        let base = vertices.len() as u32;
-        vertices.push(Vertex3D { position: a, normal: n, uv: [0.0, 1.0], color: WHITE });
-        vertices.push(Vertex3D { position: b, normal: n, uv: [1.0, 1.0], color: WHITE });
-        vertices.push(Vertex3D { position: c, normal: n, uv: [0.5, 0.0], color: WHITE });
-        indices.extend_from_slice(&[base, base + 1, base + 2]);
-    };
-
-    push_tri(b0, b1, apex);
-    push_tri(b1, b2, apex);
-    push_tri(b2, b3, apex);
-    push_tri(b3, b0, apex);
-    // Base
-    push_tri(b0, b3, b2);
-    push_tri(b0, b2, b1);
-
-    MeshData { vertices, indices }
+    cone(4)
 }
 
-/// Deterministic procedural heightmap terrain mesh (0 AI tokens!).
+// =========================================================================
+// Rich Stylized Multi-Part Low-Poly PBR Assets (0 AI tokens, deterministic!)
+// =========================================================================
+
+/// Stylized armored adventurer character (head, glowing visor, torso, pauldrons, cape, boots).
+pub fn stylized_hero() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let armor = [0.22, 0.58, 0.92, 1.0];
+    let trim = [0.95, 0.78, 0.28, 1.0];
+    let dark = [0.18, 0.21, 0.28, 1.0];
+    let cape = [0.86, 0.22, 0.26, 1.0];
+    let visor = [0.45, 0.98, 1.0, 1.0];
+
+    // Boots & legs
+    b.add_box(Vec3::new(-0.18, -0.68, 0.04), Vec3::new(0.20, 0.22, 0.28), Quat::IDENTITY, dark);
+    b.add_box(Vec3::new(0.18, -0.68, 0.04), Vec3::new(0.20, 0.22, 0.28), Quat::IDENTITY, dark);
+    b.add_box(Vec3::new(-0.17, -0.38, 0.0), Vec3::new(0.18, 0.42, 0.20), Quat::IDENTITY, [0.28, 0.34, 0.44, 1.0]);
+    b.add_box(Vec3::new(0.17, -0.38, 0.0), Vec3::new(0.18, 0.42, 0.20), Quat::IDENTITY, [0.28, 0.34, 0.44, 1.0]);
+
+    // Torso & belt
+    b.add_box(Vec3::new(0.0, 0.06, 0.0), Vec3::new(0.56, 0.54, 0.34), Quat::IDENTITY, armor);
+    b.add_box(Vec3::new(0.0, -0.16, 0.0), Vec3::new(0.58, 0.10, 0.36), Quat::IDENTITY, trim);
+
+    // Shoulder pauldrons & arms
+    b.add_sphere(Vec3::new(-0.38, 0.22, 0.0), Vec3::splat(0.24), trim);
+    b.add_sphere(Vec3::new(0.38, 0.22, 0.0), Vec3::splat(0.24), trim);
+    b.add_box(Vec3::new(-0.38, -0.02, 0.02), Vec3::new(0.16, 0.38, 0.16), Quat::IDENTITY, armor);
+    b.add_box(Vec3::new(0.38, -0.02, 0.02), Vec3::new(0.16, 0.38, 0.16), Quat::IDENTITY, armor);
+
+    // Helmet & visor
+    b.add_box(Vec3::new(0.0, 0.56, 0.0), Vec3::new(0.42, 0.40, 0.42), Quat::IDENTITY, armor);
+    b.add_box(Vec3::new(0.0, 0.58, 0.19), Vec3::new(0.30, 0.11, 0.08), Quat::IDENTITY, visor);
+    // Helmet crest
+    b.add_box(Vec3::new(0.0, 0.78, -0.02), Vec3::new(0.08, 0.14, 0.34), Quat::IDENTITY, trim);
+
+    // Flowing cape on back (-Z)
+    b.add_box(
+        Vec3::new(0.0, -0.06, -0.24),
+        Vec3::new(0.50, 0.68, 0.06),
+        Quat::from_rotation_x(0.18),
+        cape,
+    );
+
+    b.finish()
+}
+
+/// Multi-tiered stylized low-poly pine tree (trunk + 3 lush foliage tiers).
+pub fn stylized_pine_tree() -> MeshData {
+    let mut b = MeshBuilder::new();
+    b.add_cylinder(Vec3::new(0.0, 0.45, 0.0), 0.14, 0.22, 0.9, 7, Quat::IDENTITY, [0.42, 0.27, 0.16, 1.0]);
+    b.add_cone(Vec3::new(0.0, 1.30, 0.0), 0.95, 1.15, 7, Quat::IDENTITY, [0.14, 0.44, 0.24, 1.0]);
+    b.add_cone(Vec3::new(0.0, 2.00, 0.0), 0.74, 1.05, 7, Quat::from_rotation_y(0.4), [0.18, 0.54, 0.28, 1.0]);
+    b.add_cone(Vec3::new(0.0, 2.62, 0.0), 0.50, 0.90, 7, Quat::from_rotation_y(0.8), [0.24, 0.66, 0.34, 1.0]);
+    b.finish()
+}
+
+/// Faceted energy crystal cluster with stone base.
+pub fn stylized_crystal() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let stone = [0.34, 0.36, 0.42, 1.0];
+    let main_c = [0.30, 0.92, 1.0, 1.0];
+    let side_c = [0.55, 0.78, 1.0, 1.0];
+
+    b.add_cylinder(Vec3::new(0.0, 0.12, 0.0), 0.42, 0.55, 0.24, 6, Quat::IDENTITY, stone);
+    b.add_cone(Vec3::new(0.0, 0.85, 0.0), 0.26, 1.35, 5, Quat::IDENTITY, main_c);
+    b.add_cone(
+        Vec3::new(0.24, 0.58, 0.12),
+        0.16,
+        0.85,
+        5,
+        Quat::from_euler(glam::EulerRot::XYZ, 0.15, 0.2, -0.32),
+        side_c,
+    );
+    b.add_cone(
+        Vec3::new(-0.22, 0.52, -0.14),
+        0.15,
+        0.75,
+        5,
+        Quat::from_euler(glam::EulerRot::XYZ, -0.22, 0.5, 0.28),
+        side_c,
+    );
+    b.finish()
+}
+
+/// Ancient carved stone temple arch / portal.
+pub fn stylized_ruin_arch() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let stone = [0.56, 0.58, 0.63, 1.0];
+    let dark_stone = [0.40, 0.42, 0.48, 1.0];
+    let moss = [0.24, 0.54, 0.30, 1.0];
+
+    // Stepped pedestals
+    b.add_box(Vec3::new(-1.25, 0.15, 0.0), Vec3::new(0.85, 0.30, 0.85), Quat::IDENTITY, dark_stone);
+    b.add_box(Vec3::new(1.25, 0.15, 0.0), Vec3::new(0.85, 0.30, 0.85), Quat::IDENTITY, dark_stone);
+    // Columns
+    b.add_cylinder(Vec3::new(-1.25, 1.55, 0.0), 0.28, 0.32, 2.5, 8, Quat::IDENTITY, stone);
+    b.add_cylinder(Vec3::new(1.25, 1.55, 0.0), 0.28, 0.32, 2.5, 8, Quat::IDENTITY, stone);
+    // Capitals + top lintel
+    b.add_box(Vec3::new(-1.25, 2.86, 0.0), Vec3::new(0.80, 0.22, 0.80), Quat::IDENTITY, dark_stone);
+    b.add_box(Vec3::new(1.25, 2.86, 0.0), Vec3::new(0.80, 0.22, 0.80), Quat::IDENTITY, dark_stone);
+    b.add_box(Vec3::new(0.0, 3.22, 0.0), Vec3::new(3.50, 0.50, 0.90), Quat::IDENTITY, stone);
+    // Moss cap accent
+    b.add_box(Vec3::new(-0.6, 3.50, 0.12), Vec3::new(1.1, 0.12, 0.45), Quat::IDENTITY, moss);
+    b.finish()
+}
+
+/// Floating guardian sentinel enemy (armored core + wing blades + glowing eye).
+pub fn stylized_sentinel() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let hull = [0.22, 0.24, 0.32, 1.0];
+    let accent = [0.88, 0.22, 0.28, 1.0];
+    let eye = [1.0, 0.35, 0.20, 1.0];
+
+    b.add_sphere(Vec3::ZERO, Vec3::splat(0.75), hull);
+    b.add_sphere(Vec3::new(0.0, 0.0, 0.32), Vec3::splat(0.28), eye);
+    // Floating twin wing blades
+    b.add_box(
+        Vec3::new(-0.65, 0.10, 0.0),
+        Vec3::new(0.18, 0.95, 0.42),
+        Quat::from_rotation_z(0.28),
+        accent,
+    );
+    b.add_box(
+        Vec3::new(0.65, 0.10, 0.0),
+        Vec3::new(0.18, 0.95, 0.42),
+        Quat::from_rotation_z(-0.28),
+        accent,
+    );
+    // Crown spike
+    b.add_cone(Vec3::new(0.0, 0.58, 0.0), 0.20, 0.42, 4, Quat::IDENTITY, accent);
+    b.finish()
+}
+
+/// Stylized village cottage (stone base, cream walls, terracotta roof, door, glowing windows).
+pub fn stylized_house() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let base = [0.44, 0.46, 0.50, 1.0];
+    let wall = [0.90, 0.86, 0.78, 1.0];
+    let roof = [0.76, 0.28, 0.22, 1.0];
+    let wood = [0.42, 0.26, 0.15, 1.0];
+    let window = [1.0, 0.88, 0.48, 1.0];
+
+    b.add_box(Vec3::new(0.0, 0.18, 0.0), Vec3::new(2.5, 0.36, 2.2), Quat::IDENTITY, base);
+    b.add_box(Vec3::new(0.0, 1.05, 0.0), Vec3::new(2.3, 1.45, 2.0), Quat::IDENTITY, wall);
+    b.add_cone(Vec3::new(0.0, 2.38, 0.0), 1.85, 1.35, 4, Quat::from_rotation_y(PI * 0.25), roof);
+    // Door
+    b.add_box(Vec3::new(0.0, 0.75, 1.02), Vec3::new(0.55, 0.95, 0.08), Quat::IDENTITY, wood);
+    // Glowing windows
+    b.add_box(Vec3::new(-0.72, 1.10, 1.02), Vec3::new(0.40, 0.40, 0.08), Quat::IDENTITY, window);
+    b.add_box(Vec3::new(0.72, 1.10, 1.02), Vec3::new(0.40, 0.40, 0.08), Quat::IDENTITY, window);
+    // Chimney
+    b.add_box(Vec3::new(0.65, 2.45, -0.45), Vec3::new(0.32, 0.85, 0.32), Quat::IDENTITY, base);
+    b.finish()
+}
+
+/// Stylized watchtower with battlements and glowing beacon spire.
+pub fn stylized_tower() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let stone = [0.54, 0.56, 0.62, 1.0];
+    let roof = [0.22, 0.44, 0.76, 1.0];
+    let beacon = [1.0, 0.85, 0.35, 1.0];
+
+    b.add_cylinder(Vec3::new(0.0, 1.6, 0.0), 0.75, 0.92, 3.2, 8, Quat::IDENTITY, stone);
+    b.add_cylinder(Vec3::new(0.0, 3.35, 0.0), 1.02, 0.96, 0.38, 8, Quat::IDENTITY, [0.42, 0.44, 0.50, 1.0]);
+    b.add_cone(Vec3::new(0.0, 4.35, 0.0), 1.12, 1.65, 8, Quat::IDENTITY, roof);
+    b.add_sphere(Vec3::new(0.0, 5.25, 0.0), Vec3::splat(0.35), beacon);
+    b.finish()
+}
+
+/// Faceted granite rock cluster.
+pub fn stylized_rock() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let r1 = [0.46, 0.49, 0.54, 1.0];
+    let r2 = [0.38, 0.42, 0.47, 1.0];
+    b.add_sphere(Vec3::new(0.0, 0.36, 0.0), Vec3::new(1.15, 0.78, 0.98), r1);
+    b.add_sphere(Vec3::new(0.55, 0.24, 0.25), Vec3::new(0.68, 0.52, 0.62), r2);
+    b.add_sphere(Vec3::new(-0.48, 0.22, -0.20), Vec3::new(0.62, 0.46, 0.58), r2);
+    b.finish()
+}
+
+/// Treasure chest with wooden body and gold trim.
+pub fn stylized_chest() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let wood = [0.54, 0.32, 0.16, 1.0];
+    let gold = [0.98, 0.80, 0.22, 1.0];
+
+    b.add_box(Vec3::new(0.0, 0.26, 0.0), Vec3::new(0.95, 0.52, 0.62), Quat::IDENTITY, wood);
+    b.add_box(Vec3::new(0.0, 0.58, 0.0), Vec3::new(0.98, 0.18, 0.64), Quat::IDENTITY, wood);
+    // Gold straps & clasp
+    b.add_box(Vec3::new(-0.34, 0.38, 0.0), Vec3::new(0.09, 0.60, 0.66), Quat::IDENTITY, gold);
+    b.add_box(Vec3::new(0.34, 0.38, 0.0), Vec3::new(0.09, 0.60, 0.66), Quat::IDENTITY, gold);
+    b.add_box(Vec3::new(0.0, 0.44, 0.34), Vec3::new(0.18, 0.18, 0.08), Quat::IDENTITY, gold);
+    b.finish()
+}
+
+/// Framed wooden supply crate with corner trim.
+pub fn stylized_crate() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let plank = [0.76, 0.52, 0.26, 1.0];
+    let frame = [0.48, 0.30, 0.14, 1.0];
+    b.add_box(Vec3::ZERO, Vec3::splat(0.92), Quat::IDENTITY, plank);
+    b.add_box(Vec3::new(0.0, 0.46, 0.0), Vec3::new(1.02, 0.10, 1.02), Quat::IDENTITY, frame);
+    b.add_box(Vec3::new(0.0, -0.46, 0.0), Vec3::new(1.02, 0.10, 1.02), Quat::IDENTITY, frame);
+    b.add_box(Vec3::new(0.46, 0.0, 0.46), Vec3::new(0.10, 1.00, 0.10), Quat::IDENTITY, frame);
+    b.add_box(Vec3::new(-0.46, 0.0, 0.46), Vec3::new(0.10, 1.00, 0.10), Quat::IDENTITY, frame);
+    b.add_box(Vec3::new(0.46, 0.0, -0.46), Vec3::new(0.10, 1.00, 0.10), Quat::IDENTITY, frame);
+    b.add_box(Vec3::new(-0.46, 0.0, -0.46), Vec3::new(0.10, 1.00, 0.10), Quat::IDENTITY, frame);
+    b.finish()
+}
+
+/// Deterministic procedural heightmap terrain mesh with biome altitude coloring (0 AI tokens).
 pub fn procedural_terrain(grid_size: usize, amplitude: f32) -> MeshData {
     let n = grid_size.max(4);
     let mut heights = vec![0.0f32; n * n];
@@ -261,15 +561,16 @@ pub fn procedural_terrain(grid_size: usize, amplitude: f32) -> MeshData {
         for x in 0..n {
             let fx = (x as f32 / (n - 1) as f32) * 2.0 - 1.0;
             let fz = (z as f32 / (n - 1) as f32) * 2.0 - 1.0;
-            // Deterministic layered trigonometric fBm hills (flat center for spawning)
             let dist = (fx * fx + fz * fz).sqrt();
-            let edge_mask = ((dist - 0.25) / 0.75).clamp(0.0, 1.0);
-            let h = ((fx * 4.5).sin() * (fz * 4.5).cos() * 0.6
-                + (fx * 9.0 + fz * 6.0).sin() * 0.25
-                + (fx * 17.0 - fz * 13.0).cos() * 0.15)
+            // Keep central playable valley smooth and raise scenic hills around the perimeter
+            let edge_mask = ((dist - 0.34) / 0.66).clamp(0.0, 1.0).powf(1.4);
+            let h = ((fx * 4.2).sin() * (fz * 4.2).cos() * 0.58
+                + (fx * 8.5 + fz * 5.5).sin() * 0.27
+                + (fx * 15.0 - fz * 11.0).cos() * 0.15)
                 * amplitude
-                * edge_mask;
-            heights[z * n + x] = h;
+                * edge_mask
+                + edge_mask * amplitude * 0.45;
+            heights[z * n + x] = h.max(0.0);
         }
     }
 
@@ -288,18 +589,19 @@ pub fn procedural_terrain(grid_size: usize, amplitude: f32) -> MeshData {
             let hr = heights[z * n + (x + 1).min(n - 1)];
             let hd = heights[z.saturating_sub(1) * n + x];
             let hu = heights[(z + 1).min(n - 1) * n + x];
-            let normal = glam::Vec3::new((hl - hr) * (n as f32) * 0.5, 1.0, (hd - hu) * (n as f32) * 0.5)
+            let normal = Vec3::new((hl - hr) * (n as f32) * 0.55, 1.0, (hd - hu) * (n as f32) * 0.55)
                 .normalize_or_zero()
                 .to_array();
 
-            // Subtle altitude tinting (valley grass -> highland stone)
-            let shade = ((py / amplitude.max(0.01)) * 0.5 + 0.5).clamp(0.0, 1.0);
-            let color = [
-                0.75 + shade * 0.25,
-                0.85 + shade * 0.15,
-                0.75 + shade * 0.20,
-                1.0,
-            ];
+            // Biome altitude tinting: lush meadow -> highland rock -> bright peak
+            let h_norm = (py / amplitude.max(0.01)).clamp(0.0, 1.0);
+            let color = if h_norm < 0.35 {
+                [0.68, 0.92, 0.64, 1.0]
+            } else if h_norm < 0.72 {
+                [0.62, 0.70, 0.58, 1.0]
+            } else {
+                [0.84, 0.86, 0.90, 1.0]
+            };
 
             vertices.push(Vertex3D {
                 position: [px, py, pz],
