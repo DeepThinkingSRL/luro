@@ -443,12 +443,16 @@ pub mod procedural {
     }
 
     pub fn generate_template(kind: GameTemplateKind, title: &str, seed: u32) -> SceneDocument {
-        match kind {
+        let mut scene = match kind {
             GameTemplateKind::Adventure3D => generate_3d_adventure_scene(title, seed),
             GameTemplateKind::FpsNeonArena3D => generate_fps_arena_scene(title, seed),
             GameTemplateKind::Platformer2D => generate_2d_scene(title, true),
             GameTemplateKind::TopDownDungeon2D => generate_topdown_dungeon_scene(title),
+        };
+        if scene.ui_canvas.widgets.is_empty() {
+            scene.ui_canvas = luro_core::UiCanvas::default_hud();
         }
+        scene
     }
 
     /// Generates a playable 3D Neon Sci-Fi FPS Arena with cover pillars, 16-light ready neon beacons,

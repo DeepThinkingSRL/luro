@@ -183,4 +183,52 @@
             ],
         ),
     ],
+    ui_canvas: (
+        enabled: true,
+        reference_resolution: (1280.0, 720.0),
+        widgets: [
+            (
+                id: "22222222-2222-4222-8222-222222222201",
+                name: "ScoreLabel",
+                visible: true,
+                anchor: top_right,
+                offset: (-20.0, 20.0),
+                size: (180.0, 34.0),
+                bg_color: (0.09, 0.11, 0.16, 0.82),
+                text_color: (0.95, 0.97, 1.0, 1.0),
+                kind: Label(
+                    text: "COINS: {score}",
+                    font_size: 18.0,
+                ),
+            ),
+            (
+                id: "22222222-2222-4222-8222-222222222202",
+                name: "MobileJoystick",
+                visible: true,
+                anchor: bottom_left,
+                offset: (28.0, -28.0),
+                size: (120.0, 120.0),
+                bg_color: (0.12, 0.16, 0.24, 0.55),
+                text_color: (0.95, 0.97, 1.0, 1.0),
+                kind: TouchJoystick(
+                    radius: 54.0,
+                    action_axis: "move",
+                ),
+            ),
+            (
+                id: "22222222-2222-4222-8222-222222222203",
+                name: "JumpTouchBtn",
+                visible: true,
+                anchor: bottom_right,
+                offset: (-32.0, -34.0),
+                size: (86.0, 86.0),
+                bg_color: (0.09, 0.65, 0.45, 0.78),
+                text_color: (1.0, 1.0, 1.0, 1.0),
+                kind: TouchButton(
+                    label: "JUMP",
+                    action: "jump",
+                ),
+            ),
+        ],
+    ),
 )

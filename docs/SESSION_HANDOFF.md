@@ -46,7 +46,8 @@
   - **Biblioteca de Templates jugables en 1 clic (`🎮 Templates` y `luro new --template`)**: *Aventura RPG 3D*, *Arena Shooter Neon 3D*, *Plataformas 2D* y *Dungeon Top-Down 2D* (0 tokens).
   - **Jerarquía colapsable en árbol**: carpetas colapsables por categoría, subárboles padre-hijo con `▸`/`▾`, Colapsar/Expandir todo y reparentado arrastrando entidades dentro de la Jerarquía.
   - **UI Canvas Designer (WYSIWYG)** (`EditorTab::UiDesigner`): vista previa interactiva con drag de widgets en resoluciones **PC 16:9**, **Steam Deck 16:10**, **Android** e **iOS**, más **overlay vivo e interactivo en Play Mode**.
-  - **Content Browser con Drag & Drop**: arrastrar prefabs `.lprefab`, modelos `.glb` y assets directamente al Viewport 3D (con raycast al terreno) o Jerarquía, y guardar cualquier entidad seleccionada como `.lprefab` con soporte Undo/Redo.
+  - **Content Browser estilo Unreal Content Drawer con Miniaturas 3D GPU (`96×96` PBR)**, filtro instantáneo, Drag & Drop interno y **Drag & Drop nativo desde Windows Explorer** (`.glb`, `.gltf`, `.lprefab`, `.lscene`).
+  - **Brocha de Follaje 3D (`🌲 Follaje`) + Anillo 3D en Terreno + Modo `Wireframe` real**: pinta pinos, rocas, cristales o bosque mixto sobre el relieve con espaciado mínimo y 1 paso Undo, anillo 3D visual bajo el cursor en Esculpir/Follaje y modo `RenderDebugMode::Wireframe` universal.
   - **Animación esquelética `.glb`** (`skeleton.rs`), **Shader Graph visual con `naga`** (`shader_graph.rs`), **Generador multimodal PBR/3D** (`multimodal.rs`), **Live AI Preview**, **Luau Editor**, **Profiler & QA** y **Export Manager**.
 
 ---
@@ -73,4 +74,3 @@
 Todos los pilares del plan maestro `v0.3 → v1.0` ya cuentan con implementación funcional, compilando limpio y testeados en el workspace. Los siguientes pasos de evolución son:
 - **Renderizado avanzado opcional:** MSAA 4x configurable, importación de skyboxes `.hdr`/`.exr`, iluminación Clustered/Forward+ para > 16 luces puntuales y GPU Skinning en vertex shader.
 - **Tooling nativo de tienda:** compilar binarios finales Android `.aab` (instalando `cargo-ndk` + Android NDK) y enlazar `steamworks-rs` dinámico con AppID real en Steamworks Partner.
-- **Experiencia de usuario del Editor:** thumbnails renderizados en GPU en el Content Browser y controles táctiles precargados por defecto en las escenas de ejemplo.

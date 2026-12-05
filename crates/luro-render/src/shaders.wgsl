@@ -427,6 +427,10 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
     if (debug_mode == 2) {
         return vec4<f32>(n * 0.5 + vec3<f32>(0.5), 1.0);
     }
+    if (debug_mode == 5) {
+        let shade = 0.55 + 0.45 * clamp(geom_n.y * 0.5 + 0.5, 0.0, 1.0);
+        return vec4<f32>(vec3<f32>(0.08, 0.11, 0.16) * shade, 1.0);
+    }
 
     var final_rgb: vec3<f32>;
     var out_alpha = albedo.a;

@@ -539,5 +539,27 @@ mod tests {
         assert!(stats.rendered_entities > 0);
         assert!(stats.instanced_batches > 0);
         assert!(stats.draw_calls > 0);
+
+        // Also validate Wireframe debug pass + studio 3D GPU Asset Thumbnail rendering!
+        let wire_stats = renderer.render_to_view(
+            &device,
+            &queue,
+            &view,
+            256,
+            144,
+            &world,
+            &cam,
+            RenderOverlayOptions {
+                debug_mode: RenderDebugMode::Wireframe,
+                brush_ring: Some((Vec3::ZERO, 3.0, [0.2, 0.95, 0.55, 0.95])),
+                ..Default::default()
+            },
+        );
+        assert!(wire_stats.draw_calls > 0);
+
+        let (thumb_tex, _thumb_view) =
+            renderer.render_mesh_thumbnail(&device, &queue, "builtin://house", [1.0, 1.0, 1.0, 1.0], 96);
+        assert_eq!(thumb_tex.width(), 96);
+        assert_eq!(thumb_tex.height(), 96);
     }
 }

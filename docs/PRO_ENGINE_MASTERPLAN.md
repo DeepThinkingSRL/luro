@@ -116,8 +116,8 @@ Cada sprint entrega una mejora visual y funcional enorme, compilando y pasando p
 - [x] **Gizmos 3D/2D interactivos reales + Arrastre libre estilo *The Sims*** (agarrar cualquier objeto directamente con el mouse sobre el terreno con *grab offset*, seguimiento automático de altura, snap a cuadrícula `Shift`/`Alt`, rotación rápida 45° `Q`/`E` o `,`/`.` y anillo verde/rojo de colocación, conservando flechas XYZ para eje/Y).
 - [x] **Jerarquía colapsable en árbol** (carpetas colapsables por categoría, subárboles padre-hijo con `▸`/`▾`, Colapsar/Expandir todo y drag-and-drop para reparentar).
 - [x] **Cámara Fly estilo Unreal** (`RMB + WASD/QE`), **multi-selección (`Shift+Click` + Marquee Box + arrastre/duplicado/borrado en grupo)**, `Ctrl+D`, `F`, modos de vista (*Lit/Unlit/Normals/Shadows/CSM Cascades*).
-- [x] **Content Browser visual** con **Drag & Drop** de prefabs `.lprefab`, modelos `.glb` y assets directamente al Viewport 3D y Jerarquía (pendiente thumbnails GPU).
-- [x] **Brochas de Esculpido de Terreno** en vivo (`EditableTerrain`, elevar/bajar/suavizar/aplanar) con muestreo de altura en Play Mode.
+- [x] **Content Browser visual estilo Unreal Content Drawer** con **thumbnails 3D renderizados en GPU (`96×96` offscreen PBR)**, **Drag & Drop** interno y **arrastre directo desde Windows (`.glb`, `.gltf`, `.lprefab`, `.lscene`)** al Viewport 3D y Jerarquía.
+- [x] **Brochas de Esculpido de Terreno + Brocha de Follaje 3D (`🌲 Follaje`)** en vivo (`EditableTerrain`, elevar/bajar/suavizar/aplanar + pintura de pinos/rocas/cristales con espaciado Poisson, anillo 3D proyectado en el relieve y Undo atómico).
 - [x] **Undo/Redo completo** transaccional (entidades, prefabs y acciones del Copiloto IA con **Live AI Preview**).
 - **Demo verificable:** Construir un nivel 3D desde cero esculpiendo montañas, pintando caminos/bosques, arrastrando modelos `.glb` y ajustándolos con gizmos interactivos.
 

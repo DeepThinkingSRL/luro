@@ -102,6 +102,7 @@ pub enum RenderDebugMode {
     Normals = 2,
     Shadows = 3,
     ShadowCascades = 4,
+    Wireframe = 5,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,7 +117,9 @@ struct GpuMesh {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     index_count: u32,
+    center: Vec3,
     bounding_radius: f32,
+    wire_edges: Vec<[Vec3; 2]>,
 }
 
 struct GpuMaterialTextures {
@@ -154,6 +157,8 @@ pub struct RenderOverlayOptions {
     pub multi_selected: Vec<Uuid>,
     /// Optional Sims-style ground placement ring `(center, radius, yaw_rad, is_clear)`.
     pub free_drag_ring: Option<(Vec3, f32, f32, bool)>,
+    /// Optional 3D Terrain Sculpt / Foliage brush ring `(center, radius, rgba_color)`.
+    pub brush_ring: Option<(Vec3, f32, [f32; 4])>,
     pub clear_color: [f64; 4],
 }
 
@@ -170,6 +175,7 @@ impl Default for RenderOverlayOptions {
             selected_entity: None,
             multi_selected: Vec::new(),
             free_drag_ring: None,
+            brush_ring: None,
             clear_color: [0.08, 0.10, 0.14, 1.0],
         }
     }
@@ -810,11 +816,46 @@ impl WgpuSceneRenderer {
     }
 
     pub fn upload_mesh(&mut self, device: &wgpu::Device, uri: impl Into<String>, data: &MeshData) {
+        let mut min_v = Vec3::splat(f32::MAX);
+        let mut max_v = Vec3::splat(f32::MIN);
+        for v in &data.vertices {
+            let p = Vec3::from_array(v.position);
+            min_v = min_v.min(p);
+            max_v = max_v.max(p);
+        }
+        let center = if data.vertices.is_empty() {
+            Vec3::ZERO
+        } else {
+            (min_v + max_v) * 0.5
+        };
         let bounding_radius = data
             .vertices
             .iter()
-            .map(|v| Vec3::from_array(v.position).length())
+            .map(|v| (Vec3::from_array(v.position) - center).length())
             .fold(0.8_f32, f32::max);
+
+        // Extract triangle edges for cross-GPU Wireframe debug mode (capped for huge meshes)
+        let mut wire_edges = Vec::new();
+        if data.indices.len() <= 24_000 {
+            let tri_count = data.indices.len() / 3;
+            wire_edges.reserve(tri_count * 3);
+            for tri in data.indices.chunks_exact(3) {
+                let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+                if let (Some(v0), Some(v1), Some(v2)) = (
+                    data.vertices.get(i0),
+                    data.vertices.get(i1),
+                    data.vertices.get(i2),
+                ) {
+                    let p0 = Vec3::from_array(v0.position);
+                    let p1 = Vec3::from_array(v1.position);
+                    let p2 = Vec3::from_array(v2.position);
+                    wire_edges.push([p0, p1]);
+                    wire_edges.push([p1, p2]);
+                    wire_edges.push([p2, p0]);
+                }
+            }
+        }
+
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("luro_mesh_vb"),
             contents: bytemuck::cast_slice(&data.vertices),
@@ -831,9 +872,119 @@ impl WgpuSceneRenderer {
                 vertex_buffer,
                 index_buffer,
                 index_count: data.indices.len() as u32,
+                center,
                 bounding_radius,
+                wire_edges,
             },
         );
+    }
+
+    /// Renders a studio-lit 3D GPU thumbnail of any built-in or `.glb` mesh for the Content Browser.
+    pub fn render_mesh_thumbnail(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mesh_uri: &str,
+        base_color: [f32; 4],
+        size: u32,
+    ) -> (wgpu::Texture, wgpu::TextureView) {
+        let dim = size.clamp(32, 256);
+        self.ensure_mesh_loaded(device, mesh_uri);
+
+        let (center, radius) = self
+            .meshes
+            .get(mesh_uri)
+            .map(|m| (m.center, m.bounding_radius.max(0.45)))
+            .unwrap_or((Vec3::ZERO, 1.0));
+
+        let mut scene = luro_core::SceneDocument::new("ThumbnailStudio", SceneMode::D3);
+        scene.ambient_color = [0.24, 0.28, 0.36, 1.0];
+
+        // Key studio sun light + warm rim point light
+        let mut key_light = luro_core::EntityBlueprint::new("StudioKey");
+        key_light.transform.position = Vec3::new(10.0, 14.0, 12.0);
+        key_light.light = Some(LightComponent {
+            kind: LightKind::Directional,
+            color: [1.0, 0.96, 0.90],
+            intensity: 2.6,
+            shadows: false,
+        });
+        scene.entities.push(key_light);
+
+        let mut rim_light = luro_core::EntityBlueprint::new("StudioRim");
+        rim_light.transform.position = center + Vec3::new(-radius * 2.2, radius * 1.4, -radius * 1.8);
+        rim_light.light = Some(LightComponent {
+            kind: LightKind::Point,
+            color: [0.32, 0.78, 1.0],
+            intensity: 2.8,
+            shadows: false,
+        });
+        scene.entities.push(rim_light);
+
+        let mut subject = luro_core::EntityBlueprint::new("Subject");
+        subject.mesh = Some(MeshComponent {
+            mesh_uri: mesh_uri.to_string(),
+            material_uri: None,
+            base_color,
+            metallic: if mesh_uri == "builtin://crystal" || mesh_uri == "builtin://hero" { 0.45 } else { 0.18 },
+            roughness: if mesh_uri == "builtin://water" { 0.12 } else { 0.42 },
+            cast_shadows: false,
+        });
+        scene.entities.push(subject);
+
+        let world = LuroWorld::from_scene(&scene);
+        let dist = (radius * 2.55).clamp(1.6, 16.0);
+        let cam = ViewportCamera {
+            position: center + Vec3::new(dist * 0.62, dist * 0.44, dist * 0.78),
+            target: center,
+            up: Vec3::Y,
+            fov_degrees: 40.0,
+            ortho_size: 4.0,
+            aspect_ratio: 1.0,
+            near: 0.05,
+            far: 200.0,
+        };
+
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("luro_asset_thumbnail"),
+            size: wgpu::Extent3d {
+                width: dim,
+                height: dim,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let _ = self.render_to_view(
+            device,
+            queue,
+            &view,
+            dim,
+            dim,
+            &world,
+            &cam,
+            RenderOverlayOptions {
+                show_grid: false,
+                show_colliders: false,
+                enable_shadows: false,
+                enable_bloom: true,
+                enable_particles: false,
+                debug_mode: RenderDebugMode::LitPbr,
+                active_gizmo_axis: GizmoAxis::None,
+                selected_entity: None,
+                multi_selected: Vec::new(),
+                free_drag_ring: None,
+                brush_ring: None,
+                clear_color: [0.07, 0.09, 0.13, 1.0],
+            },
+        );
+        (tex, view)
     }
 
     fn upload_instance_buffer(
@@ -1385,13 +1536,38 @@ impl WgpuSceneRenderer {
             }
         }
 
-        // Debug lines (Grid + Interactive Gizmo + Sims Placement Ring + Colliders)
+        // Debug lines (Grid + Interactive Gizmo + Sims Placement Ring + Brush Ring + Wireframe + Colliders)
         let mut line_verts = Vec::new();
         if overlay.show_grid {
             push_grid_lines(&mut line_verts, world.mode);
         }
         if let Some((ring_pos, ring_radius, yaw_rad, is_clear)) = overlay.free_drag_ring {
             push_sims_placement_ring(&mut line_verts, ring_pos, ring_radius, yaw_rad, is_clear);
+        }
+        if let Some((brush_pos, brush_radius, brush_col)) = overlay.brush_ring {
+            push_brush_ring(&mut line_verts, brush_pos, brush_radius, brush_col);
+        }
+        if overlay.debug_mode == RenderDebugMode::Wireframe {
+            for item in &items {
+                let mesh_key = if self.meshes.contains_key(item.mesh_uri.as_str()) {
+                    item.mesh_uri.as_str()
+                } else {
+                    "builtin://cube"
+                };
+                if let Some(gpu_mesh) = self.meshes.get(mesh_key) {
+                    let model = Mat4::from_cols_array_2d(&item.instance.model);
+                    let col = if item.instance.material_flags[2] > 0.5 {
+                        [1.0, 0.72, 0.18, 0.95]
+                    } else {
+                        [0.34, 0.80, 0.98, 0.72]
+                    };
+                    for &[a, b] in &gpu_mesh.wire_edges {
+                        let wa = model.transform_point3(a);
+                        let wb = model.transform_point3(b);
+                        push_line(&mut line_verts, wa, wb, col);
+                    }
+                }
+            }
         }
         if let Some(pos) = selected_pos {
             push_axis_gizmo(&mut line_verts, pos, 2.0, overlay.active_gizmo_axis);
@@ -1750,6 +1926,29 @@ fn push_sims_placement_ring(
     let base_r = Vec3::new(center.x, y, center.z) + fwd * r - right * 0.28;
     push_line(out, base_l, tip, col);
     push_line(out, base_r, tip, col);
+}
+
+/// Draws a 3D terrain brush ring (double concentric circle + center crosshair) for Sculpting & Foliage Painting.
+fn push_brush_ring(out: &mut Vec<LineVertex>, center: Vec3, radius: f32, color: [f32; 4]) {
+    let r = radius.clamp(0.5, 20.0);
+    let y = center.y + 0.12;
+    let segs = 36;
+    for scale in [1.0_f32, 0.94_f32] {
+        let rr = r * scale;
+        for i in 0..segs {
+            let a0 = (i as f32 / segs as f32) * std::f32::consts::TAU;
+            let a1 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+            push_line(
+                out,
+                Vec3::new(center.x + a0.cos() * rr, y, center.z + a0.sin() * rr),
+                Vec3::new(center.x + a1.cos() * rr, y, center.z + a1.sin() * rr),
+                color,
+            );
+        }
+    }
+    let ch = (r * 0.14).clamp(0.25, 0.75);
+    push_line(out, Vec3::new(center.x - ch, y, center.z), Vec3::new(center.x + ch, y, center.z), color);
+    push_line(out, Vec3::new(center.x, y, center.z - ch), Vec3::new(center.x, y, center.z + ch), color);
 }
 
 fn push_collider_wireframes(out: &mut Vec<LineVertex>, world: &LuroWorld) {
