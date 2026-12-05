@@ -14,6 +14,13 @@ use std::collections::BTreeMap;
 use uuid::Uuid;
 
 #[derive(Debug, Clone)]
+pub enum TerrainAiOp {
+    RaiseHill { x: f32, z: f32, radius: f32, strength: f32 },
+    CarveValley { x: f32, z: f32, radius: f32, strength: f32 },
+    FlattenAll,
+}
+
+#[derive(Debug, Clone)]
 pub struct AgentReply {
     pub message: String,
     pub actions_taken: Vec<String>,
@@ -21,6 +28,7 @@ pub struct AgentReply {
     pub tokens_saved: u32,
     pub replaced_scene: Option<SceneDocument>,
     pub focus_entity: Option<Uuid>,
+    pub terrain_ops: Vec<TerrainAiOp>,
 }
 
 /// Interactive Copilot that edits the live ECS world, materials, lighting, gameplay parameters,
@@ -47,6 +55,7 @@ impl AiSceneAgent {
         let mut focus_entity = None;
         let mut tokens_used = 0u32;
         let mut tokens_saved = 0u32;
+        let mut terrain_ops = Vec::new();
 
         // 1. Full world / game regeneration commands ("crea un juego...", "genera un mundo...")
         if (lower.contains("crea un juego")
@@ -76,7 +85,76 @@ impl AiSceneAgent {
                 tokens_saved: res.total_tokens_saved,
                 replaced_scene: Some(res.scene),
                 focus_entity: None,
+                terrain_ops: Vec::new(),
             };
+        }
+
+        // 1B. Live Terrain Sculpting via AI prompt ("crea una montaña", "haz un valle", "aplana el terreno")
+        if lower.contains("montaña") || lower.contains("montana") || lower.contains("colina") || lower.contains("mountain") || lower.contains("hill") {
+            let n = extract_count_near(&lower, &["montaña", "montana", "colina", "mountain", "hill"]).unwrap_or(2).clamp(1, 5);
+            for i in 0..n {
+                let angle = (i as f32 / n as f32) * std::f32::consts::TAU + 0.7;
+                terrain_ops.push(TerrainAiOp::RaiseHill {
+                    x: angle.cos() * 11.0,
+                    z: angle.sin() * 11.0,
+                    radius: 8.5,
+                    strength: 4.5,
+                });
+            }
+            vault.record_reuse(500);
+            tokens_saved += 500;
+            actions.push(format!("Esculpida(s) {n} montaña(s) en el terreno heightfield (0 tokens)"));
+        } else if lower.contains("aplana") || lower.contains("flatten") {
+            terrain_ops.push(TerrainAiOp::FlattenAll);
+            actions.push("Terreno aplanado a nivel 0".into());
+            tokens_saved += 250;
+        }
+
+        // 1C. Animated Water Lagoon / River
+        if lower.contains("agua") || lower.contains("lago") || lower.contains("rio") || lower.contains("río") || lower.contains("water") || lower.contains("lake") {
+            let mut water = EntityBlueprint::new(format!("WaterLagoon_{}", world.entity_count() + 1));
+            water.transform = Transform3D::from_xyz(0.0, 0.10, 4.0);
+            water.transform.scale = Vec3::new(10.0, 1.0, 8.0);
+            water.mesh = Some(MeshComponent {
+                mesh_uri: "builtin://water".into(),
+                material_uri: None,
+                base_color: [0.18, 0.72, 0.90, 0.86],
+                metallic: 0.2,
+                roughness: 0.1,
+                cast_shadows: false,
+            });
+            focus_entity = Some(water.uuid);
+            world.spawn_blueprint(&water);
+            vault.record_reuse(500);
+            tokens_saved += 500;
+            actions.push("Añadido lago de agua animada con reflejos Fresnel (0 tokens)".into());
+        }
+
+        // 1D. Dynamic Point Lights ("agrega luz azul/roja/dorada", "pon antorcha")
+        if lower.contains("luz") || lower.contains("antorcha") || lower.contains("farol") || lower.contains("light") {
+            let (col_name, rgba) = parse_color_keyword(&lower).unwrap_or(("Cálida", [1.0, 0.78, 0.36, 1.0]));
+            let mut pl = EntityBlueprint::new(format!("PointLight_{}", world.entity_count() + 1));
+            pl.transform = Transform3D::from_xyz(0.0, 2.8, 0.0);
+            pl.light = Some(LightComponent {
+                kind: LightKind::Point,
+                color: [rgba[0], rgba[1], rgba[2]],
+                intensity: 3.0,
+                shadows: false,
+            });
+            pl.mesh = Some(MeshComponent {
+                mesh_uri: "builtin://sphere".into(),
+                material_uri: None,
+                base_color: rgba,
+                metallic: 0.9,
+                roughness: 0.15,
+                cast_shadows: false,
+            });
+            pl.transform.scale = Vec3::splat(0.32);
+            focus_entity = Some(pl.uuid);
+            world.spawn_blueprint(&pl);
+            vault.record_reuse(300);
+            tokens_saved += 300;
+            actions.push(format!("Añadida luz dinámica puntual ({col_name}) con brillo HDR Bloom"));
         }
 
         // 2. Atmosphere / Lighting presets
@@ -402,6 +480,7 @@ impl AiSceneAgent {
                         tokens_saved: 0,
                         replaced_scene: None,
                         focus_entity: None,
+                        terrain_ops: Vec::new(),
                     };
                 }
             }
@@ -421,6 +500,7 @@ impl AiSceneAgent {
             tokens_saved,
             replaced_scene: None,
             focus_entity,
+            terrain_ops,
         }
     }
 }

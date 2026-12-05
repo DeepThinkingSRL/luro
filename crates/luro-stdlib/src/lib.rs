@@ -72,7 +72,15 @@ impl StdlibRuntimeState {
     }
 
     /// Executes all built-in `luro.*` behaviors attached to entities in `world` (0 AI tokens!).
+    /// Accepts an optional terrain height sampler so characters walk smoothly over sculpted hills.
     pub fn tick(&mut self, world: &mut LuroWorld, input: &InputState, dt: f32) {
+        self.tick_with_ground(world, input, dt, |_, _| 0.0);
+    }
+
+    pub fn tick_with_ground<F>(&mut self, world: &mut LuroWorld, input: &InputState, dt: f32, ground_height: F)
+    where
+        F: Fn(f32, f32) -> f32,
+    {
         self.elapsed += dt;
         self.events_emitted.clear();
 
@@ -96,26 +104,27 @@ impl StdlibRuntimeState {
             }
         }
 
-        for (uuid, uri, params) in updates {
-            let Some(entity) = world.entity_by_uuid(uuid) else { continue };
+        // First pass: update player so enemies can react to the player's latest position
+        for (uuid, uri, params) in &updates {
+            let Some(entity) = world.entity_by_uuid(*uuid) else { continue };
             match uri.as_str() {
                 "luro.movement.tps_3d" | "luro.movement.fps_3d" => {
-                    let base_speed = parse_f32(&params, "walk_speed", 9.0);
+                    let base_speed = parse_f32(params, "walk_speed", 9.5);
                     let speed = if sprinting { base_speed * 1.65 } else { base_speed };
-                    let jump_force = parse_f32(&params, "jump_force", 11.5);
+                    let jump_force = parse_f32(params, "jump_force", 11.5);
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
                         let dir = Vec3::new(move_x, 0.0, -move_y).normalize_or_zero();
-                        t.position += dir * speed * dt;
+                        t.position.x = (t.position.x + dir.x * speed * dt).clamp(-22.5, 22.5);
+                        t.position.z = (t.position.z + dir.z * speed * dt).clamp(-22.5, 22.5);
                         if dir.length_squared() > 0.01 {
                             let target_yaw = dir.x.atan2(dir.z);
                             let target_rot = Quat::from_rotation_y(target_yaw);
                             t.rotation = t.rotation.slerp(target_rot, (dt * 14.0).min(1.0));
                         }
 
-                        // Responsive ground + crisp jump arc with subtle run bobbing
-                        let vy = self.vertical_velocity.entry(uuid).or_insert(0.0);
-                        let ground_y = 0.85;
-                        let grounded = t.position.y <= ground_y + 0.06;
+                        let vy = self.vertical_velocity.entry(*uuid).or_insert(0.0);
+                        let ground_y = ground_height(t.position.x, t.position.z) + 0.85;
+                        let grounded = t.position.y <= ground_y + 0.08;
                         if grounded && *vy <= 0.0 {
                             let bob = if dir.length_squared() > 0.01 {
                                 (self.elapsed * if sprinting { 16.0 } else { 11.0 }).sin().abs() * 0.12
@@ -136,7 +145,7 @@ impl StdlibRuntimeState {
                     }
                 }
                 "luro.movement.topdown_2d" => {
-                    let base_speed = parse_f32(&params, "speed", 7.5);
+                    let base_speed = parse_f32(params, "speed", 7.5);
                     let speed = if sprinting { base_speed * 1.5 } else { base_speed };
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
                         let dir = Vec3::new(move_x, move_y, 0.0).normalize_or_zero();
@@ -145,13 +154,13 @@ impl StdlibRuntimeState {
                     }
                 }
                 "luro.movement.platformer_2d" => {
-                    let base_speed = parse_f32(&params, "move_speed", 8.0);
+                    let base_speed = parse_f32(params, "move_speed", 8.0);
                     let speed = if sprinting { base_speed * 1.45 } else { base_speed };
-                    let jump_force = parse_f32(&params, "jump_force", 11.5);
+                    let jump_force = parse_f32(params, "jump_force", 11.5);
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
                         t.position.x += move_x * speed * dt;
-                        let vy = self.vertical_velocity.entry(uuid).or_insert(0.0);
-                        let coyote = self.coyote_timers.entry(uuid).or_insert(0.0);
+                        let vy = self.vertical_velocity.entry(*uuid).or_insert(0.0);
+                        let coyote = self.coyote_timers.entry(*uuid).or_insert(0.0);
 
                         if t.position.y <= -1.5 && *vy <= 0.0 {
                             t.position.y = -1.5;
@@ -172,6 +181,14 @@ impl StdlibRuntimeState {
                         player_pos = Some(t.position);
                     }
                 }
+                _ => {}
+            }
+        }
+
+        // Second pass: collectibles + Smart Enemy FSM (Patrol -> Vision Detect -> Chase Player!)
+        for (uuid, uri, params) in &updates {
+            let Some(entity) = world.entity_by_uuid(*uuid) else { continue };
+            match uri.as_str() {
                 "luro.gameplay.collectible" => {
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
                         t.rotation = Quat::from_rotation_y(self.elapsed * 2.4);
@@ -179,13 +196,30 @@ impl StdlibRuntimeState {
                     }
                 }
                 "luro.ai.patrol_enemy" => {
-                    let speed = parse_f32(&params, "patrol_speed", 2.4);
-                    let radius = parse_f32(&params, "patrol_radius", 3.5);
+                    let speed = parse_f32(params, "patrol_speed", 2.4);
+                    let radius = parse_f32(params, "patrol_radius", 3.5);
+                    let aggro_range = parse_f32(params, "aggro_range", 6.5);
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
-                        let vx = (self.elapsed * speed).cos() * radius * 0.55;
-                        t.position.x += vx * dt;
-                        t.position.y = 1.2 + (self.elapsed * 3.0).sin() * 0.16;
-                        t.rotation = Quat::from_rotation_y(if vx >= 0.0 { 1.4 } else { -1.4 });
+                        let mut chasing = false;
+                        if let Some(p_pos) = player_pos {
+                            let to_player = Vec3::new(p_pos.x - t.position.x, 0.0, p_pos.z - t.position.z);
+                            let dist = to_player.length();
+                            if dist > 1.3 && dist < aggro_range {
+                                let dir = to_player / dist;
+                                t.position.x += dir.x * (speed * 1.35) * dt;
+                                t.position.z += dir.z * (speed * 1.35) * dt;
+                                let target_rot = Quat::from_rotation_y(dir.x.atan2(dir.z));
+                                t.rotation = t.rotation.slerp(target_rot, (dt * 8.0).min(1.0));
+                                chasing = true;
+                            }
+                        }
+                        if !chasing {
+                            let vx = (self.elapsed * speed).cos() * radius * 0.55;
+                            t.position.x += vx * dt;
+                            t.rotation = Quat::from_rotation_y(if vx >= 0.0 { 1.4 } else { -1.4 });
+                        }
+                        let g = ground_height(t.position.x, t.position.z);
+                        t.position.y = g + 1.25 + (self.elapsed * 3.0).sin() * 0.16;
                     }
                 }
                 _ => {}
@@ -253,15 +287,15 @@ pub mod procedural {
         });
         scene.entities.push(sun);
 
-        // Scenic Procedural Terrain
+        // Scenic Procedural Terrain (1:1 world height scale for live terrain sculpting & height sampling)
         let mut terrain = EntityBlueprint::new("ValleyTerrain");
-        terrain.transform.scale = Vec3::new(48.0, 18.0, 48.0);
+        terrain.transform.scale = Vec3::new(48.0, 1.0, 48.0);
         terrain.mesh = Some(MeshComponent {
             mesh_uri: "procedural://terrain".into(),
-            material_uri: None,
-            base_color: [0.36, 0.56, 0.36, 1.0],
+            material_uri: Some("tex://grass".into()),
+            base_color: [0.56, 0.78, 0.52, 1.0],
             metallic: 0.02,
-            roughness: 0.92,
+            roughness: 0.90,
             cast_shadows: false,
         });
         terrain.rigid_body = Some(RigidBodyKind::Static);
@@ -269,6 +303,20 @@ pub mod procedural {
             half_extents: [24.0, 0.1, 24.0],
         });
         scene.entities.push(terrain);
+
+        // Stylized Animated Reflective Water Lagoon
+        let mut water = EntityBlueprint::new("CrystalLagoon");
+        water.transform = Transform3D::from_xyz(5.5, 0.08, 4.5);
+        water.transform.scale = Vec3::new(7.5, 1.0, 6.5);
+        water.mesh = Some(MeshComponent {
+            mesh_uri: "builtin://water".into(),
+            material_uri: None,
+            base_color: [0.20, 0.72, 0.88, 0.86],
+            metallic: 0.2,
+            roughness: 0.1,
+            cast_shadows: false,
+        });
+        scene.entities.push(water);
 
         // Armored Hero Player
         let mut player = EntityBlueprint::new("HeroPlayer");

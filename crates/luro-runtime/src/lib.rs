@@ -333,7 +333,7 @@ impl ApplicationHandler for StandaloneApp {
                                 show_grid: false,
                                 show_colliders: false,
                                 selected_entity: None,
-                                clear_color: [0.08, 0.10, 0.14, 1.0],
+                                ..RenderOverlayOptions::default()
                             },
                         );
                         frame.present();

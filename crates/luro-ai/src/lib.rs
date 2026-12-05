@@ -7,8 +7,10 @@
 //! - Interactive `AiSceneAgent` that modifies live scenes/projects directly from chat prompts
 
 pub mod agent;
+pub mod qa;
 
-pub use agent::{AgentReply, AiSceneAgent};
+pub use agent::{AgentReply, AiSceneAgent, TerrainAiOp};
+pub use qa::{run_qa_audit, QaIssue, QaReport};
 
 use luro_core::{AiBudgetMode, SceneDocument, SceneMode};
 use luro_stdlib::{procedural, CapabilityMode};

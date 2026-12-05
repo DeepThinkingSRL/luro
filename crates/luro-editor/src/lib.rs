@@ -1,4 +1,4 @@
-//! Luro Visual Editor foundation (Phase 2 attaches `egui_dock` + live `wgpu` viewport + gizmos).
+//! Luro Visual Editor session state, gizmo modes, and transactional Undo/Redo stack.
 
 use glam::Vec3;
 use luro_core::{LuroWorld, SceneDocument, Transform3D};
@@ -26,9 +26,14 @@ pub enum EditorCommand {
         before: Transform3D,
         after: Transform3D,
     },
+    SceneSnapshot {
+        label: String,
+        before: SceneDocument,
+        after: SceneDocument,
+    },
 }
 
-/// Command-pattern Undo/Redo stack so every manual editor modification is reversible.
+/// Command-pattern Undo/Redo stack supporting both single-entity edits and atomic AI Copilot turns.
 #[derive(Debug, Default)]
 pub struct UndoStack {
     undo: Vec<EditorCommand>,
@@ -38,6 +43,9 @@ pub struct UndoStack {
 impl UndoStack {
     pub fn push(&mut self, cmd: EditorCommand) {
         self.undo.push(cmd);
+        if self.undo.len() > 64 {
+            self.undo.remove(0);
+        }
         self.redo.clear();
     }
 
@@ -73,6 +81,10 @@ fn apply_command(world: &mut LuroWorld, cmd: &EditorCommand, reverse: bool) {
                 }
                 world.propagate_transforms();
             }
+        }
+        EditorCommand::SceneSnapshot { before, after, .. } => {
+            let doc = if reverse { before } else { after };
+            *world = LuroWorld::from_scene(doc);
         }
     }
 }

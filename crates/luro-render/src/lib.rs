@@ -1,6 +1,12 @@
-//! Unified 2D/3D `wgpu` rendering engine, glTF 2.0 loader, procedural meshes, grid, and gizmos.
+//! Unified 2D/3D `wgpu` AAA rendering engine:
+//! - 2048x2048 PCF Soft Shadow Maps
+//! - Procedural PBR Albedo + Normal Map Synthesis
+//! - HDR Pipeline + Multi-pass Gaussian Bloom + ACES Filmic Tone Mapping
+//! - Animated Stylized Water + Additive 3D Particles VFX + Editable Terrain Heightfield
 
 pub mod mesh;
+pub mod terrain;
+pub mod textures;
 pub mod wgpu_renderer;
 
 use glam::{Mat4, Vec3, Vec4};
@@ -9,7 +15,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use mesh::{load_gltf_mesh, LineVertex, MeshData, Vertex3D};
-pub use wgpu_renderer::{RenderOverlayOptions, WgpuSceneRenderer};
+pub use terrain::{EditableTerrain, TerrainBrush};
+pub use wgpu_renderer::{GizmoAxis, RenderDebugMode, RenderOverlayOptions, WgpuSceneRenderer};
 
 #[derive(Debug, Error)]
 pub enum RenderError {
@@ -39,8 +46,8 @@ pub struct ViewportCamera {
 impl Default for ViewportCamera {
     fn default() -> Self {
         Self {
-            position: Vec3::new(5.5, 4.8, 8.5),
-            target: Vec3::new(0.0, 0.8, 0.0),
+            position: Vec3::new(0.0, 6.8, 13.5),
+            target: Vec3::new(0.0, 1.0, -1.5),
             up: Vec3::Y,
             fov_degrees: 55.0,
             ortho_size: 8.0,
@@ -96,7 +103,15 @@ impl ViewportCamera {
         }
     }
 
-    /// Orbits the 3D editor camera smoothly around `self.target`.
+    /// Unreal-style free-fly movement relative to camera look direction.
+    pub fn fly_move(&mut self, forward_amt: f32, right_amt: f32, up_amt: f32, speed: f32, dt: f32) {
+        let forward = (self.target - self.position).normalize_or_zero();
+        let right = forward.cross(self.up).normalize_or_zero();
+        let shift = (forward * forward_amt + right * right_amt + Vec3::Y * up_amt) * speed * dt;
+        self.position += shift;
+        self.target += shift;
+    }
+
     pub fn orbit(&mut self, delta_yaw: f32, delta_pitch: f32) {
         let offset = self.position - self.target;
         let radius = offset.length().max(0.8);
@@ -117,7 +132,7 @@ impl ViewportCamera {
         match mode {
             SceneMode::D3 => {
                 let offset = self.position - self.target;
-                let new_len = (offset.length() * factor).clamp(1.2, 120.0);
+                let new_len = (offset.length() * factor).clamp(1.2, 140.0);
                 self.position = self.target + offset.normalize_or_zero() * new_len;
             }
             SceneMode::D2 => {
@@ -145,7 +160,6 @@ impl ViewportCamera {
         }
     }
 
-    /// Unprojects normalized viewport coordinates `[0..1, 0..1]` into a world-space ray `(origin, dir)`.
     pub fn screen_to_ray(&self, norm_x: f32, norm_y: f32, mode: SceneMode) -> (Vec3, Vec3) {
         let ndc_x = norm_x * 2.0 - 1.0;
         let ndc_y = 1.0 - norm_y * 2.0;
@@ -156,6 +170,57 @@ impl ViewportCamera {
         let far = far_p.truncate() / far_p.w.max(1e-6);
         (near, (far - near).normalize_or_zero())
     }
+
+    /// Tests if a world ray hits one of the X/Y/Z axis handles of a gizmo at `origin`.
+    pub fn pick_gizmo_axis(&self, ray_origin: Vec3, ray_dir: Vec3, origin: Vec3, len: f32) -> GizmoAxis {
+        let axes = [
+            (GizmoAxis::X, Vec3::X),
+            (GizmoAxis::Y, Vec3::Y),
+            (GizmoAxis::Z, Vec3::Z),
+        ];
+        let mut best: Option<(f32, GizmoAxis)> = None;
+        for (axis_id, axis_dir) in axes {
+            if let Some((dist, t_axis)) = ray_segment_distance(ray_origin, ray_dir, origin, axis_dir, len) {
+                if dist < 0.28 && t_axis > 0.15 && t_axis <= len + 0.2 {
+                    if best.map(|(bd, _)| dist < bd).unwrap_or(true) {
+                        best = Some((dist, axis_id));
+                    }
+                }
+            }
+        }
+        best.map(|(_, a)| a).unwrap_or(GizmoAxis::None)
+    }
+
+    /// Intersects a world ray with the horizontal plane `y = plane_y`.
+    pub fn ray_plane_y(&self, ray_origin: Vec3, ray_dir: Vec3, plane_y: f32) -> Option<Vec3> {
+        if ray_dir.y.abs() < 1e-4 {
+            return None;
+        }
+        let t = (plane_y - ray_origin.y) / ray_dir.y;
+        if t > 0.0 && t < 300.0 {
+            Some(ray_origin + ray_dir * t)
+        } else {
+            None
+        }
+    }
+}
+
+fn ray_segment_distance(ro: Vec3, rd: Vec3, seg_o: Vec3, seg_dir: Vec3, seg_len: f32) -> Option<(f32, f32)> {
+    let w0 = ro - seg_o;
+    let a = rd.dot(rd);
+    let b = rd.dot(seg_dir);
+    let c = seg_dir.dot(seg_dir);
+    let d = rd.dot(w0);
+    let e = seg_dir.dot(w0);
+    let denom = a * c - b * b;
+    if denom.abs() < 1e-5 {
+        return None;
+    }
+    let sc = ((b * e - c * d) / denom).max(0.0);
+    let tc = ((a * e - b * d) / denom).clamp(0.0, seg_len);
+    let p1 = ro + rd * sc;
+    let p2 = seg_o + seg_dir * tc;
+    Some(((p1 - p2).length(), tc))
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -164,7 +229,6 @@ pub struct FrameStats {
     pub draw_calls: usize,
 }
 
-/// Pluggable render backend (Headless for CI/AI Smoke Tests, `WgpuSceneRenderer` for Desktop/Steam/Mobile).
 pub trait RenderBackend {
     fn render_world(
         &mut self,
@@ -173,7 +237,6 @@ pub trait RenderBackend {
     ) -> Result<FrameStats, RenderError>;
 }
 
-/// Zero-GPU backend used by headless CI tests and the AI Director's automated smoke tester.
 #[derive(Debug, Default)]
 pub struct HeadlessRenderer {
     pub frames_rendered: u64,

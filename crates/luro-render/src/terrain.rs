@@ -1,0 +1,189 @@
+//! Editable Terrain Heightfield with real-time sculpting brushes and height sampling.
+
+use crate::mesh::{MeshData, Vertex3D};
+use glam::Vec3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TerrainBrush {
+    Raise,
+    Lower,
+    Smooth,
+    Flatten,
+}
+
+#[derive(Debug, Clone)]
+pub struct EditableTerrain {
+    pub grid_size: usize,
+    pub world_size: f32,
+    pub heights: Vec<f32>,
+}
+
+impl EditableTerrain {
+    pub fn default_valley(grid_size: usize, world_size: f32) -> Self {
+        let n = grid_size.max(8);
+        let mut heights = vec![0.0f32; n * n];
+        let amplitude = 3.2;
+
+        for z in 0..n {
+            for x in 0..n {
+                let fx = (x as f32 / (n - 1) as f32) * 2.0 - 1.0;
+                let fz = (z as f32 / (n - 1) as f32) * 2.0 - 1.0;
+                let dist = (fx * fx + fz * fz).sqrt();
+                let edge_mask = ((dist - 0.36) / 0.64).clamp(0.0, 1.0).powf(1.45);
+                let h = ((fx * 4.2).sin() * (fz * 4.2).cos() * 0.58
+                    + (fx * 8.5 + fz * 5.5).sin() * 0.27
+                    + (fx * 15.0 - fz * 11.0).cos() * 0.15)
+                    * amplitude
+                    * edge_mask
+                    + edge_mask * amplitude * 0.55;
+                heights[z * n + x] = h.max(0.0);
+            }
+        }
+
+        Self {
+            grid_size: n,
+            world_size,
+            heights,
+        }
+    }
+
+    /// Bilinearly samples the exact terrain world Y height at `(world_x, world_z)`.
+    pub fn sample_height(&self, world_x: f32, world_z: f32) -> f32 {
+        let n = self.grid_size;
+        let u = (world_x / self.world_size + 0.5).clamp(0.0, 1.0);
+        let v = (world_z / self.world_size + 0.5).clamp(0.0, 1.0);
+        let fx = u * (n - 1) as f32;
+        let fz = v * (n - 1) as f32;
+
+        let x0 = (fx.floor() as usize).min(n - 1);
+        let z0 = (fz.floor() as usize).min(n - 1);
+        let x1 = (x0 + 1).min(n - 1);
+        let z1 = (z0 + 1).min(n - 1);
+        let tx = fx - x0 as f32;
+        let tz = fz - z0 as f32;
+
+        let h00 = self.heights[z0 * n + x0];
+        let h10 = self.heights[z0 * n + x1];
+        let h01 = self.heights[z1 * n + x0];
+        let h11 = self.heights[z1 * n + x1];
+
+        let top = h00 + (h10 - h00) * tx;
+        let bot = h01 + (h11 - h01) * tx;
+        top + (bot - top) * tz
+    }
+
+    /// Applies an interactive sculpting brush at `(world_x, world_z)` in real time.
+    pub fn sculpt(&mut self, world_x: f32, world_z: f32, radius: f32, strength: f32, brush: TerrainBrush) {
+        let n = self.grid_size;
+        let target_h = self.sample_height(world_x, world_z);
+        let prev = self.heights.clone();
+
+        for z in 0..n {
+            let wz = ((z as f32 / (n - 1) as f32) - 0.5) * self.world_size;
+            for x in 0..n {
+                let wx = ((x as f32 / (n - 1) as f32) - 0.5) * self.world_size;
+                let dist = ((wx - world_x).powi(2) + (wz - world_z).powi(2)).sqrt();
+                if dist >= radius {
+                    continue;
+                }
+                let falloff = (1.0 - dist / radius).powf(1.8);
+                let idx = z * n + x;
+                match brush {
+                    TerrainBrush::Raise => {
+                        self.heights[idx] = (self.heights[idx] + strength * falloff).clamp(-4.0, 14.0);
+                    }
+                    TerrainBrush::Lower => {
+                        self.heights[idx] = (self.heights[idx] - strength * falloff).clamp(-4.0, 14.0);
+                    }
+                    TerrainBrush::Flatten => {
+                        let cur = self.heights[idx];
+                        self.heights[idx] = cur + (target_h - cur) * (falloff * strength.min(1.0));
+                    }
+                    TerrainBrush::Smooth => {
+                        let xm = x.saturating_sub(1);
+                        let xp = (x + 1).min(n - 1);
+                        let zm = z.saturating_sub(1);
+                        let zp = (z + 1).min(n - 1);
+                        let avg = (prev[z * n + xm]
+                            + prev[z * n + xp]
+                            + prev[zm * n + x]
+                            + prev[zp * n + x]
+                            + prev[idx])
+                            / 5.0;
+                        self.heights[idx] = prev[idx] + (avg - prev[idx]) * (falloff * 0.65);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Generates GPU-ready `MeshData` normalized to `[-0.5..0.5]` XZ (scaled by entity transform).
+    pub fn build_mesh(&self) -> MeshData {
+        let n = self.grid_size;
+        let mut vertices = Vec::with_capacity(n * n);
+        let mut indices = Vec::with_capacity((n - 1) * (n - 1) * 6);
+        let cell = self.world_size / (n - 1) as f32;
+
+        for z in 0..n {
+            for x in 0..n {
+                let u = x as f32 / (n - 1) as f32;
+                let v = z as f32 / (n - 1) as f32;
+                let px = u - 0.5;
+                let pz = v - 0.5;
+                let py = self.heights[z * n + x];
+
+                let hl = self.heights[z * n + x.saturating_sub(1)];
+                let hr = self.heights[z * n + (x + 1).min(n - 1)];
+                let hd = self.heights[z.saturating_sub(1) * n + x];
+                let hu = self.heights[(z + 1).min(n - 1) * n + x];
+                let normal = Vec3::new((hl - hr) / (2.0 * cell), 1.0, (hd - hu) / (2.0 * cell))
+                    .normalize_or_zero();
+
+                // Slope + altitude biome blending (sand near water, lush grass in valley, stone on steep cliffs, snow on peaks)
+                let slope = 1.0 - normal.y;
+                let color = if py < 0.05 {
+                    [0.86, 0.78, 0.58, 1.0] // sandy shore
+                } else if slope > 0.22 {
+                    [0.54, 0.56, 0.60, 1.0] // rocky cliff
+                } else if py > 3.6 {
+                    [0.92, 0.94, 0.98, 1.0] // highland snow
+                } else {
+                    [0.58, 0.88, 0.52, 1.0] // vibrant meadow
+                };
+
+                vertices.push(Vertex3D {
+                    position: [px, py, pz],
+                    normal: normal.to_array(),
+                    uv: [u * 14.0, v * 14.0], // Tiled UVs for crisp grass/stone normal map detail!
+                    color,
+                });
+            }
+        }
+
+        for z in 0..(n - 1) {
+            for x in 0..(n - 1) {
+                let i0 = (z * n + x) as u32;
+                let i1 = i0 + 1;
+                let i2 = ((z + 1) * n + x) as u32;
+                let i3 = i2 + 1;
+                indices.extend_from_slice(&[i0, i2, i1, i1, i2, i3]);
+            }
+        }
+
+        MeshData { vertices, indices }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terrain_sculpt_raises_height_at_brush_center() {
+        let mut t = EditableTerrain::default_valley(32, 48.0);
+        let before = t.sample_height(0.0, 0.0);
+        t.sculpt(0.0, 0.0, 6.0, 3.0, TerrainBrush::Raise);
+        let after = t.sample_height(0.0, 0.0);
+        assert!(after > before + 2.0, "Expected sculpted hill > {}, got {}", before + 2.0, after);
+    }
+}

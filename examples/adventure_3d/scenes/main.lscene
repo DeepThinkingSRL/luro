@@ -4,7 +4,7 @@
     ambient_color: (0.22, 0.25, 0.28, 1.0),
     entities: [
         (
-            uuid: "b2f64a13-955a-40fb-a7a8-15e07ef8420e",
+            uuid: "01b1744d-8be3-4881-ac1f-c5025f10bb9f",
             name: "SunLight",
             tag: None,
             parent: None,
@@ -27,22 +27,22 @@
             scripts: [],
         ),
         (
-            uuid: "f08b65ce-e99b-4655-810e-fa56727c2298",
+            uuid: "046a11d0-2383-4126-a148-8100a346d4fa",
             name: "ValleyTerrain",
             tag: None,
             parent: None,
             transform: (
                 position: (0.0, 0.0, 0.0),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (48.0, 18.0, 48.0),
+                scale: (48.0, 1.0, 48.0),
             ),
             sprite: None,
             mesh: Some((
                 mesh_uri: "procedural://terrain",
-                material_uri: None,
-                base_color: (0.36, 0.56, 0.36, 1.0),
+                material_uri: Some("tex://grass"),
+                base_color: (0.56, 0.78, 0.52, 1.0),
                 metallic: 0.02,
-                roughness: 0.92,
+                roughness: 0.9,
                 cast_shadows: false,
             )),
             camera: None,
@@ -54,7 +54,32 @@
             scripts: [],
         ),
         (
-            uuid: "e5e8e8d9-21f9-4cb0-bd85-a223c07a4fd8",
+            uuid: "a94001de-001b-42d1-97fb-ddadcb2e6d49",
+            name: "CrystalLagoon",
+            tag: None,
+            parent: None,
+            transform: (
+                position: (5.5, 0.08, 4.5),
+                rotation: (0.0, 0.0, 0.0, 1.0),
+                scale: (7.5, 1.0, 6.5),
+            ),
+            sprite: None,
+            mesh: Some((
+                mesh_uri: "builtin://water",
+                material_uri: None,
+                base_color: (0.2, 0.72, 0.88, 0.86),
+                metallic: 0.2,
+                roughness: 0.1,
+                cast_shadows: false,
+            )),
+            camera: None,
+            light: None,
+            rigid_body: None,
+            collider: None,
+            scripts: [],
+        ),
+        (
+            uuid: "d774a6e9-2313-432d-a7cd-8ad7b1df1359",
             name: "HeroPlayer",
             tag: Some("Player"),
             parent: None,
@@ -90,7 +115,7 @@
             ],
         ),
         (
-            uuid: "684fab61-0c74-45ac-b989-36ef9c431dd2",
+            uuid: "1bbdce18-6fb2-4439-8e01-f0068f2294e8",
             name: "TemplePortal",
             tag: None,
             parent: None,
@@ -115,7 +140,7 @@
             scripts: [],
         ),
         (
-            uuid: "c3a2847e-a4ca-4868-b30c-00f1ed24571e",
+            uuid: "f765bb5b-0a9e-47ce-bcc8-cc2ef1e749c8",
             name: "VillageCottage",
             tag: None,
             parent: None,
@@ -140,7 +165,7 @@
             scripts: [],
         ),
         (
-            uuid: "4be611ec-9210-4e65-83c4-aff2c8bbd3ba",
+            uuid: "2bcdf57a-8d4d-464e-83ed-f29fe091d0b8",
             name: "WatchTower",
             tag: None,
             parent: None,
@@ -165,7 +190,7 @@
             scripts: [],
         ),
         (
-            uuid: "b90fc0f3-4c37-4097-b778-ad60793c99e9",
+            uuid: "5fe6ceb5-daf1-49ca-8162-3b406300c08e",
             name: "TreasureChest",
             tag: Some("Collectible"),
             parent: None,
@@ -197,7 +222,7 @@
             ],
         ),
         (
-            uuid: "9d399f60-dd24-4c51-8c8e-586b4335deac",
+            uuid: "df332b8a-efd4-4141-9f61-820a7fc47ecd",
             name: "SupplyCrate_1",
             tag: None,
             parent: None,
@@ -224,7 +249,7 @@
             scripts: [],
         ),
         (
-            uuid: "1c5f3c99-ec90-4ac2-9d6f-d6b4e9980a72",
+            uuid: "ecad8dd3-5bef-4fd7-8e79-fbce2002af4a",
             name: "SupplyCrate_2",
             tag: None,
             parent: None,
@@ -251,14 +276,14 @@
             scripts: [],
         ),
         (
-            uuid: "aebaa967-1b1f-404c-8536-985e1fb25951",
+            uuid: "bc2a337a-17b4-41be-b823-bef1f284226a",
             name: "PineTree_1",
             tag: None,
             parent: None,
             transform: (
-                position: (13.853009, 0.0, 1.785885),
+                position: (11.089914, 0.0, 0.051239744),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.1715171, 1.1715171, 1.1715171),
+                scale: (0.9522564, 0.9522564, 0.9522564),
             ),
             sprite: None,
             mesh: Some((
@@ -276,14 +301,14 @@
             scripts: [],
         ),
         (
-            uuid: "8b87236c-2b63-4219-95ea-3b99a9b5a7f9",
+            uuid: "3cd5df5c-e1e8-4e1b-80b2-b54fc179bf37",
             name: "PineTree_2",
             tag: None,
             parent: None,
             transform: (
-                position: (9.722259, 0.0, 10.935701),
+                position: (9.877767, 0.0, 7.992915),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.3962104, 1.3962104, 1.3962104),
+                scale: (0.9311425, 0.9311425, 0.9311425),
             ),
             sprite: None,
             mesh: Some((
@@ -301,14 +326,14 @@
             scripts: [],
         ),
         (
-            uuid: "785366bc-51b0-4aa2-b052-d9fd726d40c1",
+            uuid: "2ceb7251-dd96-4ec5-b7dd-d858e881bf97",
             name: "PineTree_3",
             tag: None,
             parent: None,
             transform: (
-                position: (3.9488049, 0.0, 14.785804),
+                position: (2.3458638, 0.0, 13.804999),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.4673887, 1.4673887, 1.4673887),
+                scale: (1.1932697, 1.1932697, 1.1932697),
             ),
             sprite: None,
             mesh: Some((
@@ -326,14 +351,14 @@
             scripts: [],
         ),
         (
-            uuid: "953281c9-8d61-4738-9ef5-695969544345",
+            uuid: "8dd6337b-6535-4a91-8414-512bdec2bf5b",
             name: "PineTree_4",
             tag: None,
             parent: None,
             transform: (
-                position: (-5.020632, 0.0, 14.408016),
+                position: (-4.2127557, 0.0, 11.551371),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.0062255, 1.0062255, 1.0062255),
+                scale: (0.9886695, 0.9886695, 0.9886695),
             ),
             sprite: None,
             mesh: Some((
@@ -351,14 +376,14 @@
             scripts: [],
         ),
         (
-            uuid: "5980df96-9caa-4ca8-93db-88bd94be7e45",
+            uuid: "b6eeb852-9263-4686-a69d-ae0d2cb8a3bb",
             name: "PineTree_5",
             tag: None,
             parent: None,
             transform: (
-                position: (-13.418841, 0.0, 6.251398),
+                position: (-9.455559, 0.0, 6.082422),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.3261536, 1.3261536, 1.3261536),
+                scale: (1.3641131, 1.3641131, 1.3641131),
             ),
             sprite: None,
             mesh: Some((
@@ -376,14 +401,14 @@
             scripts: [],
         ),
         (
-            uuid: "8b39000b-96ba-416b-9363-b073eaf70b25",
+            uuid: "4898c067-ea84-4e81-b6a4-2a2f955df239",
             name: "PineTree_6",
             tag: None,
             parent: None,
             transform: (
-                position: (-12.890483, 0.0, -0.4964633),
+                position: (-10.497722, 0.0, -0.41152772),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.2400048, 1.2400048, 1.2400048),
+                scale: (0.9462085, 0.9462085, 0.9462085),
             ),
             sprite: None,
             mesh: Some((
@@ -401,14 +426,14 @@
             scripts: [],
         ),
         (
-            uuid: "47113bd4-e180-4b5a-baf1-1ac53e9d4b1b",
+            uuid: "0b684a9f-6c76-4569-a256-aaa84886b4d8",
             name: "PineTree_7",
             tag: None,
             parent: None,
             transform: (
-                position: (-9.011943, 0.0, -8.075176),
+                position: (-10.381522, 0.0, -10.522829),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.4871633, 1.4871633, 1.4871633),
+                scale: (1.2711976, 1.2711976, 1.2711976),
             ),
             sprite: None,
             mesh: Some((
@@ -426,14 +451,14 @@
             scripts: [],
         ),
         (
-            uuid: "ee818c50-7e6b-443d-bd12-3d725e815637",
+            uuid: "f1d4fc29-24f1-40ab-b4d2-8cd1f1706030",
             name: "PineTree_8",
             tag: None,
             parent: None,
             transform: (
-                position: (-1.1064265, 0.0, -15.238989),
+                position: (-3.1878064, 0.0, -11.060041),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (0.92749757, 0.92749757, 0.92749757),
+                scale: (1.2957578, 1.2957578, 1.2957578),
             ),
             sprite: None,
             mesh: Some((
@@ -451,14 +476,14 @@
             scripts: [],
         ),
         (
-            uuid: "794a90ac-861b-4a03-8db2-4874a4ac5f8a",
+            uuid: "6fde64a8-b7be-41cf-857d-0c2100e03aa2",
             name: "PineTree_9",
             tag: None,
             parent: None,
             transform: (
-                position: (6.3921003, 0.0, -12.853438),
+                position: (4.1885147, 0.0, -10.668332),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (0.8848431, 0.8848431, 0.8848431),
+                scale: (1.1405228, 1.1405228, 1.1405228),
             ),
             sprite: None,
             mesh: Some((
@@ -476,14 +501,14 @@
             scripts: [],
         ),
         (
-            uuid: "e268077a-99e3-42df-85a3-4da3571b5535",
+            uuid: "94f8b2a7-81bf-441b-9981-2f0e1f724deb",
             name: "PineTree_10",
             tag: None,
             parent: None,
             transform: (
-                position: (9.846438, 0.0, -4.9131465),
+                position: (9.527801, 0.0, -5.3418846),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.3451326, 1.3451326, 1.3451326),
+                scale: (1.0558335, 1.0558335, 1.0558335),
             ),
             sprite: None,
             mesh: Some((
@@ -501,14 +526,14 @@
             scripts: [],
         ),
         (
-            uuid: "05b751ac-7ce7-47c3-94f5-513d94a33065",
+            uuid: "52eaa913-c65b-4ac1-aa03-c5d8451b77d9",
             name: "Boulder_1",
             tag: None,
             parent: None,
             transform: (
-                position: (8.7171135, 0.0, 3.6855364),
+                position: (7.4453926, 0.0, 3.1478615),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.0244222, 1.0244222, 1.0244222),
+                scale: (1.2654438, 1.2654438, 1.2654438),
             ),
             sprite: None,
             mesh: Some((
@@ -526,14 +551,14 @@
             scripts: [],
         ),
         (
-            uuid: "bd39751e-a77e-4c00-942b-14bc8bc6e687",
+            uuid: "3f68e39d-f48b-4249-a784-2ebd50e8f6ce",
             name: "Boulder_2",
             tag: None,
             parent: None,
             transform: (
-                position: (-0.7507267, 0.0, 8.724083),
+                position: (-0.88902676, 0.0, 10.331247),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.2013097, 1.2013097, 1.2013097),
+                scale: (1.2136793, 1.2136793, 1.2136793),
             ),
             sprite: None,
             mesh: Some((
@@ -551,14 +576,14 @@
             scripts: [],
         ),
         (
-            uuid: "7a6674f9-ecb2-42f0-9fc5-9e4b3c0f8c86",
+            uuid: "78960292-a8b0-4b51-a505-691150496d5e",
             name: "Boulder_3",
             tag: None,
             parent: None,
             transform: (
-                position: (-7.3747244, 0.0, 1.7136664),
+                position: (-7.167061, 0.0, 1.6654116),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (0.9657247, 0.9657247, 0.9657247),
+                scale: (1.1330721, 1.1330721, 1.1330721),
             ),
             sprite: None,
             mesh: Some((
@@ -576,14 +601,14 @@
             scripts: [],
         ),
         (
-            uuid: "6fd1d114-8d33-4326-80e2-dd7d45d59fdb",
+            uuid: "bbf7405d-c2d7-4b6f-a3b2-f992443e21e1",
             name: "Boulder_4",
             tag: None,
             parent: None,
             transform: (
-                position: (-4.5091667, 0.0, -7.480338),
+                position: (-4.0057592, 0.0, -6.6452265),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.2192322, 1.2192322, 1.2192322),
+                scale: (0.79829556, 0.79829556, 0.79829556),
             ),
             sprite: None,
             mesh: Some((
@@ -601,14 +626,14 @@
             scripts: [],
         ),
         (
-            uuid: "11ebeb62-0974-468a-a713-6098babdc5a6",
+            uuid: "78e95a74-1ac0-4f78-afb6-5ba2d4b80283",
             name: "Boulder_5",
             tag: None,
             parent: None,
             transform: (
-                position: (4.6987715, 0.0, -5.4209056),
+                position: (4.873928, 0.0, -5.6229815),
                 rotation: (0.0, 0.0, 0.0, 1.0),
-                scale: (1.122368, 1.122368, 1.122368),
+                scale: (0.8432776, 0.8432776, 0.8432776),
             ),
             sprite: None,
             mesh: Some((
@@ -626,12 +651,12 @@
             scripts: [],
         ),
         (
-            uuid: "1c19f24c-636d-4012-8f2c-b816897fd786",
+            uuid: "fd8c2f9e-e5d7-418f-a0e0-f559e5954a3c",
             name: "EnergyCrystal_1",
             tag: Some("Collectible"),
             parent: None,
             transform: (
-                position: (4.5075574, 0.45, 2.4624898),
+                position: (4.989818, 0.45, 2.72595),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (0.75, 0.75, 0.75),
             ),
@@ -658,12 +683,12 @@
             ],
         ),
         (
-            uuid: "b0e84cec-2842-4cff-bfbc-22c5cf117ed9",
+            uuid: "27a5ee39-2452-4359-884f-757fcd46e5dd",
             name: "EnergyCrystal_2",
             tag: Some("Collectible"),
             parent: None,
             transform: (
-                position: (-0.8411238, 0.45, 4.47382),
+                position: (-1.1926444, 0.45, 6.3435087),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (0.75, 0.75, 0.75),
             ),
@@ -690,12 +715,12 @@
             ],
         ),
         (
-            uuid: "419ab5f8-291e-49b0-8dfa-9180a27d9a49",
+            uuid: "e5293174-7a91-4505-b977-921013b1dc13",
             name: "EnergyCrystal_3",
             tag: Some("Collectible"),
             parent: None,
             transform: (
-                position: (-4.662385, 0.45, 0.6015755),
+                position: (-4.9963136, 0.45, 0.64466137),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (0.75, 0.75, 0.75),
             ),
@@ -722,12 +747,12 @@
             ],
         ),
         (
-            uuid: "7b77169d-2ad3-4415-82a0-978869af9788",
+            uuid: "517d1ae1-49c2-437c-917a-de41beb10d25",
             name: "EnergyCrystal_4",
             tag: Some("Collectible"),
             parent: None,
             transform: (
-                position: (-1.7810178, 0.45, -3.758926),
+                position: (-2.0337398, 0.45, -4.292308),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (0.75, 0.75, 0.75),
             ),
@@ -754,12 +779,12 @@
             ],
         ),
         (
-            uuid: "a25a11d3-a49e-40aa-9515-60b369de8609",
+            uuid: "603981bb-33bc-46f9-a9a6-9cf52be20534",
             name: "EnergyCrystal_5",
             tag: Some("Collectible"),
             parent: None,
             transform: (
-                position: (2.9346335, 0.45, -2.7705014),
+                position: (4.0705104, 0.45, -3.8428493),
                 rotation: (0.0, 0.0, 0.0, 1.0),
                 scale: (0.75, 0.75, 0.75),
             ),
@@ -786,7 +811,7 @@
             ],
         ),
         (
-            uuid: "c7c9c8d6-6379-4020-a2df-6d088f822687",
+            uuid: "c534bf43-edb6-40ff-988b-9d7c01a67fcf",
             name: "GuardianSentinel_1",
             tag: Some("Enemy"),
             parent: None,
@@ -819,7 +844,7 @@
             ],
         ),
         (
-            uuid: "c75ba45b-f07b-4dfc-92ed-87db592ecd78",
+            uuid: "d93c7756-3b66-4a36-8b5b-2d7ce83f08da",
             name: "GuardianSentinel_2",
             tag: Some("Enemy"),
             parent: None,
