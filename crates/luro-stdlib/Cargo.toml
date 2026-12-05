@@ -1,0 +1,11 @@
+[package]
+name = "luro-stdlib"
+description = "Deterministic built-in 2D/3D controllers, cameras, gameplay systems and procedural generators for Luro Engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+luro-core.workspace = true
+serde.workspace = true

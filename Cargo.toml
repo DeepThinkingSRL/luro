@@ -1,0 +1,43 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/luro-core",
+    "crates/luro-render",
+    "crates/luro-physics",
+    "crates/luro-audio",
+    "crates/luro-input",
+    "crates/luro-scripting",
+    "crates/luro-stdlib",
+    "crates/luro-vault",
+    "crates/luro-ai",
+    "crates/luro-editor",
+    "crates/luro-runtime",
+    "crates/luro-cli",
+]
+
+[workspace.package]
+version = "0.2.0-alpha.1"
+edition = "2021"
+license = "MIT"
+repository = "https://github.com/DeepThinkingSRL/Luro"
+
+[workspace.dependencies]
+glam = { version = "0.29", features = ["serde"] }
+hecs = "0.10"
+ron = "0.8"
+serde = { version = "1.0", features = ["derive"] }
+thiserror = "2.0"
+toml = "0.8"
+uuid = { version = "1.11", features = ["v4", "serde"] }
+
+# Internal crates
+luro-core = { path = "crates/luro-core" }
+luro-render = { path = "crates/luro-render" }
+luro-physics = { path = "crates/luro-physics" }
+luro-audio = { path = "crates/luro-audio" }
+luro-input = { path = "crates/luro-input" }
+luro-scripting = { path = "crates/luro-scripting" }
+luro-stdlib = { path = "crates/luro-stdlib" }
+luro-vault = { path = "crates/luro-vault" }
+luro-ai = { path = "crates/luro-ai" }
+luro-runtime = { path = "crates/luro-runtime" }

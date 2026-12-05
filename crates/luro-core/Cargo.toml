@@ -1,0 +1,16 @@
+[package]
+name = "luro-core"
+description = "Core ECS, 2D/3D transforms, scene/prefab serialization, project manifest, clock and event bus for Luro Engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+glam.workspace = true
+hecs.workspace = true
+ron.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+uuid.workspace = true

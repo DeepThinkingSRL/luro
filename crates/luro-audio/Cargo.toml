@@ -1,0 +1,11 @@
+[package]
+name = "luro-audio"
+description = "2D/3D spatial audio mixer and procedural SFX engine for Luro Engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true

@@ -1,2 +1,19 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+*.pdb
 
+# Luro local cache & vault indexes
+/.luro/
+*.lpak
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Legacy binaries
+luango
 luengo
+luro.exe

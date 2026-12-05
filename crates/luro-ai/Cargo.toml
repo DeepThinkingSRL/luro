@@ -1,0 +1,14 @@
+[package]
+name = "luro-ai"
+description = "Agnostic local-first AI orchestrator, Resolve-Before-Generate engine and Zero-to-100 AI Director"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+luro-core.workspace = true
+luro-stdlib.workspace = true
+luro-vault.workspace = true
+serde.workspace = true
+thiserror.workspace = true

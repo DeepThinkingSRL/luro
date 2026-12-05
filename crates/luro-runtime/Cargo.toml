@@ -1,0 +1,16 @@
+[package]
+name = "luro-runtime"
+description = "Lightweight standalone game runtime (Desktop/Steam, Android, iOS and Headless Smoke Tester)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+luro-audio.workspace = true
+luro-core.workspace = true
+luro-input.workspace = true
+luro-physics.workspace = true
+luro-render.workspace = true
+luro-scripting.workspace = true
+thiserror.workspace = true

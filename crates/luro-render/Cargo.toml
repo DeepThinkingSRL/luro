@@ -1,0 +1,13 @@
+[package]
+name = "luro-render"
+description = "Unified 2D/3D rendering abstraction and wgpu backend for Luro Engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+glam.workspace = true
+luro-core.workspace = true
+serde.workspace = true
+thiserror.workspace = true

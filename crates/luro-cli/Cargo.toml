@@ -1,0 +1,17 @@
+[package]
+name = "luro-cli"
+description = "Command-line interface for Luro Engine (new, edit, play, vault, build)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "luro"
+path = "src/main.rs"
+
+[dependencies]
+luro-ai.workspace = true
+luro-core.workspace = true
+luro-runtime.workspace = true
+luro-vault.workspace = true

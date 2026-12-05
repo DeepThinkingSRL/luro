@@ -1,0 +1,13 @@
+[package]
+name = "luro-editor"
+description = "Native visual 2D/3D editor with gizmos, inspector, Luro Vault and AI Studio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+glam.workspace = true
+luro-core.workspace = true
+serde.workspace = true
+uuid.workspace = true
