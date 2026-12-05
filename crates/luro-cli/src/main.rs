@@ -3,10 +3,12 @@
 
 use luro_ai::{AiDirector, GenerationRequest, ResolveBeforeGenerate};
 use luro_core::{AiBudgetMode, ProjectManifest, SceneDocument, SceneMode};
-use luro_runtime::{load_scene_from_lpak, pack_scene_to_lpak, run_standalone_window, LuroRuntime};
+use luro_runtime::{
+    cook_and_export, load_scene_from_lpak, run_standalone_window, ExportTarget, LuroRuntime,
+};
 use luro_stdlib::procedural;
 use luro_vault::{AssetKind, VaultIndex, VaultQuery};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -38,8 +40,9 @@ fn print_usage() {
     println!("  luro info                                    Show engine & stdlib summary");
     println!("  luro new <name> [--2d | --3d]                Scaffold a new playable Luro project");
     println!("  luro play [scene.lscene | game.lpak]         Launch standalone native wgpu runtime");
-    println!("  luro vault search <query>                    Search local Luro Vault (0 AI tokens)");
+    println!("  luro vault search <query>                    Search local Luro Vault v2 (BM25 + 0 AI tokens)");
     println!("  luro vault export <asset_id> <out.lpkg>      Export SHA-256 verified .lpkg package");
+    println!("  luro vault catalog <out.json>                Export Community Registry catalog.json");
     println!("  luro resolve <prompt>                        Run Resolve-Before-Generate ($0 local)");
     println!("  luro generate <prompt> [--out dir]           Zero-to-100 playable game project");
     println!("  luro smoke [--2d | --3d | path.lscene]       Run 120-frame headless smoke test");
@@ -155,8 +158,24 @@ fn cmd_vault(args: &[String]) {
                 }
             }
         }
+        Some("catalog") if args.len() >= 2 => {
+            let catalog = vault.export_community_catalog("Luro Local Community Registry");
+            match serde_json::to_string_pretty(&catalog) {
+                Ok(json) => {
+                    if let Err(e) = std::fs::write(&args[1], json) {
+                        eprintln!("Failed to write catalog: {e}");
+                        std::process::exit(1);
+                    }
+                    println!("Exported Community Catalog ({} packages) -> {}", catalog.packages.len(), args[1]);
+                }
+                Err(e) => {
+                    eprintln!("Catalog JSON error: {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         _ => {
-            eprintln!("Usage: luro vault <search <query> | export <id> <file.lpkg> | import <file.lpkg>>");
+            eprintln!("Usage: luro vault <search <query> | export <id> <file.lpkg> | import <file.lpkg> | catalog <out.json>>");
             std::process::exit(1);
         }
     }
@@ -290,71 +309,45 @@ fn cmd_build(args: &[String]) {
         }
     }
 
+    let Some(export_target) = ExportTarget::from_cli_name(&target) else {
+        eprintln!("Unsupported target '{target}'. Use steam-windows, steam-linux, steam-macos, android, or ios.");
+        std::process::exit(1);
+    };
+
     let scene = match scene_path {
         Some(p) => SceneDocument::load_from_file(p).expect("load scene for build"),
         None => procedural::generate_3d_adventure_scene("LuroGame", 42),
     };
 
-    let target_dir = out_root.join(&target);
-    std::fs::create_dir_all(&target_dir).expect("create build output dir");
-
-    let lpak_path = target_dir.join("game.lpak");
-    let sha = pack_scene_to_lpak(&scene, &lpak_path).expect("pack game.lpak");
-
-    match target.as_str() {
-        "steam-windows" | "steam-linux" | "steam-macos" => {
-            write_steam_scaffold(&target_dir, &scene.name, &target, &sha);
+    let cwd = std::env::current_dir().ok();
+    match cook_and_export(&scene, export_target, &out_root, cwd.as_deref()) {
+        Ok(report) => {
+            println!(
+                "Cooked & Exported '{}' -> {}",
+                report.target.display_name(),
+                report.output_dir.display()
+            );
+            println!(
+                "  game.lpak v2: {} bytes | Chunks: {} (Prefabs: {}, Luau: {}) | SHA-256: {}",
+                report.lpak_bytes,
+                report.chunks_packed,
+                report.prefabs_packed,
+                report.scripts_validated,
+                &report.bundle_sha256[..16]
+            );
+            println!(
+                "  Budget Audit: {} | Instanced Batches: {} / {}",
+                if report.budget_passed { "PASSED" } else { "WARNINGS" },
+                report.estimated_instanced_batches,
+                report.target.max_draw_call_budget()
+            );
+            for w in &report.budget_warnings {
+                println!("  [WARN] {w}");
+            }
         }
-        "android" => {
-            write_android_scaffold(&target_dir, &scene.name);
-        }
-        "ios" => {
-            write_ios_scaffold(&target_dir, &scene.name);
-        }
-        other => {
-            eprintln!("Unsupported target '{other}'. Use steam-windows, steam-linux, steam-macos, android, or ios.");
+        Err(e) => {
+            eprintln!("Build failed: {e}");
             std::process::exit(1);
         }
     }
-
-    println!(
-        "Built target '{}' -> {} (game.lpak SHA-256: {})",
-        target,
-        target_dir.display(),
-        &sha[..16]
-    );
-}
-
-fn write_steam_scaffold(dir: &Path, title: &str, target: &str, lpak_sha: &str) {
-    let _ = std::fs::write(dir.join("steam_appid.txt"), "480\n");
-    let depot_vdf = format!(
-        "\"DepotBuildConfig\"\n{{\n    \"DepotID\" \"481\"\n    \"ContentRoot\" \"./\"\n    \"FileMapping\"\n    {{\n        \"LocalPath\" \"*\"\n        \"DepotPath\" \".\"\n        \"recursive\" \"1\"\n    }}\n}}\n"
-    );
-    let _ = std::fs::write(dir.join("depot_build.vdf"), depot_vdf);
-    let _ = std::fs::create_dir_all(dir.join("workshop_mods"));
-    let readme = format!(
-        "# Steam Build Package ({target})\n\n- Game: {title}\n- Bundle: game.lpak (SHA-256: {lpak_sha})\n- Steamworks AppID placeholder: 480 (Spacewar test ID — replace in steam_appid.txt)\n- Workshop mods folder: ./workshop_mods/ (drop verified .lpkg files here)\n"
-    );
-    let _ = std::fs::write(dir.join("BUILD_INFO.md"), readme);
-}
-
-fn write_android_scaffold(dir: &Path, title: &str) {
-    let app_dir = dir.join("app/src/main");
-    let _ = std::fs::create_dir_all(app_dir.join("assets"));
-    let _ = std::fs::copy(dir.join("game.lpak"), app_dir.join("assets/game.lpak"));
-
-    let manifest = format!(
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n    <uses-feature android:name=\"android.hardware.vulkan.level\" android:required=\"false\" />\n    <uses-feature android:glEsVersion=\"0x00030000\" android:required=\"true\" />\n    <application android:label=\"{title}\" android:hasCode=\"false\">\n        <activity android:name=\"android.app.NativeActivity\" android:exported=\"true\" android:screenOrientation=\"sensorLandscape\">\n            <meta-data android:name=\"android.app.lib_name\" android:value=\"luro_runtime\" />\n            <intent-filter>\n                <action android:name=\"android.intent.action.MAIN\" />\n                <category android:name=\"android.intent.category.LAUNCHER\" />\n            </intent-filter>\n        </activity>\n    </application>\n</manifest>\n"
-    );
-    let _ = std::fs::write(app_dir.join("AndroidManifest.xml"), manifest);
-
-    let gradle = "plugins {\n    id(\"com.android.application\")\n}\n\nandroid {\n    namespace = \"com.lurogames.app\"\n    compileSdk = 35\n    defaultConfig {\n        minSdk = 26\n        targetSdk = 35\n        ndk { abiFilters += listOf(\"arm64-v8a\", \"armeabi-v7a\") }\n    }\n}\n";
-    let _ = std::fs::write(dir.join("app/build.gradle.kts"), gradle);
-}
-
-fn write_ios_scaffold(dir: &Path, title: &str) {
-    let plist = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n    <key>CFBundleDisplayName</key><string>{title}</string>\n    <key>CFBundleIdentifier</key><string>com.lurogames.app</string>\n    <key>UIRequiredDeviceCapabilities</key><array><string>metal</string><string>arm64</string></array>\n    <key>UIStatusBarHidden</key><true/>\n</dict>\n</plist>\n"
-    );
-    let _ = std::fs::write(dir.join("Info.plist"), plist);
 }

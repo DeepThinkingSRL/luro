@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-05  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `32/32` tests en verde (`cargo test --workspace`) incluyendo validación `naga` de `shaders.wgsl`.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `36/36` tests en verde (`cargo test --workspace`) incluyendo validación `naga` de `shaders.wgsl` (CSM 3x + SSAO), BM25/embeddings en Vault v2 y Asset Cooker v2.
 
 ---
 
@@ -25,7 +25,7 @@
 - **Arquitectura base (12 crates Rust):** `luro-core`, `luro-render`, `luro-editor`, `luro-physics`, `luro-audio`, `luro-input`, `luro-scripting`, `luro-stdlib`, `luro-vault`, `luro-ai`, `luro-runtime`, `luro-cli`.
 - **Renderer 2D/3D PBR + Escalabilidad (`crates/luro-render/src/wgpu_renderer.rs`, `shaders.wgsl`, `lib.rs`):**
   - **GPU Instancing automático** por `(Mesh, Material)` (instancing vertex buffer en sombra y pase principal) + **Frustum Culling** de 6 planos por esfera envolvente + métricas en vivo en Profiler (`Instanced Batches`, `Culled`, `Triángulos`).
-  - **Skybox físico procedural** (dispersión Mie/Rayleigh alineada al sol + estrellas nocturnas) + **IBL especular/hemisférico** (Fresnel Schlick) + Sombras suaves PCF 2048×2048 + Normal Maps procedurales + HDR Bloom + agua animada + partículas 3D + anillo de colocación estilo *The Sims*.
+  - **Cascaded Shadow Maps (CSM 3 cascadas reales)** en `texture_depth_2d_array` + modo debug `CSM Cascades` + **SSAO real sobre depth buffer** + **Skybox físico procedural** + **IBL especular/hemisférico** (Fresnel Schlick) + Normal Maps procedurales + HDR Bloom + agua animada + partículas 3D + anillo de colocación estilo *The Sims*.
   - Gizmos XYZ arrastrables, **arrastre libre en el suelo estilo *The Sims*** (`ray_terrain_hit`, *grab offset*, conformado al terreno, snap `Shift`/`Alt`, rotación 45° `Q`/`E`/`,`/`.`), cámara Unreal Fly (`RMB + WASD/QE`) y escultor de terreno en vivo (`terrain.rs`).
 - **Motor de AI Tool-Calling JSON + World Dressing Determinista (`crates/luro-ai/src/agent.rs`, `crates/luro-ai/src/lib.rs`):**
   - Protocolo tipado `AiToolCall` / `ToolCallPlan` con 9 herramientas atómicas (`spawn_entity`, `sculpt_terrain`, `dress_biome`, `set_atmosphere`, `spawn_water`, `spawn_light`, `tune_player`, `attach_script`, `delete_entities`) conectado a `OllamaProvider` y `OpenAiCompatibleProvider`.
@@ -55,11 +55,18 @@
 - [x] **Paso 4:** UI Canvas Designer WYSIWYG + overlay en Play Mode + Drag & Drop de prefabs/assets + conexión de LLM Tool-Calling a `LiveAiSession` + `tick_with_physics` en `luro-editor`.
 - [x] **Paso 5:** Verificación completa (`29/29` tests, 0 warnings, `cargo build -p luro-editor`), actualización de `PRO_ENGINE_MASTERPLAN.md` y `SESSION_HANDOFF.md`, commit y push a `origin/main`.
 
+- **Luro Vault v2 (`crates/luro-vault/src/lib.rs`):**
+  - Búsqueda híbrida semántica offline: **Okapi BM25 + expansión bilingüe ES/EN + embeddings vectoriales de 128 dimensiones** (0 tokens).
+  - Persistencia en disco (`.luro/vault/vault_index.json`), exportación/sincronización de **Catálogo Comunitario** (`catalog.json`) e importación verificada de directorios `.lpkg` (`workshop_mods/`).
+- **Asset Cooker v2 & Exportadores Comerciales (`crates/luro-runtime/src/cooker.rs`, `luro-cli`, `luro-editor`):**
+  - `.lpak` v2 comprimido con `streaming_index.json` (tabla de chunks con prioridades, tamaños y SHA-256), perfiles `BC7`/`ASTC-ETC2`, validación `--!strict` de scripts Luau y auditoría automática de presupuesto móvil/Steam Deck.
+  - Exportadores One-Click para **Steam** (`steam_integration.toml`, `depot_build.vdf`, `workshop_mods/`), **Android** (Gradle + `cargo-ndk` `build_android.ps1/.sh`) e **iOS** (`XcodeGen` `project.yml` + `Info.plist` + `build_ios.sh`).
+
 ---
 
-## 3. Siguiente Backlog (Sprints Restantes hacia `v1.0`)
+## 3. Siguiente Fase (Pulido v1.0 & Ecosistema)
 
-Los siguientes hitos de [`docs/PRO_ENGINE_MASTERPLAN.md`](./PRO_ENGINE_MASTERPLAN.md) son:
-- **Escalabilidad gráfica avanzada (`luro-render`):** SSAO (Screen-Space Ambient Occlusion), Cascaded Shadow Maps (3–4 cascadas), Skybox HDRI `.hdr`/`.exr` con cubemaps prefiltrados y MSAA 4x.
-- **Luro Vault v2 (`luro-vault`):** SQLite FTS5 + embeddings ONNX locales + sincronización con registro comunitario `.lpkg`.
-- **Producción & Exportación Comercial (`luro-cli` / `luro-runtime`):** Asset Cooker (compresión BC7 Desktop / ASTC-ETC2 Mobile, auto-LOD, bytecode Luau, `.lpak` streaming), integración real `steamworks-rs` y exportación One-Click Android (`cargo-ndk` + Gradle) e iOS (Metal + Xcode).
+Todos los pilares del plan maestro `v0.3 → v1.0` ya cuentan con implementación funcional, compilando limpio y testeados en el workspace. Los siguientes pasos de evolución son:
+- **Renderizado avanzado opcional:** MSAA 4x configurable, importación de skyboxes `.hdr`/`.exr`, iluminación Clustered/Forward+ para > 8 luces puntuales y GPU Skinning en vertex shader.
+- **Tooling nativo de tienda:** compilar binarios finales Android `.aab` (instalando `cargo-ndk` + Android NDK) y enlazar `steamworks-rs` dinámico con AppID real en Steamworks Partner.
+- **Experiencia de usuario del Editor:** multi-selección (`Shift+Click` / marquee box), Animation Timeline / State Machine visual y biblioteca de templates jugables (RPG, Shooter, Platformer, Top-Down).

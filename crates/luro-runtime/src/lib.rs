@@ -5,6 +5,13 @@
 //! - `.lpak` compressed game bundle packing & loading with SHA-256 verification
 //! - Native standalone `winit` + `wgpu` window player (`run_standalone_window`) for Steam & Desktop builds
 
+pub mod cooker;
+
+pub use cooker::{
+    cook_and_export, inspect_lpak_index, CookReport, ExportTarget, StreamingChunkEntry,
+    StreamingLpakIndex,
+};
+
 use luro_audio::{AudioEngine, ProceduralSfxPreset};
 use luro_core::{EventBus, GameClock, LuroWorld, SceneDocument, SceneMode};
 use luro_input::{InputMap, InputSource, InputState};
@@ -89,7 +96,13 @@ impl LuroRuntime {
         let fixed_dt = self.clock.fixed_dt() as f32;
 
         for _ in 0..fixed_steps {
-            self.stdlib.tick(&mut self.world, &self.input, fixed_dt);
+            self.stdlib.tick_with_physics(
+                &mut self.world,
+                &mut self.physics,
+                &self.input,
+                fixed_dt,
+                |_, _| 0.0,
+            );
             for ev in &self.stdlib.events_emitted {
                 match ev.as_str() {
                     "sfx:jump" => self.audio.play_procedural(ProceduralSfxPreset::Jump, 0.45),

@@ -23,5 +23,6 @@ luro-scripting.workspace = true
 luro-stdlib.workspace = true
 luro-vault.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 uuid.workspace = true
 wgpu.workspace = true

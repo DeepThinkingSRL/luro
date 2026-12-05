@@ -34,7 +34,7 @@ use luro_render::{
     RenderOverlayOptions, ShaderGraph, ShaderNodeKind, SkinnedAsset, TerrainBrush, ViewportCamera,
     WgpuSceneRenderer,
 };
-use luro_runtime::{pack_scene_to_lpak, LuroRuntime};
+use luro_runtime::{cook_and_export, CookReport, ExportTarget, LuroRuntime};
 use luro_scripting::{SandboxPolicy, ScriptHost};
 use luro_stdlib::{procedural, CapabilityMode, StdlibRuntimeState};
 use luro_vault::{AssetKind, AssetManifest, AssetOrigin, VaultIndex, VaultQuery};
@@ -289,6 +289,7 @@ struct LuroEditorApp {
 
     // AI QA & Export state
     last_qa: Option<QaReport>,
+    last_cook_report: Option<CookReport>,
     export_status: String,
 
     // AI Copilot Chat + Real-Time Live Preview Session
@@ -473,6 +474,7 @@ impl LuroEditorApp {
             luau_code: default_luau,
             luau_status: String::new(),
             last_qa: None,
+            last_cook_report: None,
             export_status: String::new(),
             chat_history: welcome_chat,
             chat_input: String::new(),
@@ -1255,18 +1257,20 @@ impl LuroEditorApp {
                     ui.checkbox(&mut self.mobile_touch_preview, "Móvil");
 
                     egui::ComboBox::from_id_salt("debug_view")
-                        .width(74.0)
+                        .width(96.0)
                         .selected_text(match self.debug_mode {
                             RenderDebugMode::LitPbr => "Lit PBR",
                             RenderDebugMode::Unlit => "Unlit",
                             RenderDebugMode::Normals => "Normals",
                             RenderDebugMode::Shadows => "Shadows",
+                            RenderDebugMode::ShadowCascades => "CSM 3x",
                         })
                         .show_ui(ui, |ui| {
                             ui.selectable_value(&mut self.debug_mode, RenderDebugMode::LitPbr, "Lit PBR");
                             ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Unlit, "Unlit");
                             ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Normals, "Normals");
                             ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Shadows, "Shadows");
+                            ui.selectable_value(&mut self.debug_mode, RenderDebugMode::ShadowCascades, "CSM Cascades");
                         });
 
                     ui.separator();
@@ -3200,10 +3204,28 @@ impl LuroEditorApp {
     }
 
     fn ui_vault(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Buscar:");
+        ui.horizontal_wrapped(|ui| {
+            ui.label("🔍 Buscar (BM25 + ES/EN):");
             ui.text_edit_singleline(&mut self.vault_search);
-            ui.colored_label(egui::Color32::from_rgb(110, 231, 183), format!("{} items · ~{} tokens ahorrados", self.vault.len(), self.vault.stats.estimated_tokens_saved));
+            ui.colored_label(
+                egui::Color32::from_rgb(110, 231, 183),
+                format!("{} items · ~{} tokens ahorrados", self.vault.len(), self.vault.stats.estimated_tokens_saved),
+            );
+            if ui.small_button("📤 Exportar Catálogo").clicked() {
+                let catalog = self.vault.export_community_catalog("Luro Local Vault");
+                let _ = std::fs::create_dir_all(".luro/vault");
+                if let Ok(json) = serde_json::to_string_pretty(&catalog) {
+                    if std::fs::write(".luro/vault/catalog.json", json).is_ok() {
+                        self.toast(format!("📦 Catálogo exportado ({} paquetes) en .luro/vault/catalog.json", catalog.packages.len()));
+                    }
+                }
+            }
+            if ui.small_button("📥 Sync .lpkg").on_hover_text("Importa paquetes .lpkg verificados desde workshop_mods/").clicked() {
+                match self.vault.import_lpkg_dir("workshop_mods") {
+                    Ok(list) => self.toast(format!("✅ Sincronizados {} paquete(s) .lpkg desde workshop_mods/", list.len())),
+                    Err(e) => self.toast(format!("Error sincronizando .lpkg: {e}")),
+                }
+            }
         });
         let entries: Vec<AssetManifest> = if self.vault_search.trim().is_empty() {
             self.vault.all_entries().into_iter().cloned().collect()
@@ -3229,26 +3251,61 @@ impl LuroEditorApp {
 
     fn ui_export(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            for (label, target) in [
-                ("🖥 Steam Windows", "steam-windows"),
-                ("🐧 Steam Linux/Deck", "steam-linux"),
-                ("🍎 Steam macOS", "steam-macos"),
-                ("🤖 Android (APK/AAB)", "android"),
-                ("📱 iOS (Metal)", "ios"),
-            ] {
-                if ui.button(label).clicked() {
+            for &target in ExportTarget::all() {
+                if ui.button(target.display_name()).clicked() {
                     let doc = self.world.to_scene_document();
-                    let dir = PathBuf::from("dist").join(target);
-                    let _ = std::fs::create_dir_all(&dir);
-                    if let Ok(sha) = pack_scene_to_lpak(&doc, dir.join("game.lpak")) {
-                        self.export_status = format!("✅ dist/{target}/game.lpak ({})", &sha[..16]);
-                        self.toast(format!("Exportado {target}"));
+                    let cwd = std::env::current_dir().ok();
+                    match cook_and_export(&doc, target, "dist", cwd.as_deref()) {
+                        Ok(report) => {
+                            self.export_status = format!(
+                                "✅ {} -> {} ({} KB · {} chunks · {} · SHA {})",
+                                target.folder_name(),
+                                report.output_dir.display(),
+                                (report.lpak_bytes / 1024).max(1),
+                                report.chunks_packed,
+                                target.texture_compression(),
+                                &report.bundle_sha256[..12],
+                            );
+                            self.log(format!("[Cooker] {}", self.export_status));
+                            self.toast(format!("🚀 Exportado {}", target.display_name()));
+                            self.last_cook_report = Some(report);
+                        }
+                        Err(e) => {
+                            self.export_status = format!("❌ Error al exportar: {e}");
+                            self.toast(format!("Error exportando: {e}"));
+                        }
                     }
                 }
             }
         });
         if !self.export_status.is_empty() {
+            ui.add_space(4.0);
             ui.colored_label(egui::Color32::from_rgb(110, 231, 183), &self.export_status);
+        }
+        if let Some(rep) = &self.last_cook_report {
+            ui.horizontal_wrapped(|ui| {
+                let budget_color = if rep.budget_passed {
+                    egui::Color32::from_rgb(52, 211, 153)
+                } else {
+                    egui::Color32::from_rgb(251, 191, 36)
+                };
+                ui.colored_label(
+                    budget_color,
+                    format!(
+                        "Presupuesto {}: {} | Batches: {}/{} | Prefabs: {} | Luau: {} | Archivos: {}",
+                        rep.target.folder_name(),
+                        if rep.budget_passed { "APROBADO" } else { "AVISOS" },
+                        rep.estimated_instanced_batches,
+                        rep.target.max_draw_call_budget(),
+                        rep.prefabs_packed,
+                        rep.scripts_validated,
+                        rep.generated_files.join(", ")
+                    ),
+                );
+            });
+            for w in &rep.budget_warnings {
+                ui.colored_label(egui::Color32::from_rgb(251, 191, 36), format!("⚠ {w}"));
+            }
         }
     }
 

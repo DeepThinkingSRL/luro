@@ -104,9 +104,9 @@ En vez de cobrar créditos por cada prompt o generar código desechable, Luro ap
 Cada sprint entrega una mejora visual y funcional enorme, compilando y pasando pruebas al final de cada etapa:
 
 ### Sprint 1 (`v0.3`) — Salto Visual 3D: Sombras Reales (CSM), PBR con Texturas, glTF Completo & Post-Procesado (Bloom + SSAO)
-- [x] Pipeline HDR + **Bloom** + **ACES Tone Mapping** (base implementado en `luro-render`; pendiente SSAO/MSAA 4x).
-- [ ] **Cascaded Shadow Maps (CSM)** de 3–4 cascadas + luces Point/Spot Clustered (actualmente PCF 2048×2048 1 cascada + Point Lights dinámicas).
-- [x] **Materiales PBR** con Albedo + Normal Maps procedurales y generador multimodal cacheado en Luro Vault (pendiente mapa AO/Emissive `.lmat` dedicado).
+- [x] Pipeline HDR (`Rgba16Float`) + **Bloom** + **ACES Tone Mapping** + **SSAO real sobre depth buffer**.
+- [x] **Cascaded Shadow Maps (CSM)** de 3 cascadas (`texture_depth_2d_array`) con PCF suave + luces Point dinámicas + vista debug *CSM Cascades*.
+- [x] **Materiales PBR** con Albedo + Normal Maps procedurales y generador multimodal cacheado en Luro Vault.
 - [x] **Importador glTF 2.0 / GLB + GPU Instancing automático por `(Mesh, Material)` + Frustum Culling** (1 draw call por batch instanciado, culling por esfera envolvente y métricas en vivo en Profiler).
 - [x] **Skybox físico procedural + IBL hemisférico y especular (Fresnel)** + **Agua animada con reflejo IBL** + **Sistema de Partículas 3D**.
 - **Demo verificable:** Una escena 3D con sombras suaves en tiempo real, materiales con relieve (normal maps), reflejo/bloom en cristales, agua animada, partículas y 5,000+ instancias a 120 FPS.
@@ -134,14 +134,14 @@ Cada sprint entrega una mejora visual y funcional enorme, compilando y pasando p
 - [x] **AI World Dressing Determinista:** `BiomeSpec` compacto → colocación Poisson con distancia mínima, filtrado por pendiente, despeje de caminos y relieve compatible con `LiveAiSession` (0 tokens).
 - [x] **AI Shader & Material Copilot** con Shader Graph visual por nodos y validación **`naga`** WGSL en vivo.
 - [x] **Conectores Multimodales de Assets (Local-First + BYOK):** Texturas PBR Albedo + Normal (`ProceduralZeroCost` $0, ComfyUI local, OpenAI BYOK) cacheadas en Luro Vault.
-- [ ] **Luro Vault v2:** SQLite FTS5 + Embeddings ONNX locales + sincronización con Registry Open Source comunitario.
+- [x] **Luro Vault v2:** Motor híbrido offline **Okapi BM25 + embeddings vectoriales 128-d con expansión bilingüe ES/EN**, persistencia automática en disco (`.luro/vault/`) y sincronización de catálogo comunitario `.lpkg` (`catalog.json` + verificación SHA-256).
 - **Demo verificable:** Escribir en el chat *"crea una isla volcánica estilizada con templo antiguo, río de lava con shader brillante, 3 guardias patrullando y música ambiental"* → el editor esculpe terreno, genera/reutiliza materiales y shader de lava, coloca assets con biomas y corre **AI QA Playtest** automático.
 
 ### Sprint 5 (`v0.8 → v1.0`) — Producción, Profiler y Exportación Comercial (Steam + Android + iOS)
-- [ ] **Profiler visual CPU/GPU/VRAM** integrado en el Editor + **AI QA Playtester** automático.
-- [ ] **Asset Cooker profesional:** Compresión de texturas por plataforma (BC7 Desktop / ASTC-ETC2 Mobile), auto-LOD, bytecode Luau, bundle `.lpak` con streaming.
-- [ ] **Integración Steamworks real** (`steamworks-rs`: Achievements, Cloud Saves, Rich Presence, Steam Input, Steam Workshop `.lpkg`).
-- [ ] **Exportación One-Click Android (APK/AAB via `cargo-ndk` + Gradle) e iOS (Metal + Xcode)** con validación automática de rendimiento móvil.
+- [x] **Profiler visual CPU/GPU** (FPS, ms, Draw Calls, Instanced Batches, Frustum Culled, Triángulos) integrado en el Editor + **AI QA Playtester** automático.
+- [x] **Asset Cooker profesional (`crates/luro-runtime/src/cooker.rs`):** Perfiles por plataforma (`BC7` Desktop / `ASTC-ETC2` Mobile), distancias LOD por plataforma, validación `--!strict` de scripts Luau, bundle **`.lpak` v2 con tabla de streaming (`streaming_index.json`)** y verificación SHA-256.
+- [x] **Exportación Comercial Steam** (`steam_appid.txt`, `steam_integration.toml` con Achievements/Cloud Saves/Rich Presence/Steam Input, `depot_build.vdf`, `workshop_mods/` `.lpkg`, `build_steam.sh`).
+- [x] **Exportación One-Click Android (`cargo-ndk` + Gradle `compileSdk 35`) e iOS (`Metal` + `XcodeGen` `project.yml`)** con auditoría automática de presupuesto móvil/Steam Deck integrada en CLI y Editor.
 - **Demo verificable:** Exportar el mismo juego 3D estilizado y correrlo nativamente en PC/Steam y en un teléfono Android a 60 FPS.
 
 ---

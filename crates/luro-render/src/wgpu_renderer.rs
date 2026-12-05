@@ -12,7 +12,8 @@ use std::time::Instant;
 use uuid::Uuid;
 use wgpu::util::DeviceExt;
 
-const SHADOW_MAP_SIZE: u32 = 2048;
+const SHADOW_MAP_SIZE: u32 = 1024;
+const CSM_CASCADES: u32 = 3;
 const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 #[repr(C)]
@@ -26,7 +27,9 @@ struct PointLightGpu {
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct FrameUniforms {
     view_proj: [[f32; 4]; 4],
-    light_view_proj: [[f32; 4]; 4],
+    light_view_proj_0: [[f32; 4]; 4],
+    light_view_proj_1: [[f32; 4]; 4],
+    light_view_proj_2: [[f32; 4]; 4],
     camera_pos: [f32; 4],
     light_dir: [f32; 4],
     light_color: [f32; 4],
@@ -34,7 +37,14 @@ struct FrameUniforms {
     fog_params: [f32; 4],
     sky_params: [f32; 4],
     render_flags: [f32; 4],
+    csm_params: [f32; 4],
     point_lights: [PointLightGpu; 8],
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct ShadowCascadeUniform {
+    light_view_proj: [[f32; 4]; 4],
 }
 
 #[repr(C)]
@@ -90,6 +100,7 @@ pub enum RenderDebugMode {
     Unlit = 1,
     Normals = 2,
     Shadows = 3,
+    ShadowCascades = 4,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -175,9 +186,10 @@ pub struct WgpuSceneRenderer {
     composite_pipeline: wgpu::RenderPipeline,
     frame_buffer: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
-    shadow_frame_bind_group: wgpu::BindGroup,
+    shadow_cascade_buffers: [wgpu::Buffer; 3],
+    shadow_cascade_bgs: [wgpu::BindGroup; 3],
     _shadow_tex: wgpu::Texture,
-    shadow_view: wgpu::TextureView,
+    shadow_layer_views: [wgpu::TextureView; 3],
     texture_bind_group_layout: wgpu::BindGroupLayout,
     post_bind_group_layout: wgpu::BindGroupLayout,
     repeat_sampler: wgpu::Sampler,
@@ -201,13 +213,13 @@ impl WgpuSceneRenderer {
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders.wgsl").into()),
         });
 
-        // Shadow map texture & comparison sampler
+        // 3-Cascade Shadow Map D2Array texture & comparison sampler
         let shadow_tex = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("luro_shadow_map"),
+            label: Some("luro_csm_shadow_map"),
             size: wgpu::Extent3d {
                 width: SHADOW_MAP_SIZE,
                 height: SHADOW_MAP_SIZE,
-                depth_or_array_layers: 1,
+                depth_or_array_layers: CSM_CASCADES,
             },
             mip_level_count: 1,
             sample_count: 1,
@@ -216,7 +228,23 @@ impl WgpuSceneRenderer {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
             view_formats: &[],
         });
-        let shadow_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let shadow_array_view = shadow_tex.create_view(&wgpu::TextureViewDescriptor {
+            label: Some("luro_csm_array_view"),
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            base_array_layer: 0,
+            array_layer_count: Some(CSM_CASCADES),
+            ..Default::default()
+        });
+        let make_layer_view = |layer: u32| {
+            shadow_tex.create_view(&wgpu::TextureViewDescriptor {
+                label: Some(&format!("luro_csm_layer_{layer}")),
+                dimension: Some(wgpu::TextureViewDimension::D2),
+                base_array_layer: layer,
+                array_layer_count: Some(1),
+                ..Default::default()
+            })
+        };
+        let shadow_layer_views = [make_layer_view(0), make_layer_view(1), make_layer_view(2)];
         let shadow_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("luro_shadow_sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -245,7 +273,7 @@ impl WgpuSceneRenderer {
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Texture {
                         multisampled: false,
-                        view_dimension: wgpu::TextureViewDimension::D2,
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
                         sample_type: wgpu::TextureSampleType::Depth,
                     },
                     count: None,
@@ -288,6 +316,16 @@ impl WgpuSceneRenderer {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Depth,
+                    },
+                    count: None,
+                },
             ],
         });
 
@@ -318,6 +356,16 @@ impl WgpuSceneRenderer {
                     binding: 2,
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        sample_type: wgpu::TextureSampleType::Depth,
+                    },
                     count: None,
                 },
             ],
@@ -571,7 +619,9 @@ impl WgpuSceneRenderer {
 
         let init_uniform = FrameUniforms {
             view_proj: Mat4::IDENTITY.to_cols_array_2d(),
-            light_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+            light_view_proj_0: Mat4::IDENTITY.to_cols_array_2d(),
+            light_view_proj_1: Mat4::IDENTITY.to_cols_array_2d(),
+            light_view_proj_2: Mat4::IDENTITY.to_cols_array_2d(),
             camera_pos: [0.0, 4.0, 8.0, 1.0],
             light_dir: [-0.4, -0.8, -0.35, 0.0],
             light_color: [1.0, 0.97, 0.92, 2.0],
@@ -579,6 +629,7 @@ impl WgpuSceneRenderer {
             fog_params: [0.52, 0.72, 0.88, 0.011],
             sky_params: [0.14, 0.34, 0.64, 0.0],
             render_flags: [0.0, 0.0, 0.65, 1.0],
+            csm_params: [14.0, 34.0, 75.0, 1.0],
             point_lights: [PointLightGpu::default(); 8],
         };
         let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -591,18 +642,36 @@ impl WgpuSceneRenderer {
             layout: &frame_bgl,
             entries: &[
                 wgpu::BindGroupEntry { binding: 0, resource: frame_buffer.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&shadow_array_view) },
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&shadow_sampler) },
             ],
         });
-        let shadow_frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("luro_shadow_frame_bg"),
-            layout: &shadow_frame_bgl,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: frame_buffer.as_entire_binding(),
-            }],
-        });
+        let init_cascade = ShadowCascadeUniform {
+            light_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+        };
+        let make_cascade_buf = |i: usize| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(&format!("luro_csm_u_{i}")),
+                contents: bytemuck::bytes_of(&init_cascade),
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            })
+        };
+        let shadow_cascade_buffers = [make_cascade_buf(0), make_cascade_buf(1), make_cascade_buf(2)];
+        let make_cascade_bg = |i: usize, buf: &wgpu::Buffer| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(&format!("luro_csm_bg_{i}")),
+                layout: &shadow_frame_bgl,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buf.as_entire_binding(),
+                }],
+            })
+        };
+        let shadow_cascade_bgs = [
+            make_cascade_bg(0, &shadow_cascade_buffers[0]),
+            make_cascade_bg(1, &shadow_cascade_buffers[1]),
+            make_cascade_bg(2, &shadow_cascade_buffers[2]),
+        ];
 
         let repeat_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("luro_repeat_sampler"),
@@ -646,9 +715,10 @@ impl WgpuSceneRenderer {
             composite_pipeline,
             frame_buffer,
             frame_bind_group,
-            shadow_frame_bind_group,
+            shadow_cascade_buffers,
+            shadow_cascade_bgs,
             _shadow_tex: shadow_tex,
-            shadow_view,
+            shadow_layer_views,
             texture_bind_group_layout: texture_bgl,
             post_bind_group_layout: post_bgl,
             repeat_sampler,
@@ -917,18 +987,20 @@ impl WgpuSceneRenderer {
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
                 format: wgpu::TextureFormat::Depth32Float,
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
                 view_formats: &[],
             });
             let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
             self.depth_texture = Some((w, h, tex, view));
         }
 
-        let need_post = match &self.post_targets {
-            Some(p) => p.width != w || p.height != h,
-            None => true,
-        };
+        let need_post = need_depth
+            || match &self.post_targets {
+                Some(p) => p.width != w || p.height != h,
+                None => true,
+            };
         if need_post {
+            let depth_view = &self.depth_texture.as_ref().unwrap().3;
             let make_hdr = |tw: u32, th: u32, label: &str| {
                 let tex = device.create_texture(&wgpu::TextureDescriptor {
                     label: Some(label),
@@ -958,6 +1030,7 @@ impl WgpuSceneRenderer {
                         wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(a) },
                         wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(b) },
                         wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.clamp_sampler) },
+                        wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(depth_view) },
                     ],
                 })
             };
@@ -1028,12 +1101,20 @@ impl WgpuSceneRenderer {
             }
         }
 
-        // Light-space orthographic view-projection centered around camera target for crisp shadows
+        // 3-Cascade Shadow Maps centered around camera target (near: 12m, mid: 28m, far: 64m)
         let shadow_center = Vec3::new(camera.target.x, 0.0, camera.target.z);
-        let light_eye = shadow_center - light_dir * 32.0;
-        let light_view = Mat4::look_at_rh(light_eye, shadow_center, Vec3::Y);
-        let light_proj = Mat4::orthographic_rh(-26.0, 26.0, -26.0, 26.0, 1.0, 85.0);
-        let light_view_proj = light_proj * light_view;
+        let cascade_extents = [12.0_f32, 28.0_f32, 64.0_f32];
+        let mut light_vps = [Mat4::IDENTITY; 3];
+        for (i, &ext) in cascade_extents.iter().enumerate() {
+            let light_eye = shadow_center - light_dir * (ext * 1.45 + 16.0);
+            let light_view = Mat4::look_at_rh(light_eye, shadow_center, Vec3::Y);
+            let light_proj = Mat4::orthographic_rh(-ext, ext, -ext, ext, 1.0, ext * 3.5 + 36.0);
+            light_vps[i] = light_proj * light_view;
+            let cu = ShadowCascadeUniform {
+                light_view_proj: light_vps[i].to_cols_array_2d(),
+            };
+            queue.write_buffer(&self.shadow_cascade_buffers[i], 0, bytemuck::bytes_of(&cu));
+        }
 
         struct DrawItem {
             mesh_uri: String,
@@ -1165,7 +1246,9 @@ impl WgpuSceneRenderer {
 
         let frame_uniforms = FrameUniforms {
             view_proj: view_proj.to_cols_array_2d(),
-            light_view_proj: light_view_proj.to_cols_array_2d(),
+            light_view_proj_0: light_vps[0].to_cols_array_2d(),
+            light_view_proj_1: light_vps[1].to_cols_array_2d(),
+            light_view_proj_2: light_vps[2].to_cols_array_2d(),
             camera_pos: [camera.position.x, camera.position.y, camera.position.z, 1.0],
             light_dir: [light_dir.x, light_dir.y, light_dir.z, 0.0],
             light_color,
@@ -1178,6 +1261,7 @@ impl WgpuSceneRenderer {
                 if overlay.enable_bloom { 0.65 } else { 0.0 },
                 if overlay.enable_shadows && world.mode == SceneMode::D3 { 1.0 } else { 0.0 },
             ],
+            csm_params: [14.0, 34.0, 75.0, 1.0],
             point_lights,
         };
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
@@ -1346,34 +1430,36 @@ impl WgpuSceneRenderer {
         let mut draw_calls = 0usize;
         let mut triangles = 0usize;
 
-        // --- PASS 0: Instanced 2048x2048 Directional Shadow Map ---
+        // --- PASS 0: Instanced 3-Cascade Directional Shadow Maps (CSM) ---
         if overlay.enable_shadows && world.mode == SceneMode::D3 && !shadow_batches.is_empty() {
             if let Some((_, shadow_inst_buf)) = &self.shadow_instance_buffer {
-                let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("luro_shadow_pass"),
-                    color_attachments: &[],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &self.shadow_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(1.0),
-                            store: wgpu::StoreOp::Store,
+                for cascade_idx in 0..3 {
+                    let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("luro_csm_shadow_pass"),
+                        color_attachments: &[],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &self.shadow_layer_views[cascade_idx],
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(1.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
                         }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                });
-                spass.set_pipeline(&self.shadow_pipeline);
-                spass.set_bind_group(0, &self.shadow_frame_bind_group, &[]);
-                spass.set_vertex_buffer(1, shadow_inst_buf.slice(..));
-                for (mesh_key, start, end) in &shadow_batches {
-                    let Some(mesh) = self.meshes.get(mesh_key.as_str()) else {
-                        continue;
-                    };
-                    spass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                    spass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                    spass.draw_indexed(0..mesh.index_count, 0, *start..*end);
-                    draw_calls += 1;
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                    });
+                    spass.set_pipeline(&self.shadow_pipeline);
+                    spass.set_bind_group(0, &self.shadow_cascade_bgs[cascade_idx], &[]);
+                    spass.set_vertex_buffer(1, shadow_inst_buf.slice(..));
+                    for (mesh_key, start, end) in &shadow_batches {
+                        let Some(mesh) = self.meshes.get(mesh_key.as_str()) else {
+                            continue;
+                        };
+                        spass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                        spass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                        spass.draw_indexed(0..mesh.index_count, 0, *start..*end);
+                        draw_calls += 1;
+                    }
                 }
             }
         }

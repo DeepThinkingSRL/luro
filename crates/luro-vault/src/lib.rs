@@ -130,6 +130,22 @@ pub struct VaultStats {
     pub estimated_tokens_saved: u64,
 }
 
+/// Community Registry Catalog entry describing a verified `.lpkg` package available for sync.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CommunityCatalogEntry {
+    pub manifest: AssetManifest,
+    pub sha256: String,
+    pub lpkg_uri: String,
+}
+
+/// Open-source Community Registry catalog (`catalog.json`) for federated `.lpkg` sync.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CommunityCatalog {
+    pub registry_name: String,
+    pub schema_version: u32,
+    pub packages: Vec<CommunityCatalogEntry>,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct PersistedVault {
     entries: BTreeMap<String, AssetManifest>,
@@ -322,19 +338,109 @@ impl VaultIndex {
         Ok(manifest)
     }
 
-    /// Hybrid offline search combining exact capabilities, lexical match, and trigram cosine similarity.
+    /// Scans a directory (e.g., `workshop_mods/` or local community cache) and imports all verified `.lpkg` files.
+    pub fn import_lpkg_dir(&mut self, dir: impl AsRef<Path>) -> Result<Vec<AssetManifest>, VaultError> {
+        let mut imported = Vec::new();
+        if !dir.as_ref().exists() {
+            return Ok(imported);
+        }
+        for entry in std::fs::read_dir(dir)? {
+            let path = entry?.path();
+            if path.extension().and_then(|e| e.to_str()) == Some("lpkg") {
+                if let Ok(m) = self.import_lpkg(&path) {
+                    imported.push(m);
+                }
+            }
+        }
+        Ok(imported)
+    }
+
+    /// Exports the local Vault metadata as a portable Community Registry `catalog.json`.
+    pub fn export_community_catalog(&self, registry_name: impl Into<String>) -> CommunityCatalog {
+        let mut packages = Vec::with_capacity(self.entries.len());
+        for (id, manifest) in &self.entries {
+            let payload = self.payloads.get(id).map(String::as_str).unwrap_or("");
+            let mut hasher = Sha256::new();
+            hasher.update(id.as_bytes());
+            hasher.update(manifest.version.as_bytes());
+            hasher.update(payload.as_bytes());
+            let sha256 = format!("{:x}", hasher.finalize());
+            packages.push(CommunityCatalogEntry {
+                manifest: manifest.clone(),
+                sha256,
+                lpkg_uri: format!("registry://{id}-{}.lpkg", manifest.version),
+            });
+        }
+        CommunityCatalog {
+            registry_name: registry_name.into(),
+            schema_version: 2,
+            packages,
+        }
+    }
+
+    /// Merges verified entries from a Community Registry `catalog.json` into the local Vault
+    /// without overwriting newer local assets. Returns the number of newly synced entries.
+    pub fn sync_from_catalog(&mut self, catalog: &CommunityCatalog) -> usize {
+        let mut added = 0usize;
+        for pkg in &catalog.packages {
+            if !self.entries.contains_key(&pkg.manifest.id) {
+                let mut m = pkg.manifest.clone();
+                if m.origin != AssetOrigin::Stdlib {
+                    m.origin = AssetOrigin::Community;
+                }
+                self.entries.insert(m.id.clone(), m);
+                added += 1;
+            }
+        }
+        if added > 0 {
+            let _ = self.save_to_disk();
+        }
+        added
+    }
+
+    /// Vault v2 Hybrid Offline Semantic Search:
+    /// Combines Exact Capability Match + Okapi BM25 (with ES/EN synonym expansion)
+    /// + 128-dim Local Vector Embedding Cosine Similarity (char trigrams + word stems).
     pub fn search(&self, query: &VaultQuery) -> Vec<VaultMatch> {
-        let query_tokens = tokenize(&query.text);
-        let query_trigrams = trigram_vector(&query.text);
+        let query_tokens = expand_bilingual_tokens(&tokenize_vec(&query.text));
+        let query_vec = embed_128d(&query.text, &query_tokens);
         let req_caps: HashSet<String> = query
             .required_capabilities
             .iter()
             .map(|c| c.to_lowercase())
             .collect();
 
+        // Precompute corpus document frequencies & average length for Okapi BM25
+        let docs: Vec<(&AssetManifest, Vec<String>, [f32; 128])> = self
+            .entries
+            .values()
+            .map(|m| {
+                let text = format!(
+                    "{} {} {} {}",
+                    m.id,
+                    m.summary,
+                    m.tags.join(" "),
+                    m.capabilities.join(" ")
+                );
+                let toks = expand_bilingual_tokens(&tokenize_vec(&text));
+                let vec128 = embed_128d(&text, &toks);
+                (m, toks, vec128)
+            })
+            .collect();
+
+        let n_docs = docs.len().max(1) as f32;
+        let avg_dl = (docs.iter().map(|(_, t, _)| t.len()).sum::<usize>() as f32 / n_docs).max(1.0);
+        let mut df: HashMap<String, usize> = HashMap::new();
+        for (_, toks, _) in &docs {
+            let uniq: HashSet<&String> = toks.iter().collect();
+            for t in uniq {
+                *df.entry(t.clone()).or_insert(0) += 1;
+            }
+        }
+
         let mut matches = Vec::new();
 
-        for manifest in self.entries.values() {
+        for (manifest, doc_tokens, doc_vec) in &docs {
             if let Some(scene_mode) = query.scene_mode {
                 if !manifest.mode.matches_scene(scene_mode) {
                     continue;
@@ -346,14 +452,24 @@ impl VaultIndex {
                 }
             }
 
-            let score = compute_match_score(manifest, &query_tokens, &query_trigrams, &req_caps);
+            let score = compute_bm25_hybrid_score(
+                manifest,
+                &query_tokens,
+                &query_vec,
+                &req_caps,
+                doc_tokens,
+                doc_vec,
+                &df,
+                n_docs,
+                avg_dl,
+            );
             if score <= 0.08 {
                 continue;
             }
 
             let tier = classify_tier(manifest.origin, score);
             matches.push(VaultMatch {
-                manifest: manifest.clone(),
+                manifest: (*manifest).clone(),
                 score,
                 tier,
             });
@@ -382,22 +498,18 @@ fn classify_tier(origin: AssetOrigin, score: f32) -> ResolutionTier {
     }
 }
 
-fn compute_match_score(
+#[allow(clippy::too_many_arguments)]
+fn compute_bm25_hybrid_score(
     manifest: &AssetManifest,
-    query_tokens: &HashSet<String>,
-    query_trigrams: &HashMap<String, f32>,
+    query_tokens: &[String],
+    query_vec: &[f32; 128],
     req_caps: &HashSet<String>,
+    doc_tokens: &[String],
+    doc_vec: &[f32; 128],
+    df: &HashMap<String, usize>,
+    n_docs: f32,
+    avg_dl: f32,
 ) -> f32 {
-    let doc_text = format!(
-        "{} {} {} {}",
-        manifest.id,
-        manifest.summary,
-        manifest.tags.join(" "),
-        manifest.capabilities.join(" ")
-    );
-    let doc_tokens = tokenize(&doc_text);
-    let doc_trigrams = trigram_vector(&doc_text);
-
     let cap_score = if req_caps.is_empty() {
         0.0
     } else {
@@ -410,70 +522,93 @@ fn compute_match_score(
         hits / req_caps.len() as f32
     };
 
-    let lexical_score = if query_tokens.is_empty() {
-        0.0
+    // Okapi BM25 + normalized lexical recall
+    let mut tf_map: HashMap<&str, usize> = HashMap::new();
+    for tok in doc_tokens {
+        *tf_map.entry(tok.as_str()).or_insert(0) += 1;
+    }
+    let dl = doc_tokens.len().max(1) as f32;
+    let k1 = 1.5_f32;
+    let b = 0.75_f32;
+    let mut bm25_sum = 0.0_f32;
+    let mut max_bm25 = 0.0_f32;
+    let mut uniq_q = HashSet::new();
+    for q in query_tokens {
+        if !uniq_q.insert(q.as_str()) {
+            continue;
+        }
+        let doc_freq = *df.get(q).unwrap_or(&0) as f32;
+        let idf = ((n_docs - doc_freq + 0.5) / (doc_freq + 0.5) + 1.0).ln().max(0.2);
+        max_bm25 += idf * (k1 + 1.0);
+        if let Some(&tf) = tf_map.get(q.as_str()) {
+            let tf_f = tf as f32;
+            bm25_sum += idf * ((tf_f * (k1 + 1.0)) / (tf_f + k1 * (1.0 - b + b * dl / avg_dl)));
+        }
+    }
+    let bm25_norm = if max_bm25 > 1e-5 {
+        (bm25_sum / max_bm25 * 1.45).min(1.0)
     } else {
-        let hits = query_tokens.intersection(&doc_tokens).count() as f32;
-        (hits / query_tokens.len() as f32).min(1.0)
+        0.0
     };
 
-    let semantic_trigram = cosine_similarity(query_trigrams, &doc_trigrams);
-    let text_combined = (lexical_score * 0.72 + semantic_trigram * 0.28).min(1.0);
+    let semantic_cos = cosine_128d(query_vec, doc_vec);
+    let text_combined = (bm25_norm * 0.68 + semantic_cos * 0.32).min(1.0);
 
     if req_caps.is_empty() {
         text_combined
     } else if query_tokens.is_empty() {
         cap_score
     } else {
-        (cap_score * 0.60 + text_combined * 0.40).min(1.0)
+        (cap_score * 0.58 + text_combined * 0.42).min(1.0)
     }
 }
 
-fn trigram_vector(input: &str) -> HashMap<String, f32> {
-    let clean: String = input
+/// Lightweight 128-dim offline hashing embedding (character trigrams + bilingual tokens, L2 normalized).
+fn embed_128d(raw: &str, tokens: &[String]) -> [f32; 128] {
+    let mut vec = [0.0_f32; 128];
+    let hash_into = |vec: &mut [f32; 128], key: &str, weight: f32| {
+        let mut h: u64 = 14695981039346656037;
+        for byte in key.as_bytes() {
+            h ^= *byte as u64;
+            h = h.wrapping_mul(1099511628211);
+        }
+        let idx = (h as usize) & 127;
+        let sign = if (h >> 7) & 1 == 0 { 1.0 } else { -1.0 };
+        vec[idx] += sign * weight;
+    };
+
+    for tok in tokens {
+        hash_into(&mut vec, tok, 1.4);
+    }
+
+    let clean: String = raw
         .to_lowercase()
         .chars()
         .map(|c| if c.is_alphanumeric() { c } else { ' ' })
         .collect();
     let chars: Vec<char> = clean.chars().collect();
-    let mut map = HashMap::new();
-    if chars.len() < 3 {
-        return map;
-    }
     for win in chars.windows(3) {
-        let s: String = win.iter().collect();
-        if !s.trim().is_empty() {
-            *map.entry(s).or_insert(0.0) += 1.0;
+        let tri: String = win.iter().collect();
+        if !tri.trim().is_empty() {
+            hash_into(&mut vec, &tri, 0.55);
         }
     }
-    map
-}
 
-fn cosine_similarity(a: &HashMap<String, f32>, b: &HashMap<String, f32>) -> f32 {
-    if a.is_empty() || b.is_empty() {
-        return 0.0;
-    }
-    let mut dot = 0.0f32;
-    let mut mag_a = 0.0f32;
-    let mut mag_b = 0.0f32;
-    for (k, va) in a {
-        mag_a += va * va;
-        if let Some(vb) = b.get(k) {
-            dot += va * vb;
+    let norm = vec.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if norm > 1e-6 {
+        for v in &mut vec {
+            *v /= norm;
         }
     }
-    for vb in b.values() {
-        mag_b += vb * vb;
-    }
-    let denom = mag_a.sqrt() * mag_b.sqrt();
-    if denom > 1e-6 {
-        (dot / denom).clamp(0.0, 1.0)
-    } else {
-        0.0
-    }
+    vec
 }
 
-fn tokenize(input: &str) -> HashSet<String> {
+fn cosine_128d(a: &[f32; 128], b: &[f32; 128]) -> f32 {
+    let dot: f32 = a.iter().zip(b.iter()).map(|(x, y)| x * y).sum();
+    dot.clamp(0.0, 1.0)
+}
+
+fn tokenize_vec(input: &str) -> Vec<String> {
     const STOPWORDS: &[&str] = &[
         "el", "la", "los", "las", "un", "una", "en", "de", "del", "para", "por", "con", "que",
         "the", "a", "an", "in", "of", "for", "with", "to", "and", "or", "script",
@@ -484,6 +619,45 @@ fn tokenize(input: &str) -> HashSet<String> {
         .filter(|w| w.len() >= 2 && !STOPWORDS.contains(w))
         .map(ToString::to_string)
         .collect()
+}
+
+/// Expands common ES ↔ EN game-dev vocabulary so Spanish queries match English manifests & vice versa.
+fn expand_bilingual_tokens(tokens: &[String]) -> Vec<String> {
+    const SYNONYMS: &[(&str, &str)] = &[
+        ("vida", "health"),
+        ("salud", "health"),
+        ("daño", "damage"),
+        ("dano", "damage"),
+        ("inventario", "inventory"),
+        ("mochila", "inventory"),
+        ("enemigo", "enemy"),
+        ("patrulla", "patrol"),
+        ("moneda", "collectible"),
+        ("gema", "collectible"),
+        ("mover", "movement"),
+        ("movimiento", "movement"),
+        ("personaje", "character"),
+        ("saltar", "jump"),
+        ("salto", "jump"),
+        ("plataformas", "platformer"),
+        ("tercera", "third_person"),
+        ("primera", "first_person"),
+        ("movil", "mobile"),
+        ("móvil", "mobile"),
+        ("tactil", "touch"),
+        ("táctil", "touch"),
+    ];
+    let mut out = tokens.to_vec();
+    for tok in tokens {
+        for &(es, en) in SYNONYMS {
+            if tok == es {
+                out.push(en.to_string());
+            } else if tok == en {
+                out.push(es.to_string());
+            }
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -503,6 +677,19 @@ mod tests {
     }
 
     #[test]
+    fn bm25_bilingual_search_resolves_health_and_inventory_across_languages() {
+        let vault = VaultIndex::with_stdlib();
+
+        let hp_res = vault.search(&VaultQuery::from_text("sistema de vida y daño para jugador"));
+        assert!(!hp_res.is_empty());
+        assert_eq!(hp_res[0].manifest.id, "luro.gameplay.health_damage");
+
+        let inv_res = vault.search(&VaultQuery::from_text("backpack rpg inventory slots"));
+        assert!(!inv_res.is_empty());
+        assert_eq!(inv_res[0].manifest.id, "luro.gameplay.inventory_slots");
+    }
+
+    #[test]
     fn exports_and_imports_verified_lpkg_package() {
         let tmp = std::env::temp_dir().join("luro_vault_test.lpkg");
         let vault = VaultIndex::with_stdlib();
@@ -515,5 +702,33 @@ mod tests {
         let imported = other_vault.import_lpkg(&tmp).expect("import lpkg");
         assert_eq!(imported.id, "luro.movement.tps_3d");
         let _ = std::fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn community_catalog_export_and_sync_merges_new_packages() {
+        let mut source = VaultIndex::with_stdlib();
+        source.register_with_payload(
+            AssetManifest {
+                id: "community.shader.lava_flow".into(),
+                version: "1.0.0".into(),
+                kind: AssetKind::Shader,
+                mode: CapabilityMode::D3,
+                license: "MIT".into(),
+                origin: AssetOrigin::Community,
+                verified: true,
+                summary: "Animated glowing lava river shader".into(),
+                capabilities: vec!["lava_shader".into()],
+                tags: vec!["lava".into(), "volcanic".into(), "shader".into()],
+                entry: "vault://lava.wgsl".into(),
+                parameters: BTreeMap::new(),
+            },
+            "// wgsl",
+        );
+
+        let catalog = source.export_community_catalog("Luro Open Registry");
+        let mut local = VaultIndex::with_stdlib();
+        let synced = local.sync_from_catalog(&catalog);
+        assert_eq!(synced, 1);
+        assert!(local.get("community.shader.lava_flow").is_some());
     }
 }

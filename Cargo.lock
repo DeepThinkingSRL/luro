@@ -1727,6 +1727,7 @@ dependencies = [
  "luro-runtime",
  "luro-stdlib",
  "luro-vault",
+ "serde_json",
 ]
 
 [[package]]
@@ -1762,6 +1763,7 @@ dependencies = [
  "luro-stdlib",
  "luro-vault",
  "serde",
+ "serde_json",
  "uuid",
  "wgpu",
 ]
@@ -1814,6 +1816,8 @@ dependencies = [
  "luro-scripting",
  "luro-stdlib",
  "pollster",
+ "serde",
+ "serde_json",
  "sha2",
  "thiserror 2.0.21",
  "wgpu",
