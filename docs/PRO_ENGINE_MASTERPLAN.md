@@ -107,13 +107,14 @@ Cada sprint entrega una mejora visual y funcional enorme, compilando y pasando p
 - [x] Pipeline HDR + **Bloom** + **ACES Tone Mapping** (base implementado en `luro-render`; pendiente SSAO/MSAA 4x).
 - [ ] **Cascaded Shadow Maps (CSM)** de 3–4 cascadas + luces Point/Spot Clustered (actualmente PCF 2048×2048 1 cascada + Point Lights dinámicas).
 - [x] **Materiales PBR** con Albedo + Normal Maps procedurales y generador multimodal cacheado en Luro Vault (pendiente mapa AO/Emissive `.lmat` dedicado).
-- [ ] **Importador glTF 2.0 / GLB completo** con múltiples sub-mallas + **GPU Instancing** automático + Frustum Culling (base `.glb` y esqueletos implementados).
-- [x] **Agua animada con Fresnel** + **Sistema de Partículas 3D**.
+- [x] **Importador glTF 2.0 / GLB + GPU Instancing automático por `(Mesh, Material)` + Frustum Culling** (1 draw call por batch instanciado, culling por esfera envolvente y métricas en vivo en Profiler).
+- [x] **Skybox físico procedural + IBL hemisférico y especular (Fresnel)** + **Agua animada con reflejo IBL** + **Sistema de Partículas 3D**.
 - **Demo verificable:** Una escena 3D con sombras suaves en tiempo real, materiales con relieve (normal maps), reflejo/bloom en cristales, agua animada, partículas y 5,000+ instancias a 120 FPS.
 
 ### Sprint 2 (`v0.4`) — Editor Profesional v2: Gizmos 3D Arrastrables, Docking, Cámara Fly, Content Browser & Terrain Sculptor
 - [x] Integrar **`egui_dock`** con layouts guardables y paneles separables (15 pestañas acoplables).
-- [x] **Gizmos 3D/2D interactivos reales** arrastrables con mouse (Translate, Rotate, Scale).
+- [x] **Gizmos 3D/2D interactivos reales + Arrastre libre estilo *The Sims*** (agarrar cualquier objeto directamente con el mouse sobre el terreno con *grab offset*, seguimiento automático de altura, snap a cuadrícula `Shift`/`Alt`, rotación rápida 45° `Q`/`E` o `,`/`.` y anillo verde/rojo de colocación, conservando flechas XYZ para eje/Y).
+- [x] **Jerarquía colapsable en árbol** (carpetas colapsables por categoría, subárboles padre-hijo con `▸`/`▾`, Colapsar/Expandir todo y drag-and-drop para reparentar).
 - [x] **Cámara Fly estilo Unreal** (`RMB + WASD/QE`), `Ctrl+D`, `F`, modos de vista (*Lit/Wireframe/Normals/Colliders*).
 - [x] **Content Browser visual** con **Drag & Drop** de prefabs `.lprefab`, modelos `.glb` y assets directamente al Viewport 3D y Jerarquía (pendiente thumbnails GPU).
 - [x] **Brochas de Esculpido de Terreno** en vivo (`EditableTerrain`, elevar/bajar/suavizar/aplanar) con muestreo de altura en Play Mode.

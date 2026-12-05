@@ -22,6 +22,50 @@ pub use skeleton::{AnimationClip, Bone, SkinnedAsset};
 pub use terrain::{EditableTerrain, TerrainBrush};
 pub use wgpu_renderer::{GizmoAxis, RenderDebugMode, RenderOverlayOptions, WgpuSceneRenderer};
 
+/// Six-plane view frustum extracted from a `view_proj` matrix (wgpu `[0, 1]` Z depth range).
+#[derive(Debug, Clone, Copy)]
+pub struct Frustum {
+    planes: [Vec4; 6],
+}
+
+impl Frustum {
+    /// Extracts normalized Gribb-Hartmann frustum planes from `view_proj`.
+    pub fn from_view_proj(vp: Mat4) -> Self {
+        let r0 = vp.row(0);
+        let r1 = vp.row(1);
+        let r2 = vp.row(2);
+        let r3 = vp.row(3);
+
+        let raw = [
+            r3 + r0, // Left
+            r3 - r0, // Right
+            r3 + r1, // Bottom
+            r3 - r1, // Top
+            r2,      // Near (wgpu Z >= 0)
+            r3 - r2, // Far  (wgpu Z <= W)
+        ];
+
+        let mut planes = [Vec4::ZERO; 6];
+        for (i, p) in raw.into_iter().enumerate() {
+            let len = p.truncate().length();
+            planes[i] = if len > 1e-6 { p / len } else { p };
+        }
+        Self { planes }
+    }
+
+    /// Returns `true` if a world-space sphere `(center, radius)` is at least partially inside the frustum.
+    pub fn intersects_sphere(&self, center: Vec3, radius: f32) -> bool {
+        let r = radius.max(0.0);
+        for p in &self.planes {
+            let dist = p.x * center.x + p.y * center.y + p.z * center.z + p.w;
+            if dist < -r {
+                return false;
+            }
+        }
+        true
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum RenderError {
     #[error("Render backend initialization failed: {0}")]
@@ -207,6 +251,48 @@ impl ViewportCamera {
             None
         }
     }
+
+    /// Intersects a world ray with an arbitrary terrain heightfield `height_fn(x, z)` using
+    /// progressive ray-marching + binary refinement (for accurate Sims-style ground dragging over hills).
+    pub fn ray_terrain_hit<F>(&self, ray_origin: Vec3, ray_dir: Vec3, height_fn: F) -> Option<Vec3>
+    where
+        F: Fn(f32, f32) -> f32,
+    {
+        let dir = ray_dir.normalize_or_zero();
+        if dir.length_squared() < 1e-6 {
+            return None;
+        }
+        let mut prev_t = 0.2_f32;
+        let prev_p = ray_origin + dir * prev_t;
+        let mut prev_diff = prev_p.y - height_fn(prev_p.x, prev_p.z);
+
+        let step = 0.65_f32;
+        let mut t = prev_t + step;
+        while t < 160.0 {
+            let p = ray_origin + dir * t;
+            let diff = p.y - height_fn(p.x, p.z);
+            if diff <= 0.0 && prev_diff >= 0.0 {
+                // Binary search refinement for millimeter terrain accuracy
+                let mut lo = prev_t;
+                let mut hi = t;
+                for _ in 0..8 {
+                    let mid = 0.5 * (lo + hi);
+                    let mp = ray_origin + dir * mid;
+                    if mp.y - height_fn(mp.x, mp.z) > 0.0 {
+                        lo = mid;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                let final_p = ray_origin + dir * (0.5 * (lo + hi));
+                return Some(Vec3::new(final_p.x, height_fn(final_p.x, final_p.z), final_p.z));
+            }
+            prev_t = t;
+            prev_diff = diff;
+            t += step;
+        }
+        self.ray_plane_y(ray_origin, dir, 0.0)
+    }
 }
 
 fn ray_segment_distance(ro: Vec3, rd: Vec3, seg_o: Vec3, seg_dir: Vec3, seg_len: f32) -> Option<(f32, f32)> {
@@ -230,7 +316,10 @@ fn ray_segment_distance(ro: Vec3, rd: Vec3, seg_o: Vec3, seg_dir: Vec3, seg_len:
 #[derive(Debug, Default, Clone, Copy)]
 pub struct FrameStats {
     pub rendered_entities: usize,
+    pub culled_entities: usize,
+    pub instanced_batches: usize,
     pub draw_calls: usize,
+    pub triangles: usize,
 }
 
 pub trait RenderBackend {
@@ -256,7 +345,48 @@ impl RenderBackend for HeadlessRenderer {
         let count = world.entity_count();
         Ok(FrameStats {
             rendered_entities: count,
+            culled_entities: 0,
+            instanced_batches: count,
             draw_calls: count,
+            triangles: count * 12,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frustum_culling_accepts_front_objects_and_rejects_behind_camera() {
+        let cam = ViewportCamera::default();
+        let frustum = Frustum::from_view_proj(cam.view_projection());
+
+        // Target is directly in front of camera
+        assert!(frustum.intersects_sphere(cam.target, 1.0));
+        // Point far behind the camera should be culled
+        assert!(!frustum.intersects_sphere(cam.position + Vec3::new(0.0, 0.0, 40.0), 1.0));
+        // Point way off to the far left outside FOV should be culled
+        assert!(!frustum.intersects_sphere(Vec3::new(-120.0, 0.0, 0.0), 1.0));
+    }
+
+    #[test]
+    fn shaders_wgsl_passes_naga_validation() {
+        let src = include_str!("shaders.wgsl");
+        shader_graph::validate_wgsl_with_naga(src).expect("shaders.wgsl must pass naga validation");
+    }
+
+    #[test]
+    fn ray_terrain_hit_intersects_sloped_hill_accurately() {
+        let cam = ViewportCamera {
+            position: Vec3::new(0.0, 10.0, 10.0),
+            target: Vec3::ZERO,
+            ..Default::default()
+        };
+        let (ro, rd) = cam.screen_to_ray(0.5, 0.5, SceneMode::D3);
+        let hit = cam
+            .ray_terrain_hit(ro, rd, |x, z| 2.0 * (-((x * x + z * z) / 25.0)).exp())
+            .expect("should hit hill");
+        assert!(hit.y > 0.5, "Hit should land on elevated hill, got {hit:?}");
     }
 }

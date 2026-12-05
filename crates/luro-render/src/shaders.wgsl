@@ -1,13 +1,14 @@
-// Luro Engine v0.3 AAA Shader Suite:
+// Luro Engine v0.4 AAA Shader Suite:
+// - Automatic GPU Instancing via Instance Vertex Buffer (locations 4..9)
 // - 2048x2048 Directional PCF Soft Shadow Map pass (vs_shadow)
-// - Atmospheric Sky Dome with Sun Disc & Horizon Scatter (vs_sky / fs_sky)
-// - Stylized PBR + Normal Maps + 8 Dynamic Point Lights + Animated Water + Emissive HDR (vs_mesh / fs_mesh)
+// - Physical Procedural Skybox (Rayleigh/Mie scatter, sun disc, night stars) (vs_sky / fs_sky)
+// - Stylized PBR + Normal Maps + Hemispheric/Specular IBL + 8 Point Lights + Animated Water (vs_mesh / fs_mesh)
 // - Additive 3D Particles VFX (vs_particle / fs_particle)
 // - HDR Bloom Extract, Separable Gaussian Blur & ACES Filmic Composite (vs_post / fs_*)
-// - Debug Grid, Interactive Gizmos & Collider Wireframes (vs_line / fs_line)
+// - Debug Grid, Interactive Gizmos, Sims Placement Ring & Collider Wireframes (vs_line / fs_line)
 
 struct PointLight {
-    pos_radius: vec4<f32>,   // xyz = world position, w = radius
+    pos_radius: vec4<f32>,      // xyz = world position, w = radius
     color_intensity: vec4<f32>, // rgb = color, w = intensity
 };
 
@@ -27,13 +28,6 @@ struct FrameUniforms {
     point_lights: array<PointLight, 8>,
 };
 
-struct ObjectUniforms {
-    model: mat4x4<f32>,
-    base_color: vec4<f32>,
-    // x = metallic, y = roughness, z = selected (0/1), w = surface_mode (0=Lit PBR, 1=Unlit 2D, 2=Emissive HDR, 3=Animated Water)
-    material_flags: vec4<f32>,
-};
-
 @group(0) @binding(0)
 var<uniform> frame: FrameUniforms;
 
@@ -44,19 +38,30 @@ var shadow_map: texture_depth_2d;
 var shadow_sampler: sampler_comparison;
 
 @group(1) @binding(0)
-var<uniform> obj: ObjectUniforms;
-
-@group(2) @binding(0)
 var base_tex: texture_2d<f32>;
 
-@group(2) @binding(1)
+@group(1) @binding(1)
 var normal_tex: texture_2d<f32>;
 
-@group(2) @binding(2)
+@group(1) @binding(2)
 var base_sampler: sampler;
 
+struct InstanceIn {
+    @location(4) model_c0: vec4<f32>,
+    @location(5) model_c1: vec4<f32>,
+    @location(6) model_c2: vec4<f32>,
+    @location(7) model_c3: vec4<f32>,
+    @location(8) base_color: vec4<f32>,
+    // x = metallic, y = roughness, z = selected (0/1), w = surface_mode (0=Lit PBR, 1=Unlit 2D, 2=Emissive HDR, 3=Animated Water)
+    @location(9) material_flags: vec4<f32>,
+};
+
+fn build_model_matrix(inst: InstanceIn) -> mat4x4<f32> {
+    return mat4x4<f32>(inst.model_c0, inst.model_c1, inst.model_c2, inst.model_c3);
+}
+
 // ============================================================================
-// PASS 0: Directional Shadow Map Depth Pass
+// PASS 0: Instanced Directional Shadow Map Depth Pass
 // ============================================================================
 
 struct ShadowIn {
@@ -64,13 +69,14 @@ struct ShadowIn {
 };
 
 @vertex
-fn vs_shadow(in: ShadowIn) -> @builtin(position) vec4<f32> {
-    let world = obj.model * vec4<f32>(in.position, 1.0);
+fn vs_shadow(in: ShadowIn, inst: InstanceIn) -> @builtin(position) vec4<f32> {
+    let model = build_model_matrix(inst);
+    let world = model * vec4<f32>(in.position, 1.0);
     return frame.light_view_proj * world;
 }
 
 // ============================================================================
-// PASS 1A: Atmospheric Sky Gradient + Sun Disc
+// PASS 1A: Physical Procedural Skybox + Sun Scattering + Night Stars
 // ============================================================================
 
 struct SkyOut {
@@ -92,22 +98,65 @@ fn vs_sky(@builtin(vertex_index) idx: u32) -> SkyOut {
     return out;
 }
 
+fn sample_sky_ibl(dir: vec3<f32>) -> vec3<f32> {
+    let horizon = frame.fog_params.rgb;
+    let zenith = frame.sky_params.rgb;
+    let ground = frame.ambient_color.rgb * 0.65 + vec3<f32>(0.04, 0.05, 0.06);
+    let sun_dir = normalize(-frame.light_dir.xyz);
+
+    if (dir.y >= 0.0) {
+        let elev = pow(clamp(dir.y, 0.0, 1.0), 0.58);
+        var sky = mix(horizon, zenith, elev);
+        // Mie forward scattering halo + crisp solar disc
+        let sun_cos = max(dot(dir, sun_dir), 0.0);
+        let mie = pow(sun_cos, 10.0) * 0.38 + pow(sun_cos, 140.0) * 1.85;
+        sky += frame.light_color.rgb * mie * 0.62;
+        return sky;
+    } else {
+        let below = clamp(-dir.y * 2.2, 0.0, 1.0);
+        return mix(horizon * 0.72, ground, below);
+    }
+}
+
 @fragment
 fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
     let t = clamp(in.uv.y, 0.0, 1.0);
     let horizon = frame.fog_params.rgb;
     let zenith = frame.sky_params.rgb;
-    let ground_haze = horizon * 0.52;
+    let ground_haze = horizon * 0.48;
+
+    // Approximate sky dome view ray aligned to light azimuth
+    let elev = (t - 0.44) / 0.56;
+    let az = (in.uv.x - 0.5) * 2.2;
+    let approx_dir = normalize(vec3<f32>(az, elev, -1.0));
+    let sun_dir = normalize(-frame.light_dir.xyz);
 
     var col: vec3<f32>;
     if (t > 0.44) {
-        let sky_t = pow(clamp((t - 0.44) / 0.56, 0.0, 1.0), 0.72);
+        let sky_t = pow(clamp(elev, 0.0, 1.0), 0.68);
         col = mix(horizon, zenith, sky_t);
-        // Subtle sun glow on upper right sky
-        let sun_uv = vec2<f32>(0.76, 0.78);
+
+        // Mie horizon band + sun glow
+        let horizon_glow = exp(-abs(elev) * 4.2) * 0.22;
+        col += frame.light_color.rgb * horizon_glow * 0.45;
+
+        let sun_uv = vec2<f32>(clamp(0.5 + sun_dir.x * 0.42, 0.12, 0.88), clamp(0.50 + sun_dir.y * 0.42, 0.50, 0.92));
         let d = length(in.uv - sun_uv);
-        let sun_glow = exp(-d * 7.5) * 0.55 + exp(-d * 38.0) * 1.6;
-        col += frame.light_color.rgb * sun_glow * 0.55;
+        let sun_glow = exp(-d * 6.5) * 0.55 + exp(-d * 42.0) * 1.9;
+        col += frame.light_color.rgb * sun_glow * 0.58;
+
+        // Subtle starfield when zenith is dark (night / neon cyberpunk)
+        let night_factor = clamp(1.0 - (zenith.r + zenith.g + zenith.b) * 1.6, 0.0, 1.0);
+        if (night_factor > 0.15) {
+            let cell = floor(in.uv * vec2<f32>(220.0, 120.0));
+            let h = fract(sin(dot(cell, vec2<f32>(127.1, 311.7))) * 43758.5453);
+            if (h > 0.992) {
+                let twinkle = 0.55 + 0.45 * sin(frame.sky_params.w * 3.0 + h * 100.0);
+                col += vec3<f32>(0.85, 0.92, 1.0) * night_factor * sky_t * twinkle * 1.25;
+            }
+        }
+        // Keep approx_dir used cleanly for Rayleigh tint
+        col += vec3<f32>(0.02, 0.04, 0.07) * max(approx_dir.y, 0.0) * (1.0 - night_factor);
     } else {
         let low_t = clamp(t / 0.44, 0.0, 1.0);
         col = mix(ground_haze, horizon, low_t);
@@ -116,7 +165,7 @@ fn fs_sky(in: SkyOut) -> @location(0) vec4<f32> {
 }
 
 // ============================================================================
-// PASS 1B: PBR Lit Mesh + Soft PCF Shadows + Normal Mapping + Point Lights + Water
+// PASS 1B: Instanced PBR Lit Mesh + Soft PCF Shadows + IBL + Point Lights + Water
 // ============================================================================
 
 struct MeshVertexIn {
@@ -132,24 +181,29 @@ struct MeshVertexOut {
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
     @location(3) color: vec4<f32>,
+    @location(4) base_color: vec4<f32>,
+    @location(5) material_flags: vec4<f32>,
 };
 
 @vertex
-fn vs_mesh(in: MeshVertexIn) -> MeshVertexOut {
+fn vs_mesh(in: MeshVertexIn, inst: InstanceIn) -> MeshVertexOut {
     var out: MeshVertexOut;
+    let model = build_model_matrix(inst);
     var local_pos = in.position;
-    let surface_mode = obj.material_flags.w;
+    let surface_mode = inst.material_flags.w;
     // Animated stylized water wave displacement
     if (surface_mode > 2.5) {
         let t = frame.sky_params.w;
         local_pos.y += sin(local_pos.x * 16.0 + t * 2.2) * 0.015 + cos(local_pos.z * 14.0 - t * 1.8) * 0.015;
     }
-    let world = obj.model * vec4<f32>(local_pos, 1.0);
+    let world = model * vec4<f32>(local_pos, 1.0);
     out.clip_position = frame.view_proj * world;
     out.world_pos = world.xyz;
-    out.world_normal = (obj.model * vec4<f32>(in.normal, 0.0)).xyz;
+    out.world_normal = (model * vec4<f32>(in.normal, 0.0)).xyz;
     out.uv = in.uv;
     out.color = in.color;
+    out.base_color = inst.base_color;
+    out.material_flags = inst.material_flags;
     return out;
 }
 
@@ -198,17 +252,17 @@ fn sample_pcf_shadow(world_pos: vec3<f32>, normal: vec3<f32>) -> f32 {
 fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
     let tex_sample = textureSample(base_tex, base_sampler, in.uv);
     let map_sample = textureSample(normal_tex, base_sampler, in.uv).xyz * 2.0 - vec3<f32>(1.0);
-    let albedo = tex_sample * obj.base_color * in.color;
+    let albedo = tex_sample * in.base_color * in.color;
     if (albedo.a < 0.02) {
         discard;
     }
 
-    let selected = obj.material_flags.z;
-    let surface_mode = obj.material_flags.w;
+    let selected = in.material_flags.z;
+    let surface_mode = in.material_flags.w;
     let debug_mode = i32(frame.render_flags.y + 0.5);
 
     let geom_n = normalize(in.world_normal);
-    var n = perturb_normal(geom_n, in.world_pos, in.uv, mix(vec3<f32>(0.0, 0.0, 1.0), map_sample, 0.55));
+    let n = perturb_normal(geom_n, in.world_pos, in.uv, mix(vec3<f32>(0.0, 0.0, 1.0), map_sample, 0.55));
     let v = normalize(frame.camera_pos.xyz - in.world_pos);
     let l = normalize(-frame.light_dir.xyz);
 
@@ -227,18 +281,19 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
         // 2D Unlit Sprite
         final_rgb = albedo.rgb;
     } else if (surface_mode > 2.5) {
-        // Stylized Animated Water with Fresnel Sky Reflection + Sun Glint + Shoreline Foam
+        // Stylized Animated Water with Physical Sky IBL Reflection + Sun Glint + Shoreline Foam
         let t = frame.sky_params.w;
         let wave_x = cos(in.world_pos.x * 1.8 + t * 2.1) * 0.08 + sin(in.world_pos.z * 2.4 - t * 1.7) * 0.06;
         let wave_z = sin(in.world_pos.z * 1.9 + t * 1.9) * 0.08;
         let wn = normalize(vec3<f32>(wave_x, 1.0, wave_z));
         let fresnel = pow(1.0 - clamp(dot(wn, v), 0.0, 1.0), 3.2);
+        let refl_col = sample_sky_ibl(reflect(-v, wn));
         let h = normalize(l + v);
         let glint = pow(max(dot(wn, h), 0.0), 96.0) * 2.6;
         let deep = vec3<f32>(0.04, 0.24, 0.38);
         let shallow = vec3<f32>(0.10, 0.56, 0.68);
         let foam = smoothstep(0.65, 0.92, sin(in.world_pos.x * 3.0 + t) * cos(in.world_pos.z * 3.0 - t * 0.8) * 0.5 + 0.5) * 0.22;
-        final_rgb = mix(mix(deep, shallow, 0.45), frame.fog_params.rgb * 1.1, fresnel * 0.72)
+        final_rgb = mix(mix(deep, shallow, 0.45), refl_col * 1.08, fresnel * 0.78)
             + frame.light_color.rgb * glint
             + vec3<f32>(foam);
         out_alpha = 0.86;
@@ -248,14 +303,19 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
             return vec4<f32>(vec3<f32>(shadow), 1.0);
         }
 
-        let metallic = clamp(obj.material_flags.x, 0.0, 1.0);
-        let roughness = clamp(obj.material_flags.y, 0.05, 1.0);
+        let metallic = clamp(in.material_flags.x, 0.0, 1.0);
+        let roughness = clamp(in.material_flags.y, 0.05, 1.0);
 
-        // Hemisphere GI
+        // Hemispheric Diffuse IBL + Specular Environment Reflection (Schlick Fresnel)
         let hemi = clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
-        let sky_gi = mix(vec3<f32>(0.24, 0.32, 0.46), frame.sky_params.rgb * 0.9 + vec3<f32>(0.16), 0.65);
+        let sky_gi = mix(vec3<f32>(0.24, 0.32, 0.46), frame.sky_params.rgb * 0.95 + vec3<f32>(0.14), 0.68);
         let ground_gi = frame.ambient_color.rgb * 0.75 + vec3<f32>(0.06, 0.07, 0.09);
         let ambient = mix(ground_gi, sky_gi, hemi);
+
+        let f0 = mix(vec3<f32>(0.04), albedo.rgb, metallic);
+        let ndotv = clamp(dot(n, v), 0.0, 1.0);
+        let fresnel_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(1.0 - ndotv, 4.0);
+        let ibl_spec = sample_sky_ibl(reflect(-v, n)) * fresnel_ibl * (1.0 - roughness * 0.78) * 0.55;
 
         // Key Sun Direct Light + Soft Shadow
         let h = normalize(l + v);
@@ -288,9 +348,9 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
 
         // Cool back-fill + fresnel rim + soft ground contact AO
         let rim = pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 3.0) * 0.16 * frame.fog_params.rgb;
-        let ao = clamp(0.76 + 0.24 * clamp(in.world_pos.y * 0.75, 0.0, 1.0), 0.76, 1.0);
+        let ao = clamp(0.72 + 0.28 * clamp(in.world_pos.y * 0.65, 0.0, 1.0), 0.72, 1.0);
 
-        final_rgb = (albedo.rgb * ambient + diffuse) * ao + specular + point_contrib + rim;
+        final_rgb = (albedo.rgb * ambient + diffuse) * ao + specular + ibl_spec * ao + point_contrib + rim;
 
         // HDR Emissive Glow (triggers real Bloom post-process!)
         if (surface_mode > 1.5 && surface_mode < 2.5) {
@@ -350,7 +410,7 @@ fn fs_particle(in: ParticleOut) -> @location(0) vec4<f32> {
 }
 
 // ============================================================================
-// PASS 1D: Debug Grid, Interactive Gizmos & Colliders
+// PASS 1D: Debug Grid, Interactive Gizmos, Sims Placement Ring & Colliders
 // ============================================================================
 
 struct LineVertexIn {

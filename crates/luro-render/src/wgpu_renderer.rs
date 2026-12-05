@@ -1,13 +1,13 @@
 use crate::mesh::{self, LineVertex, MeshData, Vertex3D};
 use crate::textures;
-use crate::{FrameStats, ViewportCamera};
+use crate::{FrameStats, Frustum, ViewportCamera};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use luro_core::{
     ColliderShape, GlobalTransform, LightComponent, LightKind, LuroWorld, MeshComponent, SceneMode,
     SpriteComponent, StableId,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 use uuid::Uuid;
 use wgpu::util::DeviceExt;
@@ -39,10 +39,27 @@ struct FrameUniforms {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
-struct ObjectUniforms {
+struct InstanceGpuData {
     model: [[f32; 4]; 4],
     base_color: [f32; 4],
     material_flags: [f32; 4],
+}
+
+impl InstanceGpuData {
+    fn layout() -> wgpu::VertexBufferLayout<'static> {
+        wgpu::VertexBufferLayout {
+            array_stride: std::mem::size_of::<InstanceGpuData>() as wgpu::BufferAddress,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &[
+                wgpu::VertexAttribute { offset: 0, shader_location: 4, format: wgpu::VertexFormat::Float32x4 },
+                wgpu::VertexAttribute { offset: 16, shader_location: 5, format: wgpu::VertexFormat::Float32x4 },
+                wgpu::VertexAttribute { offset: 32, shader_location: 6, format: wgpu::VertexFormat::Float32x4 },
+                wgpu::VertexAttribute { offset: 48, shader_location: 7, format: wgpu::VertexFormat::Float32x4 },
+                wgpu::VertexAttribute { offset: 64, shader_location: 8, format: wgpu::VertexFormat::Float32x4 },
+                wgpu::VertexAttribute { offset: 80, shader_location: 9, format: wgpu::VertexFormat::Float32x4 },
+            ],
+        }
+    }
 }
 
 #[repr(C)]
@@ -87,16 +104,12 @@ struct GpuMesh {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     index_count: u32,
+    bounding_radius: f32,
 }
 
 struct GpuMaterialTextures {
     _albedo_tex: wgpu::Texture,
     _normal_tex: wgpu::Texture,
-    bind_group: wgpu::BindGroup,
-}
-
-struct ObjectUniformSlot {
-    buffer: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
 }
 
@@ -125,6 +138,8 @@ pub struct RenderOverlayOptions {
     pub debug_mode: RenderDebugMode,
     pub active_gizmo_axis: GizmoAxis,
     pub selected_entity: Option<Uuid>,
+    /// Optional Sims-style ground placement ring `(center, radius, yaw_rad, is_clear)`.
+    pub free_drag_ring: Option<(Vec3, f32, f32, bool)>,
     pub clear_color: [f64; 4],
 }
 
@@ -139,6 +154,7 @@ impl Default for RenderOverlayOptions {
             debug_mode: RenderDebugMode::LitPbr,
             active_gizmo_axis: GizmoAxis::None,
             selected_entity: None,
+            free_drag_ring: None,
             clear_color: [0.08, 0.10, 0.14, 1.0],
         }
     }
@@ -162,7 +178,6 @@ pub struct WgpuSceneRenderer {
     shadow_frame_bind_group: wgpu::BindGroup,
     _shadow_tex: wgpu::Texture,
     shadow_view: wgpu::TextureView,
-    object_bind_group_layout: wgpu::BindGroupLayout,
     texture_bind_group_layout: wgpu::BindGroupLayout,
     post_bind_group_layout: wgpu::BindGroupLayout,
     repeat_sampler: wgpu::Sampler,
@@ -170,7 +185,8 @@ pub struct WgpuSceneRenderer {
     default_mat: GpuMaterialTextures,
     materials: HashMap<String, GpuMaterialTextures>,
     meshes: HashMap<String, GpuMesh>,
-    object_pool: Vec<ObjectUniformSlot>,
+    shadow_instance_buffer: Option<(usize, wgpu::Buffer)>,
+    main_instance_buffer: Option<(usize, wgpu::Buffer)>,
     line_buffer: Option<(usize, wgpu::Buffer)>,
     particle_buffer: Option<(usize, wgpu::Buffer)>,
     depth_texture: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
@@ -241,20 +257,6 @@ impl WgpuSceneRenderer {
                     count: None,
                 },
             ],
-        });
-
-        let object_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("luro_object_bgl"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
-                },
-                count: None,
-            }],
         });
 
         let texture_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -337,7 +339,7 @@ impl WgpuSceneRenderer {
         });
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("luro_shadow_layout"),
-            bind_group_layouts: &[&shadow_frame_bgl, &object_bgl],
+            bind_group_layouts: &[&shadow_frame_bgl],
             push_constant_ranges: &[],
         });
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -346,7 +348,7 @@ impl WgpuSceneRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_shadow"),
-                buffers: &[Vertex3D::layout()],
+                buffers: &[Vertex3D::layout(), InstanceGpuData::layout()],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: None,
@@ -409,10 +411,10 @@ impl WgpuSceneRenderer {
             cache: None,
         });
 
-        // Pass 1B: Mesh PBR HDR Pipeline
+        // Pass 1B: Instanced Mesh PBR HDR Pipeline
         let mesh_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("luro_mesh_layout"),
-            bind_group_layouts: &[&frame_bgl, &object_bgl, &texture_bgl],
+            bind_group_layouts: &[&frame_bgl, &texture_bgl],
             push_constant_ranges: &[],
         });
         let mesh_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -421,7 +423,7 @@ impl WgpuSceneRenderer {
             vertex: wgpu::VertexState {
                 module: &shader,
                 entry_point: Some("vs_mesh"),
-                buffers: &[Vertex3D::layout()],
+                buffers: &[Vertex3D::layout(), InstanceGpuData::layout()],
                 compilation_options: wgpu::PipelineCompilationOptions::default(),
             },
             fragment: Some(wgpu::FragmentState {
@@ -647,7 +649,6 @@ impl WgpuSceneRenderer {
             shadow_frame_bind_group,
             _shadow_tex: shadow_tex,
             shadow_view,
-            object_bind_group_layout: object_bgl,
             texture_bind_group_layout: texture_bgl,
             post_bind_group_layout: post_bgl,
             repeat_sampler,
@@ -655,7 +656,8 @@ impl WgpuSceneRenderer {
             default_mat,
             materials: HashMap::new(),
             meshes: HashMap::new(),
-            object_pool: Vec::new(),
+            shadow_instance_buffer: None,
+            main_instance_buffer: None,
             line_buffer: None,
             particle_buffer: None,
             depth_texture: None,
@@ -743,6 +745,11 @@ impl WgpuSceneRenderer {
     }
 
     pub fn upload_mesh(&mut self, device: &wgpu::Device, uri: impl Into<String>, data: &MeshData) {
+        let bounding_radius = data
+            .vertices
+            .iter()
+            .map(|v| Vec3::from_array(v.position).length())
+            .fold(0.8_f32, f32::max);
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("luro_mesh_vb"),
             contents: bytemuck::cast_slice(&data.vertices),
@@ -759,27 +766,38 @@ impl WgpuSceneRenderer {
                 vertex_buffer,
                 index_buffer,
                 index_count: data.indices.len() as u32,
+                bounding_radius,
             },
         );
     }
 
-    fn ensure_object_pool(&mut self, device: &wgpu::Device, required: usize) {
-        while self.object_pool.len() < required {
-            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("luro_obj_pool_u"),
-                size: std::mem::size_of::<ObjectUniforms>() as u64,
-                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+    fn upload_instance_buffer(
+        slot: &mut Option<(usize, wgpu::Buffer)>,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        data: &[InstanceGpuData],
+        label: &str,
+    ) {
+        if data.is_empty() {
+            return;
+        }
+        let needed = data.len();
+        let recreate = match slot {
+            Some((cap, _)) => *cap < needed,
+            None => true,
+        };
+        if recreate {
+            let cap = needed.next_power_of_two().max(64);
+            let buf = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size: (cap * std::mem::size_of::<InstanceGpuData>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("luro_obj_pool_bg"),
-                layout: &self.object_bind_group_layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: buffer.as_entire_binding(),
-                }],
-            });
-            self.object_pool.push(ObjectUniformSlot { buffer, bind_group });
+            *slot = Some((cap, buf));
+        }
+        if let Some((_, buf)) = slot {
+            queue.write_buffer(buf, 0, bytemuck::cast_slice(data));
         }
     }
 
@@ -1021,8 +1039,14 @@ impl WgpuSceneRenderer {
             mesh_uri: String,
             mat_key: String,
             cast_shadows: bool,
-            uniform: ObjectUniforms,
+            is_water: bool,
+            world_pos: Vec3,
+            max_scale: f32,
+            instance: InstanceGpuData,
         }
+
+        let view_proj = camera.view_projection_for_mode(world.mode);
+        let frustum = Frustum::from_view_proj(view_proj);
 
         let mut items = Vec::with_capacity(world.entity_count());
         let mut selected_pos: Option<Vec3> = None;
@@ -1031,7 +1055,8 @@ impl WgpuSceneRenderer {
         let mut particle_anchors: Vec<(Vec3, [f32; 4])> = Vec::new();
 
         for (entity, (stable, global)) in world.ecs.query::<(&StableId, &GlobalTransform)>().iter() {
-            let (_s, _r, world_pos) = global.0.to_scale_rotation_translation();
+            let (scale, _r, world_pos) = global.0.to_scale_rotation_translation();
+            let max_scale = scale.x.abs().max(scale.y.abs()).max(scale.z.abs()).max(0.1);
             let is_selected = overlay.selected_entity == Some(stable.0);
             if is_selected {
                 selected_pos = Some(world_pos);
@@ -1063,7 +1088,8 @@ impl WgpuSceneRenderer {
                     particle_anchors.push((world_pos, [1.0, 0.32, 0.22, 0.85]));
                 }
 
-                let surface_mode = if mesh_comp.mesh_uri == "builtin://water" {
+                let is_water = mesh_comp.mesh_uri == "builtin://water";
+                let surface_mode = if is_water {
                     3.0
                 } else if mesh_comp.mesh_uri == "builtin://crystal"
                     || (mesh_comp.metallic > 0.75 && mesh_comp.roughness < 0.25)
@@ -1083,7 +1109,10 @@ impl WgpuSceneRenderer {
                     mesh_uri: mesh_comp.mesh_uri.clone(),
                     mat_key,
                     cast_shadows: mesh_comp.cast_shadows && surface_mode < 2.5,
-                    uniform: ObjectUniforms {
+                    is_water,
+                    world_pos,
+                    max_scale,
+                    instance: InstanceGpuData {
                         model: global.0.to_cols_array_2d(),
                         base_color: mesh_comp.base_color,
                         material_flags: [
@@ -1111,7 +1140,10 @@ impl WgpuSceneRenderer {
                     mesh_uri: "builtin://quad2d".to_string(),
                     mat_key: sprite.texture_path.clone(),
                     cast_shadows: false,
-                    uniform: ObjectUniforms {
+                    is_water: false,
+                    world_pos,
+                    max_scale,
+                    instance: InstanceGpuData {
                         model: model.to_cols_array_2d(),
                         base_color: sprite.color,
                         material_flags: [0.0, 1.0, if is_selected { 1.0 } else { 0.0 }, 1.0],
@@ -1132,7 +1164,7 @@ impl WgpuSceneRenderer {
         };
 
         let frame_uniforms = FrameUniforms {
-            view_proj: camera.view_projection_for_mode(world.mode).to_cols_array_2d(),
+            view_proj: view_proj.to_cols_array_2d(),
             light_view_proj: light_view_proj.to_cols_array_2d(),
             camera_pos: [camera.position.x, camera.position.y, camera.position.z, 1.0],
             light_dir: [light_dir.x, light_dir.y, light_dir.z, 0.0],
@@ -1157,10 +1189,81 @@ impl WgpuSceneRenderer {
             self.ensure_image_loaded(device, queue, &path);
         }
 
-        self.ensure_object_pool(device, items.len());
-        for (idx, item) in items.iter().enumerate() {
-            queue.write_buffer(&self.object_pool[idx].buffer, 0, bytemuck::bytes_of(&item.uniform));
+        // Frustum Culling + Automatic GPU Instancing batching by (Mesh, Material)!
+        let mut shadow_groups: BTreeMap<String, Vec<InstanceGpuData>> = BTreeMap::new();
+        let mut main_groups: BTreeMap<(bool, String, String), Vec<InstanceGpuData>> = BTreeMap::new();
+        let mut rendered_entities = 0usize;
+        let mut culled_entities = 0usize;
+
+        for item in &items {
+            let resolved_mesh_key = if self.meshes.contains_key(item.mesh_uri.as_str()) {
+                item.mesh_uri.as_str()
+            } else {
+                "builtin://cube"
+            };
+            let mesh_radius = self
+                .meshes
+                .get(resolved_mesh_key)
+                .map(|m| m.bounding_radius)
+                .unwrap_or(1.5);
+
+            // Keep off-screen shadow casters inside the shadow frustum so shadows never pop out
+            if item.cast_shadows {
+                shadow_groups
+                    .entry(resolved_mesh_key.to_string())
+                    .or_default()
+                    .push(item.instance);
+            }
+
+            // Frustum cull main-pass objects (always keep giant terrain/plane meshes visible)
+            let is_huge_ground = resolved_mesh_key == "procedural://terrain"
+                || resolved_mesh_key == "builtin://plane"
+                || item.max_scale > 12.0;
+            let bound_r = (mesh_radius * item.max_scale).max(1.2) + 0.5;
+            if !is_huge_ground && world.mode == SceneMode::D3 && !frustum.intersects_sphere(item.world_pos, bound_r) {
+                culled_entities += 1;
+                continue;
+            }
+
+            rendered_entities += 1;
+            main_groups
+                .entry((item.is_water, resolved_mesh_key.to_string(), item.mat_key.clone()))
+                .or_default()
+                .push(item.instance);
         }
+
+        let mut shadow_instances: Vec<InstanceGpuData> = Vec::new();
+        let mut shadow_batches: Vec<(String, u32, u32)> = Vec::new();
+        for (mesh_key, group) in shadow_groups {
+            let start = shadow_instances.len() as u32;
+            shadow_instances.extend(group);
+            let end = shadow_instances.len() as u32;
+            shadow_batches.push((mesh_key, start, end));
+        }
+
+        let mut main_instances: Vec<InstanceGpuData> = Vec::new();
+        let mut main_batches: Vec<(String, String, u32, u32)> = Vec::new();
+        for ((_is_water, mesh_key, mat_key), group) in main_groups {
+            let start = main_instances.len() as u32;
+            main_instances.extend(group);
+            let end = main_instances.len() as u32;
+            main_batches.push((mesh_key, mat_key, start, end));
+        }
+
+        Self::upload_instance_buffer(
+            &mut self.shadow_instance_buffer,
+            device,
+            queue,
+            &shadow_instances,
+            "luro_shadow_instances",
+        );
+        Self::upload_instance_buffer(
+            &mut self.main_instance_buffer,
+            device,
+            queue,
+            &main_instances,
+            "luro_main_instances",
+        );
 
         // Build animated 3D billboarded particles (fireflies / crystal energy motes)
         let mut particle_verts = Vec::new();
@@ -1201,10 +1304,13 @@ impl WgpuSceneRenderer {
             }
         }
 
-        // Debug lines (Grid + Interactive Gizmo + Colliders)
+        // Debug lines (Grid + Interactive Gizmo + Sims Placement Ring + Colliders)
         let mut line_verts = Vec::new();
         if overlay.show_grid {
             push_grid_lines(&mut line_verts, world.mode);
+        }
+        if let Some((ring_pos, ring_radius, yaw_rad, is_clear)) = overlay.free_drag_ring {
+            push_sims_placement_ring(&mut line_verts, ring_pos, ring_radius, yaw_rad, is_clear);
         }
         if let Some(pos) = selected_pos {
             push_axis_gizmo(&mut line_verts, pos, 2.0, overlay.active_gizmo_axis);
@@ -1238,37 +1344,37 @@ impl WgpuSceneRenderer {
         });
 
         let mut draw_calls = 0usize;
+        let mut triangles = 0usize;
 
-        // --- PASS 0: 2048x2048 Directional Shadow Map ---
-        if overlay.enable_shadows && world.mode == SceneMode::D3 {
-            let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("luro_shadow_pass"),
-                color_attachments: &[],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.shadow_view,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.0),
-                        store: wgpu::StoreOp::Store,
+        // --- PASS 0: Instanced 2048x2048 Directional Shadow Map ---
+        if overlay.enable_shadows && world.mode == SceneMode::D3 && !shadow_batches.is_empty() {
+            if let Some((_, shadow_inst_buf)) = &self.shadow_instance_buffer {
+                let mut spass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("luro_shadow_pass"),
+                    color_attachments: &[],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &self.shadow_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(1.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
                     }),
-                    stencil_ops: None,
-                }),
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-            spass.set_pipeline(&self.shadow_pipeline);
-            spass.set_bind_group(0, &self.shadow_frame_bind_group, &[]);
-            for (idx, item) in items.iter().enumerate() {
-                if !item.cast_shadows {
-                    continue;
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                });
+                spass.set_pipeline(&self.shadow_pipeline);
+                spass.set_bind_group(0, &self.shadow_frame_bind_group, &[]);
+                spass.set_vertex_buffer(1, shadow_inst_buf.slice(..));
+                for (mesh_key, start, end) in &shadow_batches {
+                    let Some(mesh) = self.meshes.get(mesh_key.as_str()) else {
+                        continue;
+                    };
+                    spass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                    spass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    spass.draw_indexed(0..mesh.index_count, 0, *start..*end);
+                    draw_calls += 1;
                 }
-                let Some(mesh) = self.meshes.get(item.mesh_uri.as_str()).or_else(|| self.meshes.get("builtin://cube")) else {
-                    continue;
-                };
-                spass.set_bind_group(1, &self.object_pool[idx].bind_group, &[]);
-                spass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                spass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                spass.draw_indexed(0..mesh.index_count, 0, 0..1);
-                draw_calls += 1;
             }
         }
 
@@ -1310,25 +1416,29 @@ impl WgpuSceneRenderer {
             rpass.draw(0..3, 0..1);
             draw_calls += 1;
 
-            // 1B. Lit PBR Meshes + Water + Sprites
-            rpass.set_pipeline(&self.mesh_pipeline);
-            rpass.set_bind_group(0, &self.frame_bind_group, &[]);
-            for (idx, item) in items.iter().enumerate() {
-                let Some(mesh) = self.meshes.get(item.mesh_uri.as_str()).or_else(|| self.meshes.get("builtin://cube")) else {
-                    continue;
-                };
-                let mat_bg = self
-                    .materials
-                    .get(item.mat_key.as_str())
-                    .map(|m| &m.bind_group)
-                    .unwrap_or(&self.default_mat.bind_group);
+            // 1B. Instanced Lit PBR Meshes + Water + Sprites (1 draw call per Mesh+Material batch!)
+            if let Some((_, main_inst_buf)) = &self.main_instance_buffer {
+                rpass.set_pipeline(&self.mesh_pipeline);
+                rpass.set_bind_group(0, &self.frame_bind_group, &[]);
+                rpass.set_vertex_buffer(1, main_inst_buf.slice(..));
+                for (mesh_key, mat_key, start, end) in &main_batches {
+                    let Some(mesh) = self.meshes.get(mesh_key.as_str()) else {
+                        continue;
+                    };
+                    let mat_bg = self
+                        .materials
+                        .get(mat_key.as_str())
+                        .map(|m| &m.bind_group)
+                        .unwrap_or(&self.default_mat.bind_group);
 
-                rpass.set_bind_group(1, &self.object_pool[idx].bind_group, &[]);
-                rpass.set_bind_group(2, mat_bg, &[]);
-                rpass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
-                rpass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-                rpass.draw_indexed(0..mesh.index_count, 0, 0..1);
-                draw_calls += 1;
+                    rpass.set_bind_group(1, mat_bg, &[]);
+                    rpass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                    rpass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..mesh.index_count, 0, *start..*end);
+                    let count = (*end - *start) as usize;
+                    triangles += (mesh.index_count as usize / 3) * count;
+                    draw_calls += 1;
+                }
             }
 
             // 1C. Additive 3D Particles VFX
@@ -1420,8 +1530,11 @@ impl WgpuSceneRenderer {
         queue.submit(Some(encoder.finish()));
 
         FrameStats {
-            rendered_entities: items.len(),
+            rendered_entities,
+            culled_entities,
+            instanced_batches: main_batches.len(),
             draw_calls,
+            triangles,
         }
     }
 }
@@ -1504,6 +1617,43 @@ fn push_axis_gizmo(out: &mut Vec<LineVertex>, origin: Vec3, len: f32, active: Gi
     push_line(out, origin + Vec3::Y * len, origin + Vec3::new(-tip * 0.6, len - tip, 0.0), col_y);
     push_line(out, origin + Vec3::Z * len, origin + Vec3::new(0.0, tip * 0.6, len - tip), col_z);
     push_line(out, origin + Vec3::Z * len, origin + Vec3::new(0.0, -tip * 0.6, len - tip), col_z);
+}
+
+/// Draws a glowing Sims-style ground placement footprint ring & forward facing arrow under
+/// an object being dragged freely across the world.
+fn push_sims_placement_ring(
+    out: &mut Vec<LineVertex>,
+    center: Vec3,
+    radius: f32,
+    yaw_rad: f32,
+    is_clear: bool,
+) {
+    let col = if is_clear {
+        [0.20, 0.96, 0.56, 0.95] // Sims placement green
+    } else {
+        [1.0, 0.34, 0.22, 0.95] // Overlap warning red/orange
+    };
+    let r = radius.clamp(0.55, 6.0);
+    let y = center.y + 0.08;
+    let segs = 32;
+    for ring_scale in [1.0_f32, 0.88_f32] {
+        let rr = r * ring_scale;
+        for i in 0..segs {
+            let a0 = (i as f32 / segs as f32) * std::f32::consts::TAU;
+            let a1 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+            let p0 = Vec3::new(center.x + a0.cos() * rr, y, center.z + a0.sin() * rr);
+            let p1 = Vec3::new(center.x + a1.cos() * rr, y, center.z + a1.sin() * rr);
+            push_line(out, p0, p1, col);
+        }
+    }
+    // Forward direction arrow (Sims facing chevron)
+    let fwd = Vec3::new(yaw_rad.sin(), 0.0, yaw_rad.cos());
+    let right = Vec3::new(fwd.z, 0.0, -fwd.x);
+    let tip = Vec3::new(center.x, y, center.z) + fwd * (r + 0.55);
+    let base_l = Vec3::new(center.x, y, center.z) + fwd * r + right * 0.28;
+    let base_r = Vec3::new(center.x, y, center.z) + fwd * r - right * 0.28;
+    push_line(out, base_l, tip, col);
+    push_line(out, base_r, tip, col);
 }
 
 fn push_collider_wireframes(out: &mut Vec<LineVertex>, world: &LuroWorld) {

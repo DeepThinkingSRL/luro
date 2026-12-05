@@ -19,7 +19,7 @@ use luro_ai::{
 };
 use luro_audio::{AudioEngine, ProceduralSfxPreset};
 use luro_core::{
-    AiBudgetMode, ColliderShape, EntityBlueprint, LightComponent, LightKind, LuroWorld,
+    AiBudgetMode, ColliderShape, EntityBlueprint, Hierarchy, LightComponent, LightKind, LuroWorld,
     MeshComponent, Name, PrefabDocument, PrefabOverride, RigidBodyKind, SceneDocument, SceneMode,
     ScriptAttachment, ScriptList, SpriteComponent, Tag, Transform3D, UiAnchor, UiCanvas, UiWidget,
     UiWidgetKind,
@@ -38,7 +38,7 @@ use luro_runtime::{pack_scene_to_lpak, LuroRuntime};
 use luro_scripting::{SandboxPolicy, ScriptHost};
 use luro_stdlib::{procedural, CapabilityMode, StdlibRuntimeState};
 use luro_vault::{AssetKind, AssetManifest, AssetOrigin, VaultIndex, VaultQuery};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
@@ -126,6 +126,15 @@ enum DragAssetPayload {
         name: String,
         path: String,
     },
+}
+
+struct FreeDragState {
+    entity_uuid: uuid::Uuid,
+    start_transform: Transform3D,
+    grab_offset_xz: Vec3,
+    height_above_terrain: f32,
+    footprint_radius: f32,
+    is_clear: bool,
 }
 
 struct LiveAiSession {
@@ -243,13 +252,22 @@ struct LuroEditorApp {
     mobile_touch_preview: bool,
     fly_speed: f32,
 
-    // Interactive Gizmo & Terrain Sculptor state
+    // Interactive Gizmo, Sims-Style Free Drag & Terrain Sculptor state
     active_gizmo_axis: GizmoAxis,
     gizmo_drag_start_transform: Option<Transform3D>,
+    free_drag: Option<FreeDragState>,
+    sims_grid_snap: bool,
+    sims_snap_step: f32,
     sculpt_mode: bool,
     sculpt_brush: TerrainBrush,
     sculpt_radius: f32,
     sculpt_strength: f32,
+
+    // Collapsible Hierarchy Tree & Reparenting state
+    collapsed_entities: HashSet<uuid::Uuid>,
+    collapsed_categories: HashSet<&'static str>,
+    hierarchy_group_by_category: bool,
+    dragging_hierarchy_entity: Option<uuid::Uuid>,
 
     // Editor UI state
     scene_path: String,
@@ -429,10 +447,17 @@ impl LuroEditorApp {
             fly_speed: 14.0,
             active_gizmo_axis: GizmoAxis::None,
             gizmo_drag_start_transform: None,
+            free_drag: None,
+            sims_grid_snap: false,
+            sims_snap_step: 0.5,
             sculpt_mode: false,
             sculpt_brush: TerrainBrush::Raise,
             sculpt_radius: 5.5,
             sculpt_strength: 0.14,
+            collapsed_entities: HashSet::new(),
+            collapsed_categories: HashSet::new(),
+            hierarchy_group_by_category: true,
+            dragging_hierarchy_entity: None,
             scene_path,
             import_glb_path: "assets/models/custom.glb".into(),
             hierarchy_filter: String::new(),
@@ -1222,6 +1247,8 @@ impl LuroEditorApp {
                     }
 
                     ui.separator();
+                    ui.checkbox(&mut self.sims_grid_snap, "🧲 Snap Sims")
+                        .on_hover_text("Ajuste a cuadrícula estilo The Sims al arrastrar libremente (Shift = snap temporal, Alt = libre, Q/E o ,/. = rotar 45°)");
                     ui.checkbox(&mut self.enable_shadows, "Sombras");
                     ui.checkbox(&mut self.enable_bloom, "Bloom");
                     ui.checkbox(&mut self.show_grid, "Grid");
@@ -1302,6 +1329,22 @@ impl LuroEditorApp {
         }
 
         self.ensure_viewport_target(rs, px_w, px_h);
+        let free_drag_ring = self.free_drag.as_ref().and_then(|fd| {
+            let e = self.world.entity_by_uuid(fd.entity_uuid)?;
+            let t = *self.world.ecs.get::<&Transform3D>(e).ok()?;
+            let ground_y = if self.world.mode == SceneMode::D3 {
+                self.terrain.sample_height(t.position.x, t.position.z)
+            } else {
+                t.position.y
+            };
+            let (yaw, _, _) = t.rotation.to_euler(EulerRot::YXZ);
+            Some((
+                Vec3::new(t.position.x, ground_y, t.position.z),
+                fd.footprint_radius,
+                yaw,
+                fd.is_clear,
+            ))
+        });
         if let Some(target) = &self.viewport_target {
             self.last_stats = self.renderer.render_to_view(
                 &rs.device,
@@ -1312,7 +1355,7 @@ impl LuroEditorApp {
                 &self.world,
                 &self.camera,
                 RenderOverlayOptions {
-                    show_grid: self.show_grid,
+                    show_grid: self.show_grid || self.free_drag.is_some(),
                     show_colliders: self.show_colliders,
                     enable_shadows: self.enable_shadows,
                     enable_bloom: self.enable_bloom,
@@ -1324,6 +1367,7 @@ impl LuroEditorApp {
                     } else {
                         None
                     },
+                    free_drag_ring,
                     clear_color: [0.08, 0.10, 0.15, 1.0],
                 },
             );
@@ -1386,23 +1430,145 @@ impl LuroEditorApp {
                         }
                     }
                 } else {
-                    if response.drag_started_by(egui::PointerButton::Primary) {
-                        if let (Some(sel), Some(pos)) = (self.session.selected_entity, response.interact_pointer_pos()) {
-                            if let Some(e) = self.world.entity_by_uuid(sel) {
-                                if let Ok(t) = self.world.ecs.get::<&Transform3D>(e) {
-                                    let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
-                                    let ny = (pos.y - rect.min.y) / rect.height().max(1.0);
-                                    let (ro, rd) = self.camera.screen_to_ray(nx, ny, self.world.mode);
-                                    let axis = self.camera.pick_gizmo_axis(ro, rd, t.position, 2.0);
-                                    self.active_gizmo_axis = axis;
-                                    if axis != GizmoAxis::None {
-                                        self.gizmo_drag_start_transform = Some(*t);
+                    if response.drag_started_by(egui::PointerButton::Primary) && self.dragging_asset.is_none() {
+                        if let Some(pos) = response.interact_pointer_pos() {
+                            let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
+                            let ny = (pos.y - rect.min.y) / rect.height().max(1.0);
+                            let (ro, rd) = self.camera.screen_to_ray(nx, ny, self.world.mode);
+
+                            // 1. Check XYZ Gizmo arrows first (for vertical Y lift / single-axis / Rotate / Scale)
+                            let mut hit_axis = GizmoAxis::None;
+                            if let Some(sel) = self.session.selected_entity {
+                                if let Some(e) = self.world.entity_by_uuid(sel) {
+                                    if let Ok(t) = self.world.ecs.get::<&Transform3D>(e) {
+                                        let axis = self.camera.pick_gizmo_axis(ro, rd, t.position, 2.0);
+                                        if axis != GizmoAxis::None {
+                                            hit_axis = axis;
+                                            self.active_gizmo_axis = axis;
+                                            self.gizmo_drag_start_transform = Some(*t);
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 2. Otherwise: The Sims-style Free Ground-Plane Drag!
+                            // Grab any entity body directly with the mouse and slide it freely across the terrain!
+                            if hit_axis == GizmoAxis::None {
+                                if let Some(picked) = self.world.pick_entity_ray(ro, rd) {
+                                    if !self.is_ground_or_terrain(picked) {
+                                        self.session.selected_entity = Some(picked);
+                                        if let Some(e) = self.world.entity_by_uuid(picked) {
+                                            if let Ok(t) = self.world.ecs.get::<&Transform3D>(e) {
+                                                let t_copy = *t;
+                                                let footprint_radius = self.estimate_entity_footprint(picked);
+                                                let (grab_offset_xz, height_above_terrain) = match self.world.mode {
+                                                    SceneMode::D3 => {
+                                                        let ground_at_obj = self.terrain.sample_height(t_copy.position.x, t_copy.position.z);
+                                                        let hit = self
+                                                            .camera
+                                                            .ray_terrain_hit(ro, rd, |x, z| self.terrain.sample_height(x, z))
+                                                            .unwrap_or(Vec3::new(t_copy.position.x, ground_at_obj, t_copy.position.z));
+                                                        (
+                                                            Vec3::new(t_copy.position.x - hit.x, 0.0, t_copy.position.z - hit.z),
+                                                            t_copy.position.y - ground_at_obj,
+                                                        )
+                                                    }
+                                                    SceneMode::D2 => {
+                                                        (Vec3::new(t_copy.position.x - ro.x, t_copy.position.y - ro.y, 0.0), 0.0)
+                                                    }
+                                                };
+                                                let is_clear = self.check_placement_clear(picked, t_copy.position, footprint_radius);
+                                                self.free_drag = Some(FreeDragState {
+                                                    entity_uuid: picked,
+                                                    start_transform: t_copy,
+                                                    grab_offset_xz,
+                                                    height_above_terrain,
+                                                    footprint_radius,
+                                                    is_clear,
+                                                });
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
 
+                    // Active Sims-Style Free Ground-Plane Dragging!
+                    if response.dragged_by(egui::PointerButton::Primary) && self.free_drag.is_some() {
+                        if let Some(pos) = response.interact_pointer_pos() {
+                            let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
+                            let ny = (pos.y - rect.min.y) / rect.height().max(1.0);
+                            let (ro, rd) = self.camera.screen_to_ray(nx, ny, self.world.mode);
+
+                            let (shift_down, alt_down, rot_left, rot_right) = ui.input(|i| {
+                                (
+                                    i.modifiers.shift,
+                                    i.modifiers.alt,
+                                    i.key_pressed(egui::Key::Comma) || i.key_pressed(egui::Key::Q),
+                                    i.key_pressed(egui::Key::Period)
+                                        || i.key_pressed(egui::Key::E)
+                                        || i.key_pressed(egui::Key::R),
+                                )
+                            });
+                            let use_snap = (self.sims_grid_snap && !alt_down) || (!self.sims_grid_snap && shift_down);
+                            let snap_step = self.sims_snap_step.max(0.25);
+
+                            let (entity_uuid, grab_off, height_off, footprint_r) = {
+                                let fd = self.free_drag.as_ref().unwrap();
+                                (fd.entity_uuid, fd.grab_offset_xz, fd.height_above_terrain, fd.footprint_radius)
+                            };
+
+                            let mut updated_pos = None;
+                            if let Some(e) = self.world.entity_by_uuid(entity_uuid) {
+                                if let Ok(mut t) = self.world.ecs.get::<&mut Transform3D>(e) {
+                                    match self.world.mode {
+                                        SceneMode::D3 => {
+                                            if let Some(hit) = self
+                                                .camera
+                                                .ray_terrain_hit(ro, rd, |x, z| self.terrain.sample_height(x, z))
+                                            {
+                                                let mut tx = (hit.x + grab_off.x).clamp(-22.5, 22.5);
+                                                let mut tz = (hit.z + grab_off.z).clamp(-22.5, 22.5);
+                                                if use_snap {
+                                                    tx = (tx / snap_step).round() * snap_step;
+                                                    tz = (tz / snap_step).round() * snap_step;
+                                                }
+                                                let ground_y = self.terrain.sample_height(tx, tz);
+                                                t.position = Vec3::new(tx, ground_y + height_off, tz);
+                                            }
+                                        }
+                                        SceneMode::D2 => {
+                                            let mut tx = ro.x + grab_off.x;
+                                            let mut ty = ro.y + grab_off.y;
+                                            if use_snap {
+                                                tx = (tx / snap_step).round() * snap_step;
+                                                ty = (ty / snap_step).round() * snap_step;
+                                            }
+                                            t.position.x = tx;
+                                            t.position.y = ty;
+                                        }
+                                    }
+                                    if rot_left {
+                                        t.rotation = (Quat::from_rotation_y(-45.0_f32.to_radians()) * t.rotation).normalize();
+                                    }
+                                    if rot_right {
+                                        t.rotation = (Quat::from_rotation_y(45.0_f32.to_radians()) * t.rotation).normalize();
+                                    }
+                                    updated_pos = Some(t.position);
+                                }
+                                self.world.propagate_transforms();
+                            }
+                            if let Some(new_p) = updated_pos {
+                                let clear = self.check_placement_clear(entity_uuid, new_p, footprint_r);
+                                if let Some(fd) = &mut self.free_drag {
+                                    fd.is_clear = clear;
+                                }
+                            }
+                        }
+                    }
+
+                    // Active XYZ Gizmo Axis Dragging (single-axis precision, Y elevation, Rotate, Scale)
                     if response.dragged_by(egui::PointerButton::Primary) && self.active_gizmo_axis != GizmoAxis::None {
                         if let Some(sel) = self.session.selected_entity {
                             if let Some(e) = self.world.entity_by_uuid(sel) {
@@ -1448,6 +1614,20 @@ impl LuroEditorApp {
                     }
 
                     if response.drag_stopped_by(egui::PointerButton::Primary) {
+                        if let Some(fd) = self.free_drag.take() {
+                            if let Some(e) = self.world.entity_by_uuid(fd.entity_uuid) {
+                                if let Ok(after) = self.world.ecs.get::<&Transform3D>(e) {
+                                    if *after != fd.start_transform {
+                                        self.session.undo_stack.push(EditorCommand::SetTransform {
+                                            entity_uuid: fd.entity_uuid,
+                                            before: fd.start_transform,
+                                            after: *after,
+                                        });
+                                        self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.2);
+                                    }
+                                }
+                            }
+                        }
                         if let (Some(sel), Some(before)) = (self.session.selected_entity, self.gizmo_drag_start_transform.take()) {
                             if let Some(e) = self.world.entity_by_uuid(sel) {
                                 if let Ok(after) = self.world.ecs.get::<&Transform3D>(e) {
@@ -1474,15 +1654,26 @@ impl LuroEditorApp {
             }
 
             // Floating Viewport HUD
-            let pill_rect = egui::Rect::from_min_size(rect.min + egui::vec2(10.0, 10.0), egui::vec2(380.0, 25.0));
-            ui.painter().rect_filled(pill_rect, 6.0, egui::Color32::from_rgba_unmultiplied(12, 16, 26, 200));
-            let mode_label = if self.sculpt_mode {
-                "🏔 ESCULPIENDO · Clic Izq: Esculpir · Clic Der: Volar"
+            let pill_rect = egui::Rect::from_min_size(rect.min + egui::vec2(10.0, 10.0), egui::vec2(520.0, 25.0));
+            ui.painter().rect_filled(pill_rect, 6.0, egui::Color32::from_rgba_unmultiplied(12, 16, 26, 208));
+            let mode_label = if let Some(fd) = &self.free_drag {
+                let (pos_str, rot_deg) = self
+                    .world
+                    .entity_by_uuid(fd.entity_uuid)
+                    .and_then(|e| self.world.ecs.get::<&Transform3D>(e).ok().map(|t| {
+                        let (yaw, _, _) = t.rotation.to_euler(EulerRot::YXZ);
+                        (format!("{:.1}, {:.1}, {:.1}", t.position.x, t.position.y, t.position.z), yaw.to_degrees().round())
+                    }))
+                    .unwrap_or_else(|| ("0,0,0".into(), 0.0));
+                let status = if fd.is_clear { "🟢 Libre" } else { "🟠 Superpuesto" };
+                format!("✋ Sims Drag ({pos_str}) · {rot_deg:.0}° · {status} · Q/E o ,/. Rotar 45° · Shift/Alt Snap")
+            } else if self.sculpt_mode {
+                "🏔 ESCULPIENDO · Clic Izq: Esculpir · Clic Der: Volar".into()
             } else {
                 match self.session.play_state {
-                    EditorPlayState::Editing => "EDITOR · RMB+WASD: Volar · Arrastra XYZ: Mover · W/E/R",
-                    EditorPlayState::Playing => "▶ JUGANDO · WASD Mover · Shift Correr · Espacio Saltar",
-                    EditorPlayState::Paused => "⏸ PAUSADO",
+                    EditorPlayState::Editing => "EDITOR · Arrastra objeto libre (Sims) · Flechas XYZ: Eje/Y · RMB+WASD: Volar".into(),
+                    EditorPlayState::Playing => "▶ JUGANDO · WASD Mover · Shift Correr · Espacio Saltar".into(),
+                    EditorPlayState::Paused => "⏸ PAUSADO".into(),
                 }
             };
             ui.painter().text(
@@ -1630,6 +1821,183 @@ impl LuroEditorApp {
         }
     }
 
+    fn is_ground_or_terrain(&self, uuid: uuid::Uuid) -> bool {
+        let Some(e) = self.world.entity_by_uuid(uuid) else { return false };
+        if let Ok(m) = self.world.ecs.get::<&MeshComponent>(e) {
+            if m.mesh_uri == "procedural://terrain" || m.mesh_uri == "builtin://plane" {
+                return true;
+            }
+        }
+        if let Ok(n) = self.world.ecs.get::<&Name>(e) {
+            let l = n.0.to_lowercase();
+            if l.contains("terrain") || l == "ground" || l == "ground2d" {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn estimate_entity_footprint(&self, uuid: uuid::Uuid) -> f32 {
+        let Some(e) = self.world.entity_by_uuid(uuid) else { return 0.9 };
+        if let Ok(col) = self.world.ecs.get::<&ColliderShape>(e) {
+            return match *col {
+                ColliderShape::Box { half_extents } => half_extents[0].max(half_extents[2]).clamp(0.6, 4.5),
+                ColliderShape::Sphere { radius } => radius.clamp(0.6, 4.5),
+                ColliderShape::Capsule { radius, .. } => (radius * 1.4).clamp(0.6, 4.5),
+            };
+        }
+        if let Ok(t) = self.world.ecs.get::<&Transform3D>(e) {
+            let s = t.scale.x.abs().max(t.scale.z.abs());
+            return (s * 0.85).clamp(0.7, 4.0);
+        }
+        0.9
+    }
+
+    fn check_placement_clear(&self, moving_uuid: uuid::Uuid, candidate_pos: Vec3, radius: f32) -> bool {
+        for (entity, (stable, t)) in self.world.ecs.query::<(&luro_core::StableId, &Transform3D)>().iter() {
+            if stable.0 == moving_uuid || self.is_ground_or_terrain(stable.0) {
+                continue;
+            }
+            if let Ok(m) = self.world.ecs.get::<&MeshComponent>(entity) {
+                if m.mesh_uri == "builtin://water" {
+                    continue;
+                }
+            }
+            let other_r = self.estimate_entity_footprint(stable.0);
+            let dx = candidate_pos.x - t.position.x;
+            let dz = candidate_pos.z - t.position.z;
+            let min_dist = (radius + other_r) * 0.72;
+            if dx * dx + dz * dz < min_dist * min_dist {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn reparent_entity(&mut self, child_uuid: uuid::Uuid, new_parent: Option<uuid::Uuid>) {
+        if new_parent == Some(child_uuid) {
+            return;
+        }
+        // Prevent cycles: walk ancestors of `new_parent`
+        if let Some(mut cur) = new_parent {
+            for _ in 0..64 {
+                if cur == child_uuid {
+                    self.toast("⚠ No se puede asignar un hijo como padre de sí mismo");
+                    return;
+                }
+                let next = self
+                    .world
+                    .entity_by_uuid(cur)
+                    .and_then(|e| self.world.ecs.get::<&Hierarchy>(e).ok().and_then(|h| h.parent));
+                if let Some(p) = next {
+                    cur = p;
+                } else {
+                    break;
+                }
+            }
+        }
+
+        let before = self.world.to_scene_document();
+        if let Some(e) = self.world.entity_by_uuid(child_uuid) {
+            if let Ok(mut h) = self.world.ecs.get::<&mut Hierarchy>(e) {
+                h.parent = new_parent;
+            }
+        }
+        self.world.propagate_transforms();
+        let after = self.world.to_scene_document();
+        self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+            label: "Reparent Entity".into(),
+            before,
+            after,
+        });
+        if let Some(pid) = new_parent {
+            self.collapsed_entities.remove(&pid);
+            self.toast("🌲 Entidad anidada como hija (Ctrl+Z disponible)");
+        } else {
+            self.toast("🔼 Entidad movida a la raíz");
+        }
+    }
+
+    fn draw_hierarchy_subtree(
+        &mut self,
+        ui: &mut egui::Ui,
+        uuid: uuid::Uuid,
+        depth: usize,
+        names: &HashMap<uuid::Uuid, String>,
+        children_map: &HashMap<uuid::Uuid, Vec<uuid::Uuid>>,
+        pending_reparent: &mut Option<(uuid::Uuid, Option<uuid::Uuid>)>,
+    ) {
+        let Some(name) = names.get(&uuid) else { return };
+        let kids = children_map.get(&uuid).map(|v| v.as_slice()).unwrap_or(&[]);
+        let has_kids = !kids.is_empty();
+        let is_collapsed = self.collapsed_entities.contains(&uuid);
+        let icon = entity_icon(name);
+        let selected = self.session.selected_entity == Some(uuid);
+
+        let row_resp = ui
+            .horizontal(|ui| {
+                if depth > 0 {
+                    ui.add_space((depth as f32) * 14.0);
+                }
+                if has_kids {
+                    let arrow = if is_collapsed { "▸" } else { "▾" };
+                    if ui.small_button(arrow).clicked() {
+                        if is_collapsed {
+                            self.collapsed_entities.remove(&uuid);
+                        } else {
+                            self.collapsed_entities.insert(uuid);
+                        }
+                    }
+                } else {
+                    ui.add_space(18.0);
+                }
+
+                let label = if has_kids && is_collapsed {
+                    format!("{icon} {name} ({})", kids.len())
+                } else {
+                    format!("{icon} {name}")
+                };
+                let resp = ui.add(
+                    egui::Button::new(label)
+                        .selected(selected)
+                        .frame(selected)
+                        .sense(egui::Sense::click_and_drag()),
+                );
+                if resp.clicked() {
+                    self.session.selected_entity = Some(uuid);
+                }
+                if resp.drag_started() {
+                    self.dragging_hierarchy_entity = Some(uuid);
+                }
+                resp
+            })
+            .inner;
+
+        // Drop target for reparenting inside Hierarchy
+        if let Some(dragged) = self.dragging_hierarchy_entity {
+            if dragged != uuid {
+                if let Some(ptr) = ui.input(|i| i.pointer.hover_pos()) {
+                    if row_resp.rect.contains(ptr) {
+                        ui.painter().rect_stroke(
+                            row_resp.rect,
+                            3.0,
+                            egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(56, 189, 248)),
+                        );
+                        if ui.input(|i| i.pointer.any_released()) {
+                            *pending_reparent = Some((dragged, Some(uuid)));
+                        }
+                    }
+                }
+            }
+        }
+
+        if has_kids && !is_collapsed {
+            for &kid in kids {
+                self.draw_hierarchy_subtree(ui, kid, depth + 1, names, children_map, pending_reparent);
+            }
+        }
+    }
+
     fn ui_hierarchy(&mut self, ui: &mut egui::Ui) {
         let panel_rect = ui.available_rect_before_wrap();
         if self.dragging_asset.is_some() {
@@ -1649,45 +2017,150 @@ impl LuroEditorApp {
                 }
             }
         }
+
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("{:?} · {} entidades", self.world.mode, self.world.entity_count())).color(egui::Color32::from_rgb(56, 189, 248)));
+            ui.label(
+                egui::RichText::new(format!("{:?} · {}", self.world.mode, self.world.entity_count()))
+                    .color(egui::Color32::from_rgb(56, 189, 248)),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let grp_lbl = if self.hierarchy_group_by_category { "📁" } else { "🌳" };
+                if ui
+                    .small_button(grp_lbl)
+                    .on_hover_text("Alternar carpetas colapsables por categoría vs árbol plano")
+                    .clicked()
+                {
+                    self.hierarchy_group_by_category = !self.hierarchy_group_by_category;
+                }
+                if ui.small_button("▸").on_hover_text("Colapsar todo").clicked() {
+                    for cat in HIERARCHY_CATEGORIES {
+                        self.collapsed_categories.insert(cat);
+                    }
+                    for (id, _, _) in self.world.list_entities() {
+                        self.collapsed_entities.insert(id);
+                    }
+                }
+                if ui.small_button("▾").on_hover_text("Expandir todo").clicked() {
+                    self.collapsed_categories.clear();
+                    self.collapsed_entities.clear();
+                }
+            });
         });
         ui.add(egui::TextEdit::singleline(&mut self.hierarchy_filter).hint_text("🔍 Filtrar..."));
-        ui.add_space(4.0);
+        ui.add_space(3.0);
+
+        let mut pending_reparent: Option<(uuid::Uuid, Option<uuid::Uuid>)> = None;
+
+        // Root drop bar while dragging an entity to unparent it cleanly
+        if let Some(dragged) = self.dragging_hierarchy_entity {
+            let (root_rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 22.0), egui::Sense::hover());
+            let hovered = ui.input(|i| i.pointer.hover_pos().map(|p| root_rect.contains(p)).unwrap_or(false));
+            ui.painter().rect_filled(
+                root_rect,
+                4.0,
+                if hovered {
+                    egui::Color32::from_rgb(14, 116, 144)
+                } else {
+                    egui::Color32::from_rgb(26, 36, 52)
+                },
+            );
+            ui.painter().text(
+                root_rect.center(),
+                egui::Align2::CENTER_CENTER,
+                "🔼 Soltar aquí para mover a Raíz",
+                egui::FontId::proportional(11.0),
+                egui::Color32::WHITE,
+            );
+            if hovered && ui.input(|i| i.pointer.any_released()) {
+                pending_reparent = Some((dragged, None));
+            }
+            ui.add_space(3.0);
+        }
 
         let filter = self.hierarchy_filter.to_lowercase();
         let entities = self.world.list_entities();
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            for (uuid, name, parent) in entities {
-                if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
+        let mut names: HashMap<uuid::Uuid, String> = HashMap::with_capacity(entities.len());
+        let mut children_map: HashMap<uuid::Uuid, Vec<uuid::Uuid>> = HashMap::new();
+        let mut roots: Vec<uuid::Uuid> = Vec::new();
+        let all_ids: HashSet<uuid::Uuid> = entities.iter().map(|(id, _, _)| *id).collect();
+
+        for (id, name, parent) in &entities {
+            names.insert(*id, name.clone());
+            if let Some(p) = parent {
+                if all_ids.contains(p) {
+                    children_map.entry(*p).or_default().push(*id);
                     continue;
                 }
-                let icon = if name.contains("Player") || name.contains("Hero") {
-                    "🛡"
-                } else if name.contains("Light") || name.contains("Sun") {
-                    "💡"
-                } else if name.contains("Water") || name.contains("Lagoon") {
-                    "🌊"
-                } else if name.contains("Tree") || name.contains("Pine") {
-                    "🌲"
-                } else if name.contains("Crystal") || name.contains("Coin") || name.contains("Chest") {
-                    "💎"
-                } else if name.contains("Sentinel") || name.contains("Enemy") {
-                    "👾"
-                } else if name.contains("House") || name.contains("Cottage") || name.contains("Tower") || name.contains("Portal") {
-                    "🏰"
-                } else if name.contains("Terrain") || name.contains("Ground") {
-                    "⛰"
-                } else {
-                    "▪"
-                };
-                let indent = if parent.is_some() { "  └ " } else { "" };
-                let selected = self.session.selected_entity == Some(uuid);
-                if ui.selectable_label(selected, format!("{indent}{icon} {name}")).clicked() {
-                    self.session.selected_entity = Some(uuid);
+            }
+            roots.push(*id);
+        }
+
+        let scroll_h = (ui.available_height() - 40.0).max(80.0);
+        egui::ScrollArea::vertical().max_height(scroll_h).show(ui, |ui| {
+            if !filter.is_empty() {
+                for (uuid, name, _) in &entities {
+                    if !name.to_lowercase().contains(&filter) {
+                        continue;
+                    }
+                    let icon = entity_icon(name);
+                    let selected = self.session.selected_entity == Some(*uuid);
+                    if ui.selectable_label(selected, format!("{icon} {name}")).clicked() {
+                        self.session.selected_entity = Some(*uuid);
+                    }
+                }
+            } else if self.hierarchy_group_by_category {
+                let mut grouped: BTreeMap<&'static str, Vec<uuid::Uuid>> = BTreeMap::new();
+                for root_id in &roots {
+                    let name = names.get(root_id).map(|s| s.as_str()).unwrap_or("");
+                    let cat = categorize_entity(name);
+                    grouped.entry(cat).or_default().push(*root_id);
+                }
+                for cat in HIERARCHY_CATEGORIES {
+                    let Some(group_roots) = grouped.get(cat) else { continue };
+                    let is_col = self.collapsed_categories.contains(cat);
+                    let arrow = if is_col { "▸" } else { "▾" };
+                    let header_text = egui::RichText::new(format!("{arrow} {cat} ({})", group_roots.len()))
+                        .strong()
+                        .size(11.5)
+                        .color(egui::Color32::from_rgb(186, 230, 253));
+                    if ui.selectable_label(false, header_text).clicked() {
+                        if is_col {
+                            self.collapsed_categories.remove(cat);
+                        } else {
+                            self.collapsed_categories.insert(cat);
+                        }
+                    }
+                    if !is_col {
+                        for &root_id in group_roots {
+                            self.draw_hierarchy_subtree(
+                                ui,
+                                root_id,
+                                1,
+                                &names,
+                                &children_map,
+                                &mut pending_reparent,
+                            );
+                        }
+                    }
+                }
+            } else {
+                for &root_id in &roots {
+                    self.draw_hierarchy_subtree(
+                        ui,
+                        root_id,
+                        0,
+                        &names,
+                        &children_map,
+                        &mut pending_reparent,
+                    );
                 }
             }
         });
+
+        if let Some((child, new_parent)) = pending_reparent {
+            self.dragging_hierarchy_entity = None;
+            self.reparent_entity(child, new_parent);
+        }
 
         if let Some(sel) = self.session.selected_entity {
             ui.separator();
@@ -2684,7 +3157,16 @@ impl LuroEditorApp {
         ui.columns(2, |cols| {
             cols[0].colored_label(
                 egui::Color32::from_rgb(110, 231, 183),
-                format!("{:.1}ms ({:.0} FPS) | Draws: {} | Entidades: {}", self.frame_ms_smooth, self.fps_smooth, self.last_stats.draw_calls, self.world.entity_count()),
+                format!(
+                    "{:.1}ms ({:.0} FPS) | Draws: {} (Batches: {}) | Visibles: {} · Culled: {} | Tris: {}",
+                    self.frame_ms_smooth,
+                    self.fps_smooth,
+                    self.last_stats.draw_calls,
+                    self.last_stats.instanced_batches,
+                    self.last_stats.rendered_entities,
+                    self.last_stats.culled_entities,
+                    self.last_stats.triangles,
+                ),
             );
             let (rect, _) = cols[0].allocate_exact_size(egui::vec2(cols[0].available_width(), 90.0), egui::Sense::hover());
             let painter = cols[0].painter();
@@ -2819,6 +3301,77 @@ impl LuroEditorApp {
             .size(11.0)
             .color(egui::Color32::from_rgb(148, 163, 184)),
         );
+    }
+}
+
+const HIERARCHY_CATEGORIES: &[&str] = &[
+    "🛡 Personajes",
+    "🏰 Estructuras",
+    "🌲 Entorno y Terreno",
+    "💎 Coleccionables",
+    "👾 Enemigos",
+    "💡 Luces y Cámaras",
+    "📦 Objetos y Props",
+];
+
+fn categorize_entity(name: &str) -> &'static str {
+    let l = name.to_lowercase();
+    if l.contains("player") || l.contains("hero") {
+        "🛡 Personajes"
+    } else if l.contains("house")
+        || l.contains("cottage")
+        || l.contains("tower")
+        || l.contains("portal")
+        || l.contains("arch")
+        || l.contains("spire")
+        || l.contains("gate")
+    {
+        "🏰 Estructuras"
+    } else if l.contains("terrain")
+        || l.contains("ground")
+        || l.contains("tree")
+        || l.contains("pine")
+        || l.contains("rock")
+        || l.contains("boulder")
+        || l.contains("water")
+        || l.contains("lagoon")
+        || l.contains("lava")
+    {
+        "🌲 Entorno y Terreno"
+    } else if l.contains("crystal") || l.contains("coin") || l.contains("chest") || l.contains("orb") || l.contains("energy") {
+        "💎 Coleccionables"
+    } else if l.contains("sentinel") || l.contains("enemy") || l.contains("guard") {
+        "👾 Enemigos"
+    } else if l.contains("light") || l.contains("sun") || l.contains("camera") || l.contains("beacon") {
+        "💡 Luces y Cámaras"
+    } else {
+        "📦 Objetos y Props"
+    }
+}
+
+fn entity_icon(name: &str) -> &'static str {
+    if name.contains("Player") || name.contains("Hero") {
+        "🛡"
+    } else if name.contains("Light") || name.contains("Sun") || name.contains("Beacon") {
+        "💡"
+    } else if name.contains("Camera") {
+        "🎥"
+    } else if name.contains("Water") || name.contains("Lagoon") || name.contains("Lava") {
+        "🌊"
+    } else if name.contains("Tree") || name.contains("Pine") {
+        "🌲"
+    } else if name.contains("Rock") || name.contains("Boulder") {
+        "🪨"
+    } else if name.contains("Crystal") || name.contains("Coin") || name.contains("Chest") {
+        "💎"
+    } else if name.contains("Sentinel") || name.contains("Enemy") {
+        "👾"
+    } else if name.contains("House") || name.contains("Cottage") || name.contains("Tower") || name.contains("Portal") || name.contains("Arch") || name.contains("Spire") {
+        "🏰"
+    } else if name.contains("Terrain") || name.contains("Ground") {
+        "⛰"
+    } else {
+        "▪"
     }
 }
 
@@ -3020,7 +3573,7 @@ impl eframe::App for LuroEditorApp {
                 if i.modifiers.ctrl && i.key_pressed(egui::Key::D) {
                     want_dup = true;
                 }
-                if !i.pointer.secondary_down() {
+                if !i.pointer.secondary_down() && self.free_drag.is_none() {
                     if i.key_pressed(egui::Key::W) {
                         self.sculpt_mode = false;
                         self.session.gizmo_mode = GizmoMode::Translate;
@@ -3084,6 +3637,9 @@ impl eframe::App for LuroEditorApp {
             if !ctx.input(|i| i.pointer.primary_down()) {
                 self.dragging_asset = None;
             }
+        }
+        if self.dragging_hierarchy_entity.is_some() && !ctx.input(|i| i.pointer.primary_down()) {
+            self.dragging_hierarchy_entity = None;
         }
 
         ctx.request_repaint();

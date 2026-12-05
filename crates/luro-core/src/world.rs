@@ -241,10 +241,30 @@ impl LuroWorld {
             if !has_visual {
                 continue;
             }
-            let (scale, _rot, center) = global.0.to_scale_rotation_translation();
+            let (scale, _rot, base_pos) = global.0.to_scale_rotation_translation();
             // Skip giant ground plane unless nothing else is hit closely
             let max_extent = scale.x.max(scale.y).max(scale.z);
-            let radius = (max_extent * 0.65).clamp(0.45, 3.0);
+            let mesh_uri = self
+                .ecs
+                .get::<&MeshComponent>(entity)
+                .ok()
+                .map(|m| m.mesh_uri.clone())
+                .unwrap_or_default();
+
+            let (y_offset, base_radius) = match mesh_uri.as_str() {
+                "builtin://house" => (1.5 * scale.y, 2.0 * max_extent),
+                "builtin://tower" => (2.6 * scale.y, 2.2 * max_extent),
+                "builtin://pine_tree" => (1.8 * scale.y, 1.45 * max_extent),
+                "builtin://ruin_arch" => (1.9 * scale.y, 1.9 * max_extent),
+                "builtin://hero" => (0.9 * scale.y, 0.95 * max_extent),
+                "builtin://rock" => (0.5 * scale.y, 1.05 * max_extent),
+                "builtin://chest" => (0.4 * scale.y, 0.85 * max_extent),
+                "builtin://crystal" => (0.6 * scale.y, 0.85 * max_extent),
+                "builtin://sentinel" => (0.0, 1.0 * max_extent),
+                _ => (0.0, max_extent * 0.72),
+            };
+            let center = base_pos + glam::Vec3::new(0.0, y_offset, 0.0);
+            let radius = base_radius.clamp(0.55, 3.8);
 
             let oc = ray_origin - center;
             let b = oc.dot(dir);
@@ -253,7 +273,8 @@ impl LuroWorld {
             if disc >= 0.0 {
                 let t = -b - disc.sqrt();
                 if t > 0.05 {
-                    let priority_t = if max_extent > 10.0 { t + 100.0 } else { t };
+                    let is_ground = mesh_uri == "procedural://terrain" || mesh_uri == "builtin://plane";
+                    let priority_t = if is_ground || max_extent > 10.0 { t + 100.0 } else { t };
                     if best.map(|(bt, _)| priority_t < bt).unwrap_or(true) {
                         best = Some((priority_t, stable.0));
                     }
