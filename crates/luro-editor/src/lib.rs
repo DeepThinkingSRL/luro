@@ -1,9 +1,55 @@
 //! Luro Visual Editor session state, gizmo modes, and transactional Undo/Redo stack.
 
 use glam::Vec3;
-use luro_core::{LuroWorld, SceneDocument, Transform3D};
+use luro_core::{LuroWorld, PrefabDocument, PrefabOverride, SceneDocument, Transform3D};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum UiPreviewDevice {
+    #[default]
+    Pc16x9,
+    SteamDeck16x10,
+    AndroidPortrait,
+    AndroidLandscape,
+    IosPortrait,
+    IosLandscape,
+}
+
+impl UiPreviewDevice {
+    pub fn all() -> &'static [UiPreviewDevice] {
+        &[
+            UiPreviewDevice::Pc16x9,
+            UiPreviewDevice::SteamDeck16x10,
+            UiPreviewDevice::AndroidPortrait,
+            UiPreviewDevice::AndroidLandscape,
+            UiPreviewDevice::IosPortrait,
+            UiPreviewDevice::IosLandscape,
+        ]
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            UiPreviewDevice::Pc16x9 => "🖥 PC 16:9 (1280×720)",
+            UiPreviewDevice::SteamDeck16x10 => "🎮 Steam Deck 16:10 (1280×800)",
+            UiPreviewDevice::AndroidPortrait => "📱 Android Vertical (1080×1920)",
+            UiPreviewDevice::AndroidLandscape => "📱 Android Horizontal (1920×1080)",
+            UiPreviewDevice::IosPortrait => "🍎 iOS Vertical (1170×2532)",
+            UiPreviewDevice::IosLandscape => "🍎 iOS Horizontal (2532×1170)",
+        }
+    }
+
+    pub fn resolution(&self) -> [f32; 2] {
+        match self {
+            UiPreviewDevice::Pc16x9 => [1280.0, 720.0],
+            UiPreviewDevice::SteamDeck16x10 => [1280.0, 800.0],
+            UiPreviewDevice::AndroidPortrait => [1080.0, 1920.0],
+            UiPreviewDevice::AndroidLandscape => [1920.0, 1080.0],
+            UiPreviewDevice::IosPortrait => [1170.0, 2532.0],
+            UiPreviewDevice::IosLandscape => [2532.0, 1170.0],
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum EditorPlayState {
@@ -150,6 +196,28 @@ impl EditorSession {
         });
         true
     }
+
+    /// Instantiates a `.lprefab` into `world` as a single undoable editor transaction.
+    pub fn instantiate_prefab_with_undo(
+        &mut self,
+        world: &mut LuroWorld,
+        prefab: &PrefabDocument,
+        source_uri: Option<&str>,
+        overrides: &PrefabOverride,
+    ) -> Vec<Uuid> {
+        let before = world.to_scene_document();
+        let spawned = world.instantiate_prefab(prefab, source_uri, overrides);
+        let after = world.to_scene_document();
+        self.undo_stack.push(EditorCommand::SceneSnapshot {
+            label: format!("Instantiate Prefab '{}'", prefab.name),
+            before,
+            after,
+        });
+        if let Some(&root_id) = spawned.first() {
+            self.selected_entity = Some(root_id);
+        }
+        spawned
+    }
 }
 
 #[cfg(test)]
@@ -187,5 +255,40 @@ mod tests {
             .unwrap()
             .position;
         assert!((restored_pos.x - 0.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn instantiate_prefab_with_undo_supports_ctrl_z_and_device_preview_resolutions() {
+        let starter = SceneDocument::default_starter(SceneMode::D3);
+        let mut world = LuroWorld::from_scene(&starter);
+        let initial_count = world.entity_count();
+
+        let crate_id = starter
+            .entities
+            .iter()
+            .find(|e| e.name == "Crate")
+            .unwrap()
+            .uuid;
+        let prefab = world.extract_prefab(crate_id, "CratePrefab").unwrap();
+
+        let mut editor = EditorSession::default();
+        let spawned = editor.instantiate_prefab_with_undo(
+            &mut world,
+            &prefab,
+            Some("assets/prefabs/CratePrefab.lprefab"),
+            &PrefabOverride {
+                position: Some(Vec3::new(5.0, 1.0, -3.0)),
+                ..Default::default()
+            },
+        );
+        assert_eq!(spawned.len(), 1);
+        assert_eq!(world.entity_count(), initial_count + 1);
+        assert_eq!(editor.selected_entity, Some(spawned[0]));
+
+        assert!(editor.undo_stack.undo(&mut world));
+        assert_eq!(world.entity_count(), initial_count);
+
+        assert_eq!(UiPreviewDevice::SteamDeck16x10.resolution(), [1280.0, 800.0]);
+        assert_eq!(UiPreviewDevice::IosPortrait.resolution(), [1170.0, 2532.0]);
     }
 }

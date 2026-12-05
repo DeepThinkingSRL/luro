@@ -1,6 +1,7 @@
 use crate::scene::{
-    CameraComponent, ColliderShape, EntityBlueprint, LightComponent, MeshComponent, RigidBodyKind,
-    SceneDocument, SceneMode, ScriptAttachment, SpriteComponent,
+    CameraComponent, ColliderShape, EntityBlueprint, LightComponent, MeshComponent, PrefabDocument,
+    PrefabOverride, RigidBodyKind, SceneDocument, SceneMode, ScriptAttachment, SpriteComponent,
+    UiCanvas,
 };
 use crate::transform::{GlobalTransform, Hierarchy, Transform3D};
 use glam::Mat4;
@@ -22,12 +23,16 @@ pub struct StableId(pub Uuid);
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ScriptList(pub Vec<ScriptAttachment>);
 
-/// Runtime ECS world backed by `hecs`, with stable UUIDs and transform hierarchy propagation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrefabSource(pub String);
+
+/// Runtime ECS world backed by `hecs`, with stable UUIDs, UI Canvas, and transform hierarchy propagation.
 pub struct LuroWorld {
     pub ecs: hecs::World,
     pub mode: SceneMode,
     pub scene_name: String,
     pub ambient_color: [f32; 4],
+    pub ui_canvas: UiCanvas,
     uuid_to_entity: HashMap<Uuid, EntityId>,
 }
 
@@ -38,6 +43,7 @@ impl LuroWorld {
             mode,
             scene_name: scene_name.into(),
             ambient_color: [0.12, 0.13, 0.16, 1.0],
+            ui_canvas: UiCanvas::default_hud(),
             uuid_to_entity: HashMap::new(),
         }
     }
@@ -45,6 +51,7 @@ impl LuroWorld {
     pub fn from_scene(doc: &SceneDocument) -> Self {
         let mut world = Self::new(&doc.name, doc.mode);
         world.ambient_color = doc.ambient_color;
+        world.ui_canvas = doc.ui_canvas.clone();
         for bp in &doc.entities {
             world.spawn_blueprint(bp);
         }
@@ -83,9 +90,111 @@ impl LuroWorld {
         if let Some(collider) = &bp.collider {
             let _ = self.ecs.insert_one(entity, collider.clone());
         }
+        if let Some(prefab_src) = &bp.prefab_source {
+            let _ = self.ecs.insert_one(entity, PrefabSource(prefab_src.clone()));
+        }
 
         self.uuid_to_entity.insert(bp.uuid, entity);
         entity
+    }
+
+    /// Extracts a single entity from the live ECS world into a serializable `EntityBlueprint`.
+    pub fn extract_blueprint(&self, id: Uuid) -> Option<EntityBlueprint> {
+        let entity = self.entity_by_uuid(id)?;
+        let name = self.ecs.get::<&Name>(entity).ok()?.0.clone();
+        let transform = *self.ecs.get::<&Transform3D>(entity).ok()?;
+        let hierarchy = *self.ecs.get::<&Hierarchy>(entity).ok()?;
+        let scripts = self
+            .ecs
+            .get::<&ScriptList>(entity)
+            .ok()
+            .map(|s| s.0.clone())
+            .unwrap_or_default();
+
+        Some(EntityBlueprint {
+            uuid: id,
+            name,
+            tag: self.ecs.get::<&Tag>(entity).ok().map(|t| t.0.clone()),
+            parent: hierarchy.parent,
+            transform,
+            sprite: self
+                .ecs
+                .get::<&SpriteComponent>(entity)
+                .ok()
+                .map(|c| (*c).clone()),
+            mesh: self
+                .ecs
+                .get::<&MeshComponent>(entity)
+                .ok()
+                .map(|c| (*c).clone()),
+            camera: self
+                .ecs
+                .get::<&CameraComponent>(entity)
+                .ok()
+                .map(|c| (*c).clone()),
+            light: self
+                .ecs
+                .get::<&LightComponent>(entity)
+                .ok()
+                .map(|c| (*c).clone()),
+            rigid_body: self.ecs.get::<&RigidBodyKind>(entity).ok().map(|c| *c),
+            collider: self
+                .ecs
+                .get::<&ColliderShape>(entity)
+                .ok()
+                .map(|c| (*c).clone()),
+            scripts,
+            prefab_source: self
+                .ecs
+                .get::<&PrefabSource>(entity)
+                .ok()
+                .map(|p| p.0.clone()),
+        })
+    }
+
+    /// Captures an entity and all of its nested descendants as a reusable `.lprefab` document.
+    pub fn extract_prefab(&self, root_id: Uuid, prefab_name: impl Into<String>) -> Option<PrefabDocument> {
+        let mut root = self.extract_blueprint(root_id)?;
+        root.parent = None;
+
+        let all_entities = self.list_entities();
+        let mut queue = vec![root_id];
+        let mut children = Vec::new();
+        while let Some(parent_id) = queue.pop() {
+            for (child_id, _, p) in &all_entities {
+                if *p == Some(parent_id) {
+                    if let Some(bp) = self.extract_blueprint(*child_id) {
+                        children.push(bp);
+                        queue.push(*child_id);
+                    }
+                }
+            }
+        }
+
+        Some(PrefabDocument {
+            name: prefab_name.into(),
+            version: "1.0".into(),
+            root,
+            children,
+        })
+    }
+
+    /// Instantiates a `PrefabDocument` into the live ECS world with per-instance overrides.
+    /// Returns the list of newly spawned entity UUIDs (root first).
+    pub fn instantiate_prefab(
+        &mut self,
+        prefab: &PrefabDocument,
+        source_uri: Option<&str>,
+        overrides: &PrefabOverride,
+    ) -> Vec<Uuid> {
+        let blueprints = prefab.instantiate(source_uri, overrides);
+        let mut ids = Vec::with_capacity(blueprints.len());
+        for bp in &blueprints {
+            ids.push(bp.uuid);
+            self.spawn_blueprint(bp);
+        }
+        self.propagate_transforms();
+        ids
     }
 
     pub fn entity_by_uuid(&self, id: Uuid) -> Option<EntityId> {
@@ -220,6 +329,11 @@ impl LuroWorld {
                     .ok()
                     .map(|c| (*c).clone()),
                 scripts: scripts.0.clone(),
+                prefab_source: self
+                    .ecs
+                    .get::<&PrefabSource>(entity)
+                    .ok()
+                    .map(|p| p.0.clone()),
             });
         }
 
@@ -231,6 +345,7 @@ impl LuroWorld {
             mode: self.mode,
             ambient_color: self.ambient_color,
             entities,
+            ui_canvas: self.ui_canvas.clone(),
         }
     }
 }
@@ -316,5 +431,72 @@ mod tests {
         assert_eq!(clock.advance(0.05), 3);
         assert_eq!(clock.fixed_step_count(), 3);
         assert_eq!(clock.frame_count(), 1);
+    }
+
+    #[test]
+    fn prefab_roundtrip_instantiates_nested_hierarchy_with_overrides() {
+        let mut scene = SceneDocument::new("PrefabSource", SceneMode::D3);
+        let mut tower = EntityBlueprint::new("GuardTower");
+        tower.transform = Transform3D::from_xyz(0.0, 0.0, 0.0);
+        tower.mesh = Some(MeshComponent::primitive("builtin://tower", [1.0, 1.0, 1.0, 1.0]));
+        let tower_id = tower.uuid;
+
+        let mut beacon = EntityBlueprint::new("TowerBeacon");
+        beacon.parent = Some(tower_id);
+        beacon.transform = Transform3D::from_xyz(0.0, 4.0, 0.0);
+        beacon.mesh = Some(MeshComponent::primitive("builtin://sphere", [1.0, 0.8, 0.2, 1.0]));
+
+        scene.entities.push(tower);
+        scene.entities.push(beacon);
+
+        let mut world = LuroWorld::from_scene(&scene);
+        let prefab = world
+            .extract_prefab(tower_id, "GuardTower")
+            .expect("extract prefab");
+        assert_eq!(prefab.children.len(), 1);
+
+        let ron = prefab.to_ron_pretty().expect("serialize .lprefab");
+        let parsed = PrefabDocument::from_ron_str(&ron).expect("deserialize .lprefab");
+
+        let overrides = PrefabOverride {
+            name: Some("GuardTower_North".into()),
+            position: Some(Vec3::new(10.0, 0.0, -5.0)),
+            base_color: Some([0.2, 0.8, 0.9, 1.0]),
+            ..Default::default()
+        };
+        let spawned = world.instantiate_prefab(&parsed, Some("prefabs/GuardTower.lprefab"), &overrides);
+        assert_eq!(spawned.len(), 2);
+        assert_ne!(spawned[0], tower_id);
+
+        let child_entity = world.entity_by_uuid(spawned[1]).unwrap();
+        let child_global = world.ecs.get::<&GlobalTransform>(child_entity).unwrap();
+        let (_, _, child_world_pos) = child_global.0.to_scale_rotation_translation();
+        assert!(
+            (child_world_pos - Vec3::new(10.0, 4.0, -5.0)).length() < 1e-4,
+            "Child should follow overridden prefab root, got {child_world_pos:?}"
+        );
+    }
+
+    #[test]
+    fn ui_canvas_roundtrip_and_legacy_scene_backward_compatibility() {
+        let doc = SceneDocument::default_starter(SceneMode::D3);
+        assert!(!doc.ui_canvas.widgets.is_empty());
+
+        // Verify responsive rect resolution on Steam Deck (1280x800) and Android (1080x1920)
+        let hp = &doc.ui_canvas.widgets[0];
+        let deck_rect = hp.resolve_rect(1280.0, 800.0, doc.ui_canvas.reference_resolution);
+        let phone_rect = hp.resolve_rect(1080.0, 1920.0, doc.ui_canvas.reference_resolution);
+        assert!(deck_rect[2] > 100.0 && phone_rect[2] > 100.0);
+
+        // Verify legacy `.lscene` without `ui_canvas` or `prefab_source` parses cleanly
+        let legacy_ron = r#"(
+            name: "LegacyScene",
+            mode: d3,
+            ambient_color: (0.1, 0.1, 0.1, 1.0),
+            entities: [],
+        )"#;
+        let parsed = SceneDocument::from_ron_str(legacy_ron).expect("legacy .lscene parses");
+        assert_eq!(parsed.name, "LegacyScene");
+        assert!(parsed.ui_canvas.enabled);
     }
 }

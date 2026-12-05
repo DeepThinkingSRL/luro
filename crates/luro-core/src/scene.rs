@@ -135,6 +135,8 @@ pub struct EntityBlueprint {
     pub rigid_body: Option<RigidBodyKind>,
     pub collider: Option<ColliderShape>,
     pub scripts: Vec<ScriptAttachment>,
+    #[serde(default)]
+    pub prefab_source: Option<String>,
 }
 
 impl EntityBlueprint {
@@ -152,6 +154,382 @@ impl EntityBlueprint {
             rigid_body: None,
             collider: None,
             scripts: Vec::new(),
+            prefab_source: None,
+        }
+    }
+}
+
+// ============================================================================
+// Prefabs (`.lprefab`, RON) with Instantiation & Per-Entity Overrides
+// ============================================================================
+
+/// Per-instance overrides applied when spawning a `.lprefab` into a scene/world.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PrefabOverride {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub tag: Option<String>,
+    #[serde(default)]
+    pub position: Option<glam::Vec3>,
+    #[serde(default)]
+    pub rotation: Option<glam::Quat>,
+    #[serde(default)]
+    pub scale: Option<glam::Vec3>,
+    #[serde(default)]
+    pub base_color: Option<[f32; 4]>,
+    #[serde(default)]
+    pub script_params: BTreeMap<String, String>,
+}
+
+/// Reusable entity template serialized as `.lprefab` (Git-friendly RON), supporting nested children.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrefabDocument {
+    pub name: String,
+    #[serde(default = "default_prefab_version")]
+    pub version: String,
+    pub root: EntityBlueprint,
+    #[serde(default)]
+    pub children: Vec<EntityBlueprint>,
+}
+
+fn default_prefab_version() -> String {
+    "1.0".into()
+}
+
+impl PrefabDocument {
+    pub fn from_entity(name: impl Into<String>, mut root: EntityBlueprint) -> Self {
+        root.parent = None;
+        Self {
+            name: name.into(),
+            version: default_prefab_version(),
+            root,
+            children: Vec::new(),
+        }
+    }
+
+    /// Instantiates this prefab into fresh `EntityBlueprint`s with newly minted UUIDs,
+    /// remapped parent-child hierarchy, `prefab_source` tag, and applied overrides on the root.
+    pub fn instantiate(
+        &self,
+        source_uri: Option<&str>,
+        overrides: &PrefabOverride,
+    ) -> Vec<EntityBlueprint> {
+        let mut id_map = std::collections::HashMap::new();
+        let new_root_id = Uuid::new_v4();
+        id_map.insert(self.root.uuid, new_root_id);
+        for child in &self.children {
+            id_map.insert(child.uuid, Uuid::new_v4());
+        }
+
+        let mut root = self.root.clone();
+        root.uuid = new_root_id;
+        root.parent = None;
+        root.prefab_source = source_uri
+            .map(ToString::to_string)
+            .or_else(|| Some(format!("prefabs/{}.lprefab", self.name)));
+
+        if let Some(n) = &overrides.name {
+            root.name = n.clone();
+        }
+        if let Some(t) = &overrides.tag {
+            root.tag = Some(t.clone());
+        }
+        if let Some(p) = overrides.position {
+            root.transform.position = p;
+        }
+        if let Some(r) = overrides.rotation {
+            root.transform.rotation = r;
+        }
+        if let Some(s) = overrides.scale {
+            root.transform.scale = s;
+        }
+        if let Some(col) = overrides.base_color {
+            if let Some(mesh) = &mut root.mesh {
+                mesh.base_color = col;
+            }
+            if let Some(sprite) = &mut root.sprite {
+                sprite.color = col;
+            }
+        }
+        if !overrides.script_params.is_empty() {
+            for s in &mut root.scripts {
+                for (k, v) in &overrides.script_params {
+                    s.params.insert(k.clone(), v.clone());
+                }
+            }
+        }
+
+        let mut out = Vec::with_capacity(1 + self.children.len());
+        out.push(root);
+
+        for child in &self.children {
+            let mut c = child.clone();
+            c.uuid = *id_map.get(&child.uuid).unwrap_or(&Uuid::new_v4());
+            c.parent = child
+                .parent
+                .and_then(|old_p| id_map.get(&old_p).copied())
+                .or(Some(new_root_id));
+            c.prefab_source = source_uri
+                .map(ToString::to_string)
+                .or_else(|| Some(format!("prefabs/{}.lprefab", self.name)));
+            out.push(c);
+        }
+
+        out
+    }
+
+    pub fn to_ron_pretty(&self) -> Result<String, SceneError> {
+        Ok(ron::ser::to_string_pretty(
+            self,
+            ron::ser::PrettyConfig::default(),
+        )?)
+    }
+
+    pub fn from_ron_str(input: &str) -> Result<Self, SceneError> {
+        Ok(ron::from_str(input)?)
+    }
+
+    pub fn save_to_file(&self, path: impl AsRef<Path>) -> Result<(), SceneError> {
+        if let Some(parent) = path.as_ref().parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let data = self.to_ron_pretty()?;
+        std::fs::write(path, data)?;
+        Ok(())
+    }
+
+    pub fn load_from_file(path: impl AsRef<Path>) -> Result<Self, SceneError> {
+        let data = std::fs::read_to_string(path)?;
+        Self::from_ron_str(&data)
+    }
+}
+
+// ============================================================================
+// UI Canvas Schema (WYSIWYG HUD, Menus & Mobile Touch Controls)
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum UiAnchor {
+    #[default]
+    TopLeft,
+    TopCenter,
+    TopRight,
+    CenterLeft,
+    Center,
+    CenterRight,
+    BottomLeft,
+    BottomCenter,
+    BottomRight,
+    Stretch,
+}
+
+impl UiAnchor {
+    pub fn all() -> &'static [UiAnchor] {
+        &[
+            UiAnchor::TopLeft,
+            UiAnchor::TopCenter,
+            UiAnchor::TopRight,
+            UiAnchor::CenterLeft,
+            UiAnchor::Center,
+            UiAnchor::CenterRight,
+            UiAnchor::BottomLeft,
+            UiAnchor::BottomCenter,
+            UiAnchor::BottomRight,
+            UiAnchor::Stretch,
+        ]
+    }
+
+    pub fn normalized_pivot(&self) -> (f32, f32) {
+        match self {
+            UiAnchor::TopLeft => (0.0, 0.0),
+            UiAnchor::TopCenter => (0.5, 0.0),
+            UiAnchor::TopRight => (1.0, 0.0),
+            UiAnchor::CenterLeft => (0.0, 0.5),
+            UiAnchor::Center => (0.5, 0.5),
+            UiAnchor::CenterRight => (1.0, 0.5),
+            UiAnchor::BottomLeft => (0.0, 1.0),
+            UiAnchor::BottomCenter => (0.5, 1.0),
+            UiAnchor::BottomRight => (1.0, 1.0),
+            UiAnchor::Stretch => (0.0, 0.0),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub enum UiWidgetKind {
+    Panel,
+    Label {
+        text: String,
+        font_size: f32,
+    },
+    Button {
+        label: String,
+        action: String,
+    },
+    ProgressBar {
+        label: String,
+        value: f32,
+        max_value: f32,
+        fill_color: [f32; 4],
+    },
+    TouchJoystick {
+        radius: f32,
+        action_axis: String,
+    },
+    TouchButton {
+        label: String,
+        action: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiWidget {
+    pub id: Uuid,
+    pub name: String,
+    #[serde(default = "default_visible")]
+    pub visible: bool,
+    #[serde(default)]
+    pub anchor: UiAnchor,
+    /// Offset in reference canvas pixels relative to the chosen `UiAnchor`.
+    pub offset: [f32; 2],
+    /// Width and height in reference canvas pixels.
+    pub size: [f32; 2],
+    pub bg_color: [f32; 4],
+    pub text_color: [f32; 4],
+    pub kind: UiWidgetKind,
+}
+
+fn default_visible() -> bool {
+    true
+}
+
+impl UiWidget {
+    pub fn new(name: impl Into<String>, anchor: UiAnchor, offset: [f32; 2], size: [f32; 2], kind: UiWidgetKind) -> Self {
+        Self {
+            id: Uuid::new_v4(),
+            name: name.into(),
+            visible: true,
+            anchor,
+            offset,
+            size,
+            bg_color: [0.09, 0.11, 0.16, 0.82],
+            text_color: [0.95, 0.97, 1.0, 1.0],
+            kind,
+        }
+    }
+
+    /// Computes `[x, y, width, height]` in target viewport pixel coordinates using uniform scaling
+    /// from `reference_resolution` so layouts stay crisp on PC 16:9, Steam Deck 16:10, Android, and iOS.
+    pub fn resolve_rect(&self, viewport_w: f32, viewport_h: f32, ref_res: [f32; 2]) -> [f32; 4] {
+        let sx = (viewport_w / ref_res[0].max(1.0)).max(0.1);
+        let sy = (viewport_h / ref_res[1].max(1.0)).max(0.1);
+        let scale = sx.min(sy);
+
+        if self.anchor == UiAnchor::Stretch {
+            let pad_x = self.offset[0] * scale;
+            let pad_y = self.offset[1] * scale;
+            return [
+                pad_x,
+                pad_y,
+                (viewport_w - pad_x * 2.0).max(20.0),
+                (viewport_h - pad_y * 2.0).max(20.0),
+            ];
+        }
+
+        let w = (self.size[0] * scale).max(16.0);
+        let h = (self.size[1] * scale).max(16.0);
+        let (ax, ay) = self.anchor.normalized_pivot();
+        let x = ax * viewport_w - ax * w + self.offset[0] * scale;
+        let y = ay * viewport_h - ay * h + self.offset[1] * scale;
+        [x, y, w, h]
+    }
+}
+
+fn default_reference_resolution() -> [f32; 2] {
+    [1280.0, 720.0]
+}
+
+/// Root UI Canvas embedded inside every `.lscene` (`#[serde(default)]` for full backward compatibility).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct UiCanvas {
+    #[serde(default = "default_visible")]
+    pub enabled: bool,
+    #[serde(default = "default_reference_resolution")]
+    pub reference_resolution: [f32; 2],
+    #[serde(default)]
+    pub widgets: Vec<UiWidget>,
+}
+
+impl Default for UiCanvas {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            reference_resolution: default_reference_resolution(),
+            widgets: Vec::new(),
+        }
+    }
+}
+
+impl UiCanvas {
+    /// Creates a clean starter Game HUD (HP bar, score badge, action button, and mobile touch controls).
+    pub fn default_hud() -> Self {
+        let mut hp = UiWidget::new(
+            "HealthBar",
+            UiAnchor::TopLeft,
+            [20.0, 20.0],
+            [240.0, 30.0],
+            UiWidgetKind::ProgressBar {
+                label: "HP".into(),
+                value: 100.0,
+                max_value: 100.0,
+                fill_color: [0.22, 0.85, 0.42, 1.0],
+            },
+        );
+        hp.bg_color = [0.08, 0.10, 0.14, 0.85];
+
+        let score = UiWidget::new(
+            "ScoreLabel",
+            UiAnchor::TopRight,
+            [-20.0, 20.0],
+            [180.0, 34.0],
+            UiWidgetKind::Label {
+                text: "SCORE: {score}".into(),
+                font_size: 18.0,
+            },
+        );
+
+        let mut joystick = UiWidget::new(
+            "MobileJoystick",
+            UiAnchor::BottomLeft,
+            [28.0, -28.0],
+            [120.0, 120.0],
+            UiWidgetKind::TouchJoystick {
+                radius: 54.0,
+                action_axis: "move".into(),
+            },
+        );
+        joystick.bg_color = [0.12, 0.16, 0.24, 0.55];
+
+        let mut jump_btn = UiWidget::new(
+            "JumpTouchBtn",
+            UiAnchor::BottomRight,
+            [-32.0, -34.0],
+            [92.0, 92.0],
+            UiWidgetKind::TouchButton {
+                label: "JUMP".into(),
+                action: "jump".into(),
+            },
+        );
+        jump_btn.bg_color = [0.18, 0.58, 0.92, 0.78];
+
+        Self {
+            enabled: true,
+            reference_resolution: default_reference_resolution(),
+            widgets: vec![hp, score, joystick, jump_btn],
         }
     }
 }
@@ -163,6 +541,8 @@ pub struct SceneDocument {
     pub mode: SceneMode,
     pub ambient_color: [f32; 4],
     pub entities: Vec<EntityBlueprint>,
+    #[serde(default)]
+    pub ui_canvas: UiCanvas,
 }
 
 impl SceneDocument {
@@ -172,6 +552,7 @@ impl SceneDocument {
             mode,
             ambient_color: [0.12, 0.13, 0.16, 1.0],
             entities: Vec::new(),
+            ui_canvas: UiCanvas::default_hud(),
         }
     }
 

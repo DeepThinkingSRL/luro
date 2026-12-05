@@ -20,10 +20,13 @@ use luro_ai::{
 use luro_audio::{AudioEngine, ProceduralSfxPreset};
 use luro_core::{
     AiBudgetMode, ColliderShape, EntityBlueprint, LightComponent, LightKind, LuroWorld,
-    MeshComponent, Name, RigidBodyKind, SceneDocument, SceneMode, ScriptAttachment, ScriptList,
-    SpriteComponent, Tag, Transform3D,
+    MeshComponent, Name, PrefabDocument, PrefabOverride, RigidBodyKind, SceneDocument, SceneMode,
+    ScriptAttachment, ScriptList, SpriteComponent, Tag, Transform3D, UiAnchor, UiCanvas, UiWidget,
+    UiWidgetKind,
 };
-use luro_editor::{EditorCommand, EditorPlayState, EditorSession, GizmoMode};
+use luro_editor::{
+    EditorCommand, EditorPlayState, EditorSession, GizmoMode, UiPreviewDevice,
+};
 use luro_input::{InputMap, InputSource, InputState};
 use luro_physics::PhysicsWorld;
 use luro_render::{
@@ -46,6 +49,7 @@ enum EditorTab {
     AiCopilot,
     Inspector,
     Assets,
+    UiDesigner,
     ShaderGraph,
     Animator,
     MultimodalAi,
@@ -65,6 +69,7 @@ impl EditorTab {
             EditorTab::AiCopilot => "✨ Copiloto IA",
             EditorTab::Inspector => "⚙ Inspector",
             EditorTab::Assets => "🎨 Assets",
+            EditorTab::UiDesigner => "🖼 UI Canvas",
             EditorTab::ShaderGraph => "🔮 Shader Graph",
             EditorTab::Animator => "🦴 Animador .glb",
             EditorTab::MultimodalAi => "🧬 Gen IA (PBR/3D)",
@@ -103,6 +108,26 @@ struct LiveAiStep {
     action: LiveAiAction,
 }
 
+#[derive(Debug, Clone)]
+enum DragAssetPayload {
+    Builtin {
+        name: String,
+        mesh_uri: String,
+        color: [f32; 4],
+        y_offset: f32,
+        dynamic: bool,
+        tag: Option<String>,
+    },
+    PrefabFile {
+        name: String,
+        path: PathBuf,
+    },
+    GltfFile {
+        name: String,
+        path: String,
+    },
+}
+
 struct LiveAiSession {
     prompt: String,
     before_scene: SceneDocument,
@@ -115,6 +140,8 @@ struct LiveAiSession {
     finished: bool,
     tokens_used: u32,
     tokens_saved: u32,
+    used_llm_tool_calling: bool,
+    tool_calls_executed: usize,
     final_message: String,
 }
 
@@ -135,6 +162,7 @@ fn default_dock_state() -> DockState<EditorTab> {
         0.74,
         vec![
             EditorTab::Assets,
+            EditorTab::UiDesigner,
             EditorTab::ShaderGraph,
             EditorTab::Animator,
             EditorTab::MultimodalAi,
@@ -257,6 +285,14 @@ struct LuroEditorApp {
     byok_model: String,
     byok_key: String,
     vault_search: String,
+
+    // WYSIWYG UI Canvas Designer + Content Browser Drag & Drop / Prefabs
+    ui_preview_device: UiPreviewDevice,
+    selected_ui_widget: Option<uuid::Uuid>,
+    dragging_asset: Option<DragAssetPayload>,
+    saved_prefabs: Vec<(String, PathBuf)>,
+    saved_glb_models: Vec<(String, String)>,
+    prefab_name_input: String,
 }
 
 fn apply_luro_theme(ctx: &egui::Context) {
@@ -424,6 +460,12 @@ impl LuroEditorApp {
             byok_model: "gpt-4o-mini".into(),
             byok_key: String::new(),
             vault_search: String::new(),
+            ui_preview_device: UiPreviewDevice::Pc16x9,
+            selected_ui_widget: None,
+            dragging_asset: None,
+            saved_prefabs: scan_prefabs_dir(),
+            saved_glb_models: scan_glb_models_dir(),
+            prefab_name_input: String::new(),
         }
     }
 
@@ -496,7 +538,13 @@ impl LuroEditorApp {
 
     fn step_play_mode(&mut self, dt: f32) {
         let terrain_ref = &self.terrain;
-        self.stdlib.tick_with_ground(&mut self.world, &self.input, dt, |x, z| terrain_ref.sample_height(x, z));
+        self.stdlib.tick_with_physics(
+            &mut self.world,
+            &mut self.physics,
+            &self.input,
+            dt,
+            |x, z| terrain_ref.sample_height(x, z),
+        );
 
         // Automatically switch Hero skeletal rig between Idle (0) and Run (1) when moving!
         let moving = self.input.is_action_pressed("move_up")
@@ -586,12 +634,13 @@ impl LuroEditorApp {
         let mut staged_world = LuroWorld::from_scene(&before_scene);
         let provider = self.active_provider();
         let agent = AiSceneAgent::new(self.ai_budget);
-        let reply = agent.execute_prompt(
+        let reply = agent.execute_prompt_with_terrain(
             &prompt,
             &mut staged_world,
             self.session.selected_entity,
             &mut self.vault,
             provider.as_deref(),
+            |x, z| before_terrain.sample_height(x, z),
         );
 
         let mut steps: Vec<LiveAiStep> = Vec::new();
@@ -697,9 +746,16 @@ impl LuroEditorApp {
             finished: false,
             tokens_used: reply.tokens_used,
             tokens_saved: reply.tokens_saved,
+            used_llm_tool_calling: reply.used_llm_tool_calling,
+            tool_calls_executed: reply.tool_calls_executed,
             final_message: reply.message,
         });
-        self.toast(format!("⚡ Previsualizando {total} paso(s) de la IA en vivo..."));
+        let src_tag = if reply.used_llm_tool_calling {
+            format!("🤖 LLM Tool-Calling ({} herramientas)", reply.tool_calls_executed)
+        } else {
+            "⚡ Local 0-tokens".into()
+        };
+        self.toast(format!("{src_tag} · Previsualizando {total} paso(s) en vivo..."));
     }
 
     fn execute_one_live_ai_step(&mut self) {
@@ -753,7 +809,12 @@ impl LuroEditorApp {
         session.next_index += 1;
         if session.next_index >= session.steps.len() {
             session.finished = true;
-            let badge = if session.tokens_used == 0 {
+            let badge = if session.used_llm_tool_calling {
+                format!(
+                    "🤖 LLM Tool-Calling ({} tools · {} tokens · ~{} ahorrados)",
+                    session.tool_calls_executed, session.tokens_used, session.tokens_saved
+                )
+            } else if session.tokens_used == 0 {
                 format!("⚡ 0 tokens · ~{} ahorrados · Aceptar o Revertir", session.tokens_saved)
             } else {
                 format!("🤖 {} tokens · Aceptar o Revertir", session.tokens_used)
@@ -835,15 +896,29 @@ impl LuroEditorApp {
     }
 
     fn spawn_asset(&mut self, name: &str, mesh_uri: &str, color: [f32; 4], y_offset: f32, dynamic: bool, tag: Option<&str>) {
+        let pos = Vec3::new(self.camera.target.x, 0.0, self.camera.target.z);
+        self.spawn_asset_at(name, mesh_uri, color, y_offset, dynamic, tag, pos);
+    }
+
+    fn spawn_asset_at(
+        &mut self,
+        name: &str,
+        mesh_uri: &str,
+        color: [f32; 4],
+        y_offset: f32,
+        dynamic: bool,
+        tag: Option<&str>,
+        world_pos: Vec3,
+    ) {
         let before = self.world.to_scene_document();
         let mut bp = EntityBlueprint::new(format!("{}_{}", name, self.world.entity_count() + 1));
         bp.tag = tag.map(ToString::to_string);
         let ground_y = if self.world.mode == SceneMode::D3 {
-            self.terrain.sample_height(self.camera.target.x, self.camera.target.z)
+            self.terrain.sample_height(world_pos.x, world_pos.z)
         } else {
             0.0
         };
-        bp.transform = Transform3D::from_xyz(self.camera.target.x, ground_y + y_offset, self.camera.target.z);
+        bp.transform = Transform3D::from_xyz(world_pos.x, ground_y + y_offset, world_pos.z);
 
         if mesh_uri == "sprite2d" {
             bp.transform = Transform3D::from_xyz(self.camera.target.x, self.camera.target.y, 0.2);
@@ -903,6 +978,95 @@ impl LuroEditorApp {
         self.session.selected_entity = Some(uuid);
         self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.25);
         self.toast(format!("Añadido: {name}"));
+    }
+
+    fn save_selected_as_prefab(&mut self) {
+        let Some(sel) = self.session.selected_entity else {
+            self.toast("Selecciona una entidad primero para guardarla como .lprefab");
+            return;
+        };
+        let default_name = self
+            .world
+            .entity_by_uuid(sel)
+            .and_then(|e| self.world.ecs.get::<&Name>(e).ok().map(|n| n.0.clone()))
+            .unwrap_or_else(|| "CustomPrefab".into());
+        let raw_name = if self.prefab_name_input.trim().is_empty() {
+            default_name
+        } else {
+            self.prefab_name_input.trim().to_string()
+        };
+        let safe_name: String = raw_name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .collect();
+        let safe_name = if safe_name.is_empty() { "CustomPrefab".into() } else { safe_name };
+
+        let Some(prefab) = self.world.extract_prefab(sel, &safe_name) else {
+            self.toast("No se pudo extraer la entidad seleccionada");
+            return;
+        };
+        let path = PathBuf::from(format!("assets/prefabs/{safe_name}.lprefab"));
+        match prefab.save_to_file(&path) {
+            Ok(()) => {
+                self.prefab_name_input.clear();
+                self.saved_prefabs = scan_prefabs_dir();
+                self.log(format!("[Prefab] Guardado '{}' ({} hijos) en {}", safe_name, prefab.children.len(), path.display()));
+                self.toast(format!("💾 Prefab guardado: {}.lprefab", safe_name));
+            }
+            Err(e) => {
+                self.log(format!("[Prefab Error] {e}"));
+                self.toast(format!("Error guardando prefab: {e}"));
+            }
+        }
+    }
+
+    fn instantiate_prefab_from_path(&mut self, path: &PathBuf, world_pos: Vec3) {
+        match PrefabDocument::load_from_file(path) {
+            Ok(prefab) => {
+                let ground_y = if self.world.mode == SceneMode::D3 {
+                    self.terrain.sample_height(world_pos.x, world_pos.z)
+                } else {
+                    0.0
+                };
+                let y = if prefab.root.transform.position.y > 0.05 && prefab.root.transform.position.y < 3.0 {
+                    ground_y + prefab.root.transform.position.y
+                } else {
+                    ground_y
+                };
+                let overrides = PrefabOverride {
+                    position: Some(Vec3::new(world_pos.x, y, world_pos.z)),
+                    ..Default::default()
+                };
+                let src = path.to_string_lossy().replace('\\', "/");
+                let spawned = self.session.instantiate_prefab_with_undo(
+                    &mut self.world,
+                    &prefab,
+                    Some(&src),
+                    &overrides,
+                );
+                self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.28);
+                self.log(format!("[Prefab] Instanciado '{}' ({} entidad/es)", prefab.name, spawned.len()));
+                self.toast(format!("📦 Prefab instanciado: {}", prefab.name));
+            }
+            Err(e) => {
+                self.log(format!("[Prefab Error] {e}"));
+                self.toast(format!("Error cargando prefab: {e}"));
+            }
+        }
+    }
+
+    fn drop_asset_at(&mut self, payload: DragAssetPayload, world_pos: Vec3) {
+        match payload {
+            DragAssetPayload::Builtin { name, mesh_uri, color, y_offset, dynamic, tag } => {
+                self.spawn_asset_at(&name, &mesh_uri, color, y_offset, dynamic, tag.as_deref(), world_pos);
+            }
+            DragAssetPayload::PrefabFile { path, .. } => {
+                self.instantiate_prefab_from_path(&path, world_pos);
+            }
+            DragAssetPayload::GltfFile { name, path } => {
+                self.spawn_asset_at(&name, &path, [1.0, 1.0, 1.0, 1.0], 0.0, false, None, world_pos);
+            }
+        }
     }
 
     fn attach_script_to_selected(&mut self, asset_id: &str) {
@@ -1330,15 +1494,95 @@ impl LuroEditorApp {
             );
 
             if self.session.play_state == EditorPlayState::Playing {
-                let score_rect = egui::Rect::from_min_size(egui::pos2(rect.max.x - 160.0, rect.min.y + 10.0), egui::vec2(150.0, 30.0));
-                ui.painter().rect_filled(score_rect, 8.0, egui::Color32::from_rgba_unmultiplied(16, 155, 98, 225));
-                ui.painter().text(
-                    score_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    format!("💎 Puntos: {}", self.stdlib.score),
-                    egui::FontId::proportional(14.0),
-                    egui::Color32::WHITE,
-                );
+                // Live UI Canvas Overlay during Play Mode (responsive HUD + interactive touch controls!)
+                if self.world.ui_canvas.enabled && !self.world.ui_canvas.widgets.is_empty() {
+                    let ref_res = self.world.ui_canvas.reference_resolution;
+                    let score = self.stdlib.score;
+                    let collected = self.stdlib.collected_count;
+                    let pointer_pos = ui.input(|i| i.pointer.interact_pos());
+                    let pointer_down = ui.input(|i| i.pointer.primary_down());
+
+                    for widget in &self.world.ui_canvas.widgets {
+                        if !widget.visible {
+                            continue;
+                        }
+                        let [wx, wy, ww, wh] = widget.resolve_rect(rect.width(), rect.height(), ref_res);
+                        let wrect = egui::Rect::from_min_size(
+                            rect.min + egui::vec2(wx, wy),
+                            egui::vec2(ww, wh),
+                        );
+                        draw_ui_widget_visual(ui.painter(), wrect, widget, false, Some((score, collected)));
+
+                        // Interactive click/touch injection for Buttons & TouchControls in Play Mode
+                        if pointer_down {
+                            if let Some(p) = pointer_pos {
+                                if wrect.contains(p) {
+                                    match &widget.kind {
+                                        UiWidgetKind::TouchButton { action, .. }
+                                        | UiWidgetKind::Button { action, .. } => {
+                                            if action == "jump" {
+                                                self.input.set_source(InputSource::Key("Space".into()), true);
+                                            }
+                                        }
+                                        UiWidgetKind::TouchJoystick { .. } => {
+                                            let d = p - wrect.center();
+                                            let dead = wrect.width() * 0.12;
+                                            if d.x > dead {
+                                                self.input.set_source(InputSource::Key("D".into()), true);
+                                            } else if d.x < -dead {
+                                                self.input.set_source(InputSource::Key("A".into()), true);
+                                            }
+                                            if d.y < -dead {
+                                                self.input.set_source(InputSource::Key("W".into()), true);
+                                            } else if d.y > dead {
+                                                self.input.set_source(InputSource::Key("S".into()), true);
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let score_rect = egui::Rect::from_min_size(egui::pos2(rect.max.x - 160.0, rect.min.y + 10.0), egui::vec2(150.0, 30.0));
+                    ui.painter().rect_filled(score_rect, 8.0, egui::Color32::from_rgba_unmultiplied(16, 155, 98, 225));
+                    ui.painter().text(
+                        score_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!("💎 Puntos: {}", self.stdlib.score),
+                        egui::FontId::proportional(14.0),
+                        egui::Color32::WHITE,
+                    );
+                }
+            }
+
+            // Drag & Drop target on Viewport (from Content Browser Prefabs / GLB / Assets!)
+            if self.dragging_asset.is_some() {
+                if let Some(pointer) = ui.input(|i| i.pointer.hover_pos()) {
+                    if rect.contains(pointer) {
+                        ui.painter().rect_stroke(
+                            rect.shrink(2.0),
+                            4.0,
+                            egui::Stroke::new(2.5_f32, egui::Color32::from_rgb(56, 189, 248)),
+                        );
+                        if ui.input(|i| i.pointer.any_released()) {
+                            if let Some(payload) = self.dragging_asset.take() {
+                                let nx = (pointer.x - rect.min.x) / rect.width().max(1.0);
+                                let ny = (pointer.y - rect.min.y) / rect.height().max(1.0);
+                                let (origin, dir) = self.camera.screen_to_ray(nx, ny, self.world.mode);
+                                let hit = if dir.y.abs() > 1e-4 {
+                                    let t = (-origin.y / dir.y).clamp(0.5, 60.0);
+                                    let p = origin + dir * t;
+                                    Vec3::new(p.x.clamp(-21.0, 21.0), 0.0, p.z.clamp(-21.0, 21.0))
+                                } else {
+                                    Vec3::new(self.camera.target.x, 0.0, self.camera.target.z)
+                                };
+                                self.drop_asset_at(payload, hit);
+                            }
+                        }
+                    }
+                }
             }
 
             if let Some((msg, at)) = &self.toast_msg {
@@ -1387,6 +1631,24 @@ impl LuroEditorApp {
     }
 
     fn ui_hierarchy(&mut self, ui: &mut egui::Ui) {
+        let panel_rect = ui.available_rect_before_wrap();
+        if self.dragging_asset.is_some() {
+            if let Some(pointer) = ui.input(|i| i.pointer.hover_pos()) {
+                if panel_rect.contains(pointer) {
+                    ui.painter().rect_stroke(
+                        panel_rect.shrink(1.0),
+                        4.0,
+                        egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(52, 211, 153)),
+                    );
+                    if ui.input(|i| i.pointer.any_released()) {
+                        if let Some(payload) = self.dragging_asset.take() {
+                            let pos = Vec3::new(self.camera.target.x, 0.0, self.camera.target.z);
+                            self.drop_asset_at(payload, pos);
+                        }
+                    }
+                }
+            }
+        }
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(format!("{:?} · {} entidades", self.world.mode, self.world.entity_count())).color(egui::Color32::from_rgb(56, 189, 248)));
         });
@@ -1441,6 +1703,9 @@ impl LuroEditorApp {
                 if ui.small_button("📋 Dup").clicked() {
                     self.duplicate_selected();
                 }
+                if ui.small_button("💾 Prefab").on_hover_text("Guardar entidad (y sus hijos) como .lprefab").clicked() {
+                    self.save_selected_as_prefab();
+                }
                 if ui.small_button("🗑 Del").clicked() {
                     let before = self.world.to_scene_document();
                     self.world.despawn_by_uuid(sel);
@@ -1455,9 +1720,11 @@ impl LuroEditorApp {
     fn ui_ai_copilot(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for (label, prompt) in [
+                ("🌋 Bioma Volcánico", "Viste el mundo con un bioma volcánico"),
+                ("🏜 Bioma Desierto", "Viste el mundo con un bioma desierto"),
+                ("🌲 Bioma Bosque", "Viste el mundo con un bioma bosque"),
                 ("🏔 +Montañas", "Crea 3 montañas en el terreno"),
                 ("🌊 +Lago", "Agrega un lago de agua"),
-                ("🌲 +Bosque", "Agrega un bosque de 8 arboles y 4 rocas"),
                 ("🌙 Noche Neon", "Cambia el ambiente a noche neon y agrega una luz cyan"),
                 ("🌅 Atardecer", "Cambia el ambiente a atardecer"),
                 ("🏰 +Aldea", "Agrega una aldea de 3 casas y una torre"),
@@ -1954,16 +2221,92 @@ impl LuroEditorApp {
     }
 
     fn ui_assets(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            ui.label("Importar .glb/.gltf:");
-            ui.text_edit_singleline(&mut self.import_glb_path);
-            if ui.small_button("➕ Colocar Modelo").clicked() {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("📦 .glb:");
+            ui.add(egui::TextEdit::singleline(&mut self.import_glb_path).desired_width(175.0));
+            let glb_btn = ui.add(egui::Button::new("➕ Colocar / Arrastrar .glb").sense(egui::Sense::click_and_drag()));
+            if glb_btn.clicked() {
                 let p = self.import_glb_path.clone();
                 self.spawn_asset("GltfModel", &p, [1.0, 1.0, 1.0, 1.0], 0.0, false, None);
             }
+            if glb_btn.drag_started() {
+                let p = self.import_glb_path.clone();
+                self.dragging_asset = Some(DragAssetPayload::GltfFile {
+                    name: "GltfModel".into(),
+                    path: p,
+                });
+            }
+            ui.separator();
+            ui.label("💾 Prefab:");
+            ui.add(
+                egui::TextEdit::singleline(&mut self.prefab_name_input)
+                    .desired_width(120.0)
+                    .hint_text("nombre opcional"),
+            );
+            if ui.small_button("💾 Guardar Selección (.lprefab)").clicked() {
+                self.save_selected_as_prefab();
+            }
+            if ui.small_button("🔄").on_hover_text("Refrescar prefabs y .glb locales").clicked() {
+                self.saved_prefabs = scan_prefabs_dir();
+                self.saved_glb_models = scan_glb_models_dir();
+            }
+            ui.label(
+                egui::RichText::new("💡 Arrastra cualquier tarjeta al Viewport 3D o Jerarquía")
+                    .size(11.0)
+                    .color(egui::Color32::from_rgb(148, 163, 184)),
+            );
         });
         ui.add_space(4.0);
-        egui::ScrollArea::horizontal().show(ui, |ui| {
+
+        // Prefabs (.lprefab) & discovered .glb models row
+        if !self.saved_prefabs.is_empty() || !self.saved_glb_models.is_empty() {
+            egui::ScrollArea::horizontal().id_salt("prefab_glb_row").show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    let prefabs = self.saved_prefabs.clone();
+                    for (name, path) in prefabs {
+                        let resp = ui.add(
+                            egui::Button::new(
+                                egui::RichText::new(format!("🧩 {name}\n.lprefab"))
+                                    .size(11.0)
+                                    .color(egui::Color32::from_rgb(186, 230, 253)),
+                            )
+                            .fill(egui::Color32::from_rgb(22, 42, 62))
+                            .min_size(egui::vec2(104.0, 42.0))
+                            .sense(egui::Sense::click_and_drag()),
+                        );
+                        if resp.clicked() {
+                            let pos = Vec3::new(self.camera.target.x, 0.0, self.camera.target.z);
+                            self.instantiate_prefab_from_path(&path, pos);
+                        }
+                        if resp.drag_started() {
+                            self.dragging_asset = Some(DragAssetPayload::PrefabFile { name, path });
+                        }
+                    }
+                    let glbs = self.saved_glb_models.clone();
+                    for (name, path) in glbs {
+                        let resp = ui.add(
+                            egui::Button::new(
+                                egui::RichText::new(format!("🗿 {name}\n.glb"))
+                                    .size(11.0)
+                                    .color(egui::Color32::from_rgb(253, 230, 138)),
+                            )
+                            .fill(egui::Color32::from_rgb(48, 38, 24))
+                            .min_size(egui::vec2(104.0, 42.0))
+                            .sense(egui::Sense::click_and_drag()),
+                        );
+                        if resp.clicked() {
+                            self.spawn_asset(&name, &path, [1.0, 1.0, 1.0, 1.0], 0.0, false, None);
+                        }
+                        if resp.drag_started() {
+                            self.dragging_asset = Some(DragAssetPayload::GltfFile { name, path });
+                        }
+                    }
+                });
+            });
+            ui.add_space(4.0);
+        }
+
+        egui::ScrollArea::horizontal().id_salt("builtin_assets_row").show(ui, |ui| {
             ui.horizontal(|ui| {
                 for &(label, name, uri, y, dynamic, tag) in &[
                     ("🛡 Héroe", "Hero", "builtin://hero", 0.85, false, None),
@@ -1980,11 +2323,338 @@ impl LuroEditorApp {
                     ("📦 Caja", "WoodCrate", "builtin://crate_wood", 1.2, true, None),
                     ("🖼 Sprite 2D", "Sprite2D", "sprite2d", 0.0, false, None),
                 ] {
-                    if ui.add(egui::Button::new(label).min_size(egui::vec2(92.0, 48.0))).clicked() {
-                        let col = if uri == "point_light" { [1.0, 0.78, 0.35, 1.0] } else { [1.0, 1.0, 1.0, 1.0] };
+                    let resp = ui.add(
+                        egui::Button::new(label)
+                            .min_size(egui::vec2(92.0, 44.0))
+                            .sense(egui::Sense::click_and_drag()),
+                    );
+                    let col = if uri == "point_light" {
+                        [1.0, 0.78, 0.35, 1.0]
+                    } else {
+                        [1.0, 1.0, 1.0, 1.0]
+                    };
+                    if resp.clicked() {
                         self.spawn_asset(name, uri, col, y, dynamic, tag);
                     }
+                    if resp.drag_started() {
+                        self.dragging_asset = Some(DragAssetPayload::Builtin {
+                            name: name.to_string(),
+                            mesh_uri: uri.to_string(),
+                            color: col,
+                            y_offset: y,
+                            dynamic,
+                            tag: tag.map(ToString::to_string),
+                        });
+                    }
                 }
+            });
+        });
+    }
+
+    fn ui_designer(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.checkbox(&mut self.world.ui_canvas.enabled, "Canvas Activo en Play Mode");
+            ui.separator();
+            egui::ComboBox::from_id_salt("ui_device_preview")
+                .selected_text(self.ui_preview_device.label())
+                .show_ui(ui, |ui| {
+                    for &dev in UiPreviewDevice::all() {
+                        ui.selectable_value(&mut self.ui_preview_device, dev, dev.label());
+                    }
+                });
+            ui.separator();
+            if ui.small_button("+ Panel").clicked() {
+                let w = UiWidget::new(
+                    format!("Panel_{}", self.world.ui_canvas.widgets.len() + 1),
+                    UiAnchor::Center,
+                    [0.0, 0.0],
+                    [260.0, 140.0],
+                    UiWidgetKind::Panel,
+                );
+                self.selected_ui_widget = Some(w.id);
+                self.world.ui_canvas.widgets.push(w);
+            }
+            if ui.small_button("+ Texto").clicked() {
+                let w = UiWidget::new(
+                    format!("Label_{}", self.world.ui_canvas.widgets.len() + 1),
+                    UiAnchor::TopCenter,
+                    [0.0, 22.0],
+                    [220.0, 34.0],
+                    UiWidgetKind::Label {
+                        text: "LURO ENGINE".into(),
+                        font_size: 18.0,
+                    },
+                );
+                self.selected_ui_widget = Some(w.id);
+                self.world.ui_canvas.widgets.push(w);
+            }
+            if ui.small_button("+ Botón").clicked() {
+                let w = UiWidget::new(
+                    format!("Button_{}", self.world.ui_canvas.widgets.len() + 1),
+                    UiAnchor::BottomCenter,
+                    [0.0, -28.0],
+                    [160.0, 42.0],
+                    UiWidgetKind::Button {
+                        label: "ACCIÓN".into(),
+                        action: "jump".into(),
+                    },
+                );
+                self.selected_ui_widget = Some(w.id);
+                self.world.ui_canvas.widgets.push(w);
+            }
+            if ui.small_button("+ Barra HP").clicked() {
+                let w = UiWidget::new(
+                    format!("HealthBar_{}", self.world.ui_canvas.widgets.len() + 1),
+                    UiAnchor::TopLeft,
+                    [20.0, 62.0],
+                    [220.0, 28.0],
+                    UiWidgetKind::ProgressBar {
+                        label: "MANA".into(),
+                        value: 75.0,
+                        max_value: 100.0,
+                        fill_color: [0.22, 0.58, 0.96, 1.0],
+                    },
+                );
+                self.selected_ui_widget = Some(w.id);
+                self.world.ui_canvas.widgets.push(w);
+            }
+            if ui.small_button("+ Joystick").clicked() {
+                let w = UiWidget::new(
+                    "TouchJoystick",
+                    UiAnchor::BottomLeft,
+                    [28.0, -28.0],
+                    [120.0, 120.0],
+                    UiWidgetKind::TouchJoystick {
+                        radius: 52.0,
+                        action_axis: "move".into(),
+                    },
+                );
+                self.selected_ui_widget = Some(w.id);
+                self.world.ui_canvas.widgets.push(w);
+            }
+            if ui.small_button("+ Touch Btn").clicked() {
+                let w = UiWidget::new(
+                    "TouchJump",
+                    UiAnchor::BottomRight,
+                    [-28.0, -28.0],
+                    [88.0, 88.0],
+                    UiWidgetKind::TouchButton {
+                        label: "JUMP".into(),
+                        action: "jump".into(),
+                    },
+                );
+                self.selected_ui_widget = Some(w.id);
+                self.world.ui_canvas.widgets.push(w);
+            }
+            if ui.small_button("↺ HUD Base").clicked() {
+                self.world.ui_canvas = UiCanvas::default_hud();
+                self.selected_ui_widget = self.world.ui_canvas.widgets.first().map(|w| w.id);
+            }
+        });
+        ui.separator();
+
+        let total_avail = ui.available_size();
+        let inspector_w = 275.0_f32.min(total_avail.x * 0.42);
+        let canvas_area_w = (total_avail.x - inspector_w - 14.0).max(180.0);
+        let area_h = total_avail.y.max(140.0);
+
+        ui.horizontal_top(|ui| {
+            // Left: WYSIWYG Device Resolution Canvas (click & drag widgets live!)
+            ui.vertical(|ui| {
+                let [dev_w, dev_h] = self.ui_preview_device.resolution();
+                let aspect = dev_w / dev_h.max(1.0);
+                let mut preview_w = canvas_area_w - 8.0;
+                let mut preview_h = preview_w / aspect;
+                if preview_h > area_h - 8.0 {
+                    preview_h = (area_h - 8.0).max(110.0);
+                    preview_w = (preview_h * aspect).min(canvas_area_w - 8.0);
+                }
+
+                let (frame_rect, response) = ui.allocate_exact_size(
+                    egui::vec2(preview_w, preview_h),
+                    egui::Sense::click_and_drag(),
+                );
+                let painter = ui.painter_at(frame_rect);
+                painter.rect_filled(frame_rect, 6.0, egui::Color32::from_rgb(16, 22, 34));
+                painter.rect_stroke(
+                    frame_rect,
+                    6.0,
+                    egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(71, 85, 105)),
+                );
+                // Safe-area dashed guide
+                painter.rect_stroke(
+                    frame_rect.shrink(8.0),
+                    4.0,
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(148, 163, 184, 55)),
+                );
+                painter.text(
+                    frame_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!(
+                        "{}  ({:.0}×{:.0})",
+                        self.ui_preview_device.label(),
+                        dev_w,
+                        dev_h
+                    ),
+                    egui::FontId::proportional(11.5),
+                    egui::Color32::from_rgba_unmultiplied(148, 163, 184, 90),
+                );
+
+                let ref_res = self.world.ui_canvas.reference_resolution;
+                let scale_factor = (preview_w / ref_res[0]).min(preview_h / ref_res[1]).max(0.05);
+
+                // Pick widget on press
+                if response.clicked() || response.drag_started() {
+                    if let Some(pos) = response.interact_pointer_pos() {
+                        let mut hit = None;
+                        for w in self.world.ui_canvas.widgets.iter().rev() {
+                            if !w.visible {
+                                continue;
+                            }
+                            let [wx, wy, ww, wh] = w.resolve_rect(preview_w, preview_h, ref_res);
+                            let wr = egui::Rect::from_min_size(
+                                frame_rect.min + egui::vec2(wx, wy),
+                                egui::vec2(ww, wh),
+                            );
+                            if wr.contains(pos) {
+                                hit = Some(w.id);
+                                break;
+                            }
+                        }
+                        self.selected_ui_widget = hit;
+                    }
+                }
+
+                // Drag selected widget directly inside the WYSIWYG canvas!
+                if response.dragged() {
+                    let delta = response.drag_delta();
+                    if let Some(sel_id) = self.selected_ui_widget {
+                        if let Some(w) = self.world.ui_canvas.widgets.iter_mut().find(|w| w.id == sel_id) {
+                            w.offset[0] += delta.x / scale_factor;
+                            w.offset[1] += delta.y / scale_factor;
+                        }
+                    }
+                }
+
+                for w in &self.world.ui_canvas.widgets {
+                    if !w.visible {
+                        continue;
+                    }
+                    let [wx, wy, ww, wh] = w.resolve_rect(preview_w, preview_h, ref_res);
+                    let wr = egui::Rect::from_min_size(
+                        frame_rect.min + egui::vec2(wx, wy),
+                        egui::vec2(ww, wh),
+                    );
+                    let is_sel = self.selected_ui_widget == Some(w.id);
+                    draw_ui_widget_visual(&painter, wr, w, is_sel, None);
+                }
+            });
+
+            ui.separator();
+
+            // Right: Widget list & property inspector
+            ui.vertical(|ui| {
+                ui.set_width(inspector_w);
+                egui::ScrollArea::vertical().max_height(area_h).show(ui, |ui| {
+                    ui.strong(format!("Widgets ({})", self.world.ui_canvas.widgets.len()));
+                    let widget_names: Vec<(uuid::Uuid, String, bool)> = self
+                        .world
+                        .ui_canvas
+                        .widgets
+                        .iter()
+                        .map(|w| (w.id, w.name.clone(), w.visible))
+                        .collect();
+                    for (id, name, vis) in widget_names {
+                        let sel = self.selected_ui_widget == Some(id);
+                        let prefix = if vis { "👁" } else { "🚫" };
+                        if ui.selectable_label(sel, format!("{prefix} {name}")).clicked() {
+                            self.selected_ui_widget = Some(id);
+                        }
+                    }
+
+                    if let Some(sel_id) = self.selected_ui_widget {
+                        ui.separator();
+                        let mut remove_sel = false;
+                        if let Some(w) = self.world.ui_canvas.widgets.iter_mut().find(|w| w.id == sel_id) {
+                            ui.horizontal(|ui| {
+                                ui.label("Nombre:");
+                                ui.text_edit_singleline(&mut w.name);
+                            });
+                            ui.checkbox(&mut w.visible, "Visible");
+                            egui::ComboBox::from_id_salt("ui_anchor_combo")
+                                .selected_text(format!("{:?}", w.anchor))
+                                .show_ui(ui, |ui| {
+                                    for &a in UiAnchor::all() {
+                                        ui.selectable_value(&mut w.anchor, a, format!("{a:?}"));
+                                    }
+                                });
+                            ui.horizontal(|ui| {
+                                ui.label("Offset:");
+                                ui.add(egui::DragValue::new(&mut w.offset[0]).prefix("X:").speed(1.0));
+                                ui.add(egui::DragValue::new(&mut w.offset[1]).prefix("Y:").speed(1.0));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Tamaño:");
+                                ui.add(egui::DragValue::new(&mut w.size[0]).prefix("W:").range(20.0..=1200.0));
+                                ui.add(egui::DragValue::new(&mut w.size[1]).prefix("H:").range(16.0..=800.0));
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Fondo:");
+                                ui.color_edit_button_rgba_unmultiplied(&mut w.bg_color);
+                                ui.label("Texto:");
+                                ui.color_edit_button_rgba_unmultiplied(&mut w.text_color);
+                            });
+
+                            match &mut w.kind {
+                                UiWidgetKind::Panel => {}
+                                UiWidgetKind::Label { text, font_size } => {
+                                    ui.horizontal(|ui| {
+                                        ui.label("Texto:");
+                                        ui.text_edit_singleline(text);
+                                    });
+                                    ui.add(egui::Slider::new(font_size, 10.0..=48.0).text("Tamaño"));
+                                }
+                                UiWidgetKind::Button { label, action }
+                                | UiWidgetKind::TouchButton { label, action } => {
+                                    ui.horizontal(|ui| {
+                                        ui.label("Etiqueta:");
+                                        ui.text_edit_singleline(label);
+                                    });
+                                    ui.horizontal(|ui| {
+                                        ui.label("Acción:");
+                                        ui.text_edit_singleline(action);
+                                    });
+                                }
+                                UiWidgetKind::ProgressBar { label, value, max_value, fill_color } => {
+                                    ui.horizontal(|ui| {
+                                        ui.label("Etiqueta:");
+                                        ui.text_edit_singleline(label);
+                                    });
+                                    ui.add(egui::Slider::new(value, 0.0..=(*max_value).max(1.0)).text("Valor"));
+                                    ui.add(egui::DragValue::new(max_value).prefix("Max:").range(1.0..=10000.0));
+                                    ui.horizontal(|ui| {
+                                        ui.label("Relleno:");
+                                        ui.color_edit_button_rgba_unmultiplied(fill_color);
+                                    });
+                                }
+                                UiWidgetKind::TouchJoystick { radius, action_axis } => {
+                                    ui.add(egui::Slider::new(radius, 24.0..=120.0).text("Radio"));
+                                    ui.horizontal(|ui| {
+                                        ui.label("Eje:");
+                                        ui.text_edit_singleline(action_axis);
+                                    });
+                                }
+                            }
+                            if ui.small_button("🗑 Eliminar Widget").clicked() {
+                                remove_sel = true;
+                            }
+                        }
+                        if remove_sel {
+                            self.world.ui_canvas.widgets.retain(|w| w.id != sel_id);
+                            self.selected_ui_widget = None;
+                        }
+                    }
+                });
             });
         });
     }
@@ -2141,6 +2811,144 @@ impl LuroEditorApp {
             }
             ProviderChoice::NoneOffline => {}
         }
+        ui.add_space(4.0);
+        ui.label(
+            egui::RichText::new(
+                "🤖 Cuando Ollama Local o BYOK API está activo, el Copiloto invoca Tool-Calling JSON tipado (reproducido paso a paso en vivo) con fallback automático a 0 tokens si el LLM no responde.",
+            )
+            .size(11.0)
+            .color(egui::Color32::from_rgb(148, 163, 184)),
+        );
+    }
+}
+
+fn scan_prefabs_dir() -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let dir = PathBuf::from("assets/prefabs");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("lprefab") {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    out.push((stem.to_string(), p));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+fn scan_glb_models_dir() -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let dir = PathBuf::from("assets/models");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf") {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    out.push((stem.to_string(), p.to_string_lossy().replace('\\', "/")));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+fn rgba_to_color32(c: [f32; 4]) -> egui::Color32 {
+    egui::Color32::from_rgba_unmultiplied(
+        (c[0].clamp(0.0, 1.0) * 255.0) as u8,
+        (c[1].clamp(0.0, 1.0) * 255.0) as u8,
+        (c[2].clamp(0.0, 1.0) * 255.0) as u8,
+        (c[3].clamp(0.0, 1.0) * 255.0) as u8,
+    )
+}
+
+fn draw_ui_widget_visual(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    widget: &UiWidget,
+    selected: bool,
+    live_stats: Option<(u32, u32)>,
+) {
+    let bg = rgba_to_color32(widget.bg_color);
+    let fg = rgba_to_color32(widget.text_color);
+
+    match &widget.kind {
+        UiWidgetKind::Panel => {
+            painter.rect_filled(rect, 6.0, bg);
+            painter.rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, egui::Color32::from_white_alpha(60)));
+        }
+        UiWidgetKind::Label { text, font_size } => {
+            painter.rect_filled(rect, 5.0, bg);
+            let rendered = if let Some((score, collected)) = live_stats {
+                text.replace("{score}", &score.to_string())
+                    .replace("{collected}", &collected.to_string())
+            } else {
+                text.replace("{score}", "125").replace("{collected}", "5")
+            };
+            let scaled_font = (*font_size * (rect.height() / 34.0)).clamp(9.0, 28.0);
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                rendered,
+                egui::FontId::proportional(scaled_font),
+                fg,
+            );
+        }
+        UiWidgetKind::Button { label, .. } => {
+            painter.rect_filled(rect, 8.0, bg);
+            painter.rect_stroke(rect, 8.0, egui::Stroke::new(1.5_f32, egui::Color32::from_white_alpha(120)));
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional((rect.height() * 0.40).clamp(9.0, 22.0)),
+                fg,
+            );
+        }
+        UiWidgetKind::ProgressBar { label, value, max_value, fill_color } => {
+            painter.rect_filled(rect, 6.0, bg);
+            let ratio = (*value / max_value.max(1.0)).clamp(0.0, 1.0);
+            let inner = rect.shrink(3.0);
+            let fill_rect = egui::Rect::from_min_size(inner.min, egui::vec2(inner.width() * ratio, inner.height()));
+            painter.rect_filled(fill_rect, 4.0, rgba_to_color32(*fill_color));
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                format!("{label} {:.0}/{:.0}", value, max_value),
+                egui::FontId::proportional((rect.height() * 0.48).clamp(8.5, 18.0)),
+                fg,
+            );
+        }
+        UiWidgetKind::TouchJoystick { .. } => {
+            let r = (rect.width().min(rect.height()) * 0.48).max(12.0);
+            painter.circle_filled(rect.center(), r, bg);
+            painter.circle_stroke(rect.center(), r, egui::Stroke::new(2.0_f32, egui::Color32::from_white_alpha(150)));
+            painter.circle_filled(rect.center(), r * 0.38, egui::Color32::from_white_alpha(145));
+        }
+        UiWidgetKind::TouchButton { label, .. } => {
+            let r = (rect.width().min(rect.height()) * 0.48).max(12.0);
+            painter.circle_filled(rect.center(), r, bg);
+            painter.circle_stroke(rect.center(), r, egui::Stroke::new(2.0_f32, egui::Color32::from_white_alpha(170)));
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                label,
+                egui::FontId::proportional((r * 0.38).clamp(8.0, 18.0)),
+                fg,
+            );
+        }
+    }
+
+    if selected {
+        painter.rect_stroke(
+            rect.expand(2.0),
+            6.0,
+            egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(56, 189, 248)),
+        );
     }
 }
 
@@ -2163,6 +2971,7 @@ impl TabViewer for LuroTabViewer<'_> {
             EditorTab::AiCopilot => self.app.ui_ai_copilot(ui),
             EditorTab::Inspector => self.app.ui_inspector(ui),
             EditorTab::Assets => self.app.ui_assets(ui),
+            EditorTab::UiDesigner => self.app.ui_designer(ui),
             EditorTab::ShaderGraph => self.app.ui_shader_graph(ui),
             EditorTab::Animator => self.app.ui_animator(ui),
             EditorTab::MultimodalAi => self.app.ui_multimodal_ai(ui),
@@ -2248,6 +3057,34 @@ impl eframe::App for LuroEditorApp {
             .style(DockStyle::from_egui(ctx.style().as_ref()))
             .show(ctx, &mut viewer);
         self.dock_state = dock_state;
+
+        // Floating Drag & Drop visual cursor indicator for Content Browser assets / prefabs
+        if let Some(payload) = &self.dragging_asset {
+            let label = match payload {
+                DragAssetPayload::Builtin { name, .. } => format!("📦 Soltar '{name}'"),
+                DragAssetPayload::PrefabFile { name, .. } => format!("🧩 Soltar Prefab '{name}.lprefab'"),
+                DragAssetPayload::GltfFile { name, .. } => format!("🗿 Soltar Modelo '{name}'"),
+            };
+            if let Some(pos) = ctx.pointer_hover_pos() {
+                let fg = ctx.layer_painter(egui::LayerId::new(
+                    egui::Order::Tooltip,
+                    egui::Id::new("luro_drag_preview"),
+                ));
+                let pill = egui::Rect::from_min_size(pos + egui::vec2(14.0, 12.0), egui::vec2(215.0, 26.0));
+                fg.rect_filled(pill, 6.0, egui::Color32::from_rgba_unmultiplied(14, 116, 144, 238));
+                fg.rect_stroke(pill, 6.0, egui::Stroke::new(1.2_f32, egui::Color32::WHITE));
+                fg.text(
+                    pill.center(),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    egui::FontId::proportional(11.5),
+                    egui::Color32::WHITE,
+                );
+            }
+            if !ctx.input(|i| i.pointer.primary_down()) {
+                self.dragging_asset = None;
+            }
+        }
 
         ctx.request_repaint();
     }

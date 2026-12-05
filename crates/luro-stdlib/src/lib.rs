@@ -9,6 +9,7 @@ use luro_core::{
     StableId, Tag, Transform3D,
 };
 use luro_input::InputState;
+use luro_physics::{resolve_horizontal_collision_3d, NavGrid, PhysicsWorld};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use uuid::Uuid;
@@ -59,6 +60,10 @@ pub struct StdlibRuntimeState {
     pub collected_count: u32,
     pub elapsed: f32,
     pub events_emitted: Vec<String>,
+    pub nav_grid: NavGrid,
+    nav_built_for_count: usize,
+    nav_repath_timer: f32,
+    pub enemy_paths: HashMap<Uuid, Vec<Vec3>>,
 }
 
 impl StdlibRuntimeState {
@@ -69,6 +74,18 @@ impl StdlibRuntimeState {
         self.collected_count = 0;
         self.elapsed = 0.0;
         self.events_emitted.clear();
+        self.nav_grid.clear();
+        self.nav_built_for_count = 0;
+        self.nav_repath_timer = 0.0;
+        self.enemy_paths.clear();
+    }
+
+    pub fn rebuild_navgrid<F>(&mut self, world: &LuroWorld, ground_height: &F)
+    where
+        F: Fn(f32, f32) -> f32,
+    {
+        self.nav_grid.rebuild_from_world(world, ground_height, 0.45);
+        self.nav_built_for_count = world.entity_count();
     }
 
     /// Executes all built-in `luro.*` behaviors attached to entities in `world` (0 AI tokens!).
@@ -77,12 +94,50 @@ impl StdlibRuntimeState {
         self.tick_with_ground(world, input, dt, |_, _| 0.0);
     }
 
-    pub fn tick_with_ground<F>(&mut self, world: &mut LuroWorld, input: &InputState, dt: f32, ground_height: F)
-    where
+    pub fn tick_with_ground<F>(
+        &mut self,
+        world: &mut LuroWorld,
+        input: &InputState,
+        dt: f32,
+        ground_height: F,
+    ) where
+        F: Fn(f32, f32) -> f32,
+    {
+        self.tick_internal(world, None, input, dt, ground_height);
+    }
+
+    /// Full physics-coupled tick: uses Rapier `KinematicCharacterController` wall sliding for
+    /// 3D players and dynamic A* `NavGrid` pathfinding for enemies.
+    pub fn tick_with_physics<F>(
+        &mut self,
+        world: &mut LuroWorld,
+        physics: &mut PhysicsWorld,
+        input: &InputState,
+        dt: f32,
+        ground_height: F,
+    ) where
+        F: Fn(f32, f32) -> f32,
+    {
+        self.tick_internal(world, Some(physics), input, dt, ground_height);
+    }
+
+    fn tick_internal<F>(
+        &mut self,
+        world: &mut LuroWorld,
+        mut physics: Option<&mut PhysicsWorld>,
+        input: &InputState,
+        dt: f32,
+        ground_height: F,
+    ) where
         F: Fn(f32, f32) -> f32,
     {
         self.elapsed += dt;
+        self.nav_repath_timer += dt;
         self.events_emitted.clear();
+
+        if self.nav_built_for_count != world.entity_count() {
+            self.rebuild_navgrid(world, &ground_height);
+        }
 
         let move_x = (input.is_action_pressed("move_right") as i32
             - input.is_action_pressed("move_left") as i32) as f32;
@@ -104,7 +159,7 @@ impl StdlibRuntimeState {
             }
         }
 
-        // First pass: update player so enemies can react to the player's latest position
+        // First pass: update player with real Rapier collision & wall sliding + terrain sampling
         for (uuid, uri, params) in &updates {
             let Some(entity) = world.entity_by_uuid(*uuid) else { continue };
             match uri.as_str() {
@@ -112,10 +167,40 @@ impl StdlibRuntimeState {
                     let base_speed = parse_f32(params, "walk_speed", 9.5);
                     let speed = if sprinting { base_speed * 1.65 } else { base_speed };
                     let jump_force = parse_f32(params, "jump_force", 11.5);
+                    let cur_pos = world
+                        .ecs
+                        .get::<&Transform3D>(entity)
+                        .ok()
+                        .map(|t| t.position);
+                    let Some(cur_pos) = cur_pos else { continue };
+
+                    let dir = Vec3::new(move_x, 0.0, -move_y).normalize_or_zero();
+                    let desired_delta = Vec3::new(dir.x * speed * dt, 0.0, dir.z * speed * dt);
+
+                    // 1. Rapier KinematicCharacterController wall-sliding (when PhysicsWorld is attached)
+                    let mut next_pos = if let Some(phys) = physics.as_deref_mut() {
+                        let moved = phys.move_character_3d(
+                            world,
+                            *uuid,
+                            cur_pos,
+                            desired_delta,
+                            0.55,
+                            0.38,
+                            dt,
+                        );
+                        cur_pos + Vec3::new(moved.x, 0.0, moved.z)
+                    } else {
+                        cur_pos + desired_delta
+                    };
+
+                    // 2. Horizontal static-obstacle wall sliding safety net (covers legacy scenes without colliders)
+                    next_pos = resolve_horizontal_collision_3d(world, *uuid, cur_pos, next_pos, 0.42);
+                    next_pos.x = next_pos.x.clamp(-22.5, 22.5);
+                    next_pos.z = next_pos.z.clamp(-22.5, 22.5);
+
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
-                        let dir = Vec3::new(move_x, 0.0, -move_y).normalize_or_zero();
-                        t.position.x = (t.position.x + dir.x * speed * dt).clamp(-22.5, 22.5);
-                        t.position.z = (t.position.z + dir.z * speed * dt).clamp(-22.5, 22.5);
+                        t.position.x = next_pos.x;
+                        t.position.z = next_pos.z;
                         if dir.length_squared() > 0.01 {
                             let target_yaw = dir.x.atan2(dir.z);
                             let target_rot = Quat::from_rotation_y(target_yaw);
@@ -185,7 +270,12 @@ impl StdlibRuntimeState {
             }
         }
 
-        // Second pass: collectibles + Smart Enemy FSM (Patrol -> Vision Detect -> Chase Player!)
+        let should_repath = self.nav_repath_timer >= 0.35;
+        if should_repath {
+            self.nav_repath_timer = 0.0;
+        }
+
+        // Second pass: collectibles + Smart Enemy FSM with A* NavGrid pathfinding & wall sliding!
         for (uuid, uri, params) in &updates {
             let Some(entity) = world.entity_by_uuid(*uuid) else { continue };
             match uri.as_str() {
@@ -198,25 +288,75 @@ impl StdlibRuntimeState {
                 "luro.ai.patrol_enemy" => {
                     let speed = parse_f32(params, "patrol_speed", 2.4);
                     let radius = parse_f32(params, "patrol_radius", 3.5);
-                    let aggro_range = parse_f32(params, "aggro_range", 6.5);
-                    if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
-                        let mut chasing = false;
-                        if let Some(p_pos) = player_pos {
-                            let to_player = Vec3::new(p_pos.x - t.position.x, 0.0, p_pos.z - t.position.z);
-                            let dist = to_player.length();
-                            if dist > 1.3 && dist < aggro_range {
-                                let dir = to_player / dist;
-                                t.position.x += dir.x * (speed * 1.35) * dt;
-                                t.position.z += dir.z * (speed * 1.35) * dt;
-                                let target_rot = Quat::from_rotation_y(dir.x.atan2(dir.z));
-                                t.rotation = t.rotation.slerp(target_rot, (dt * 8.0).min(1.0));
+                    let aggro_range = parse_f32(params, "aggro_range", 8.5);
+                    let cur_pos = world
+                        .ecs
+                        .get::<&Transform3D>(entity)
+                        .ok()
+                        .map(|t| t.position);
+                    let Some(cur_pos) = cur_pos else { continue };
+
+                    let mut desired_pos = cur_pos;
+                    let mut target_yaw: Option<f32> = None;
+                    let mut chasing = false;
+
+                    if let Some(p_pos) = player_pos {
+                        let to_player = Vec3::new(p_pos.x - cur_pos.x, 0.0, p_pos.z - cur_pos.z);
+                        let dist = to_player.length();
+                        if dist > 1.3 && dist < aggro_range {
+                            // Recompute A* path periodically or when path cache is empty
+                            let needs_path = should_repath
+                                || self.enemy_paths.get(uuid).map(|p| p.is_empty()).unwrap_or(true);
+                            if needs_path {
+                                if let Some(new_path) = self.nav_grid.find_path(cur_pos, p_pos) {
+                                    self.enemy_paths.insert(*uuid, new_path);
+                                }
+                            }
+
+                            // Follow next A* waypoint if available, otherwise direct chase
+                            let mut move_target = p_pos;
+                            if let Some(path) = self.enemy_paths.get_mut(uuid) {
+                                while let Some(&wp) = path.first() {
+                                    let d = Vec3::new(wp.x - cur_pos.x, 0.0, wp.z - cur_pos.z).length();
+                                    if d < 0.55 && path.len() > 1 {
+                                        path.remove(0);
+                                    } else {
+                                        move_target = wp;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            let to_wp = Vec3::new(move_target.x - cur_pos.x, 0.0, move_target.z - cur_pos.z);
+                            let wp_dist = to_wp.length();
+                            if wp_dist > 0.05 {
+                                let dir = to_wp / wp_dist;
+                                let step = (speed * 1.35 * dt).min(wp_dist);
+                                desired_pos.x += dir.x * step;
+                                desired_pos.z += dir.z * step;
+                                target_yaw = Some(dir.x.atan2(dir.z));
                                 chasing = true;
                             }
+                        } else {
+                            self.enemy_paths.remove(uuid);
                         }
-                        if !chasing {
-                            let vx = (self.elapsed * speed).cos() * radius * 0.55;
-                            t.position.x += vx * dt;
-                            t.rotation = Quat::from_rotation_y(if vx >= 0.0 { 1.4 } else { -1.4 });
+                    }
+
+                    if !chasing {
+                        let vx = (self.elapsed * speed).cos() * radius * 0.55;
+                        desired_pos.x += vx * dt;
+                        target_yaw = Some(if vx >= 0.0 { 1.4 } else { -1.4 });
+                    }
+
+                    // Keep enemies out of static walls/boulders with smooth wall sliding
+                    let resolved = resolve_horizontal_collision_3d(world, *uuid, cur_pos, desired_pos, 0.48);
+
+                    if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
+                        t.position.x = resolved.x.clamp(-22.0, 22.0);
+                        t.position.z = resolved.z.clamp(-22.0, 22.0);
+                        if let Some(yaw) = target_yaw {
+                            let target_rot = Quat::from_rotation_y(yaw);
+                            t.rotation = t.rotation.slerp(target_rot, (dt * 8.0).min(1.0));
                         }
                         let g = ground_height(t.position.x, t.position.z);
                         t.position.y = g + 1.25 + (self.elapsed * 3.0).sin() * 0.16;
@@ -351,16 +491,24 @@ pub mod procedural {
         arch.mesh = Some(MeshComponent::primitive("builtin://ruin_arch", [1.0, 1.0, 1.0, 1.0]));
         scene.entities.push(arch);
 
-        // Village Cottage & Watchtower
+        // Village Cottage & Watchtower (with static physics colliders for Rapier & NavGrid)
         let mut cottage = EntityBlueprint::new("VillageCottage");
         cottage.transform = Transform3D::from_xyz(-7.5, 0.0, -3.5);
         cottage.transform.rotation = Quat::from_rotation_y(0.55);
         cottage.mesh = Some(MeshComponent::primitive("builtin://house", [1.0, 1.0, 1.0, 1.0]));
+        cottage.rigid_body = Some(RigidBodyKind::Static);
+        cottage.collider = Some(ColliderShape::Box {
+            half_extents: [1.6, 1.5, 1.6],
+        });
         scene.entities.push(cottage);
 
         let mut tower = EntityBlueprint::new("WatchTower");
         tower.transform = Transform3D::from_xyz(8.0, 0.0, -5.0);
         tower.mesh = Some(MeshComponent::primitive("builtin://tower", [1.0, 1.0, 1.0, 1.0]));
+        tower.rigid_body = Some(RigidBodyKind::Static);
+        tower.collider = Some(ColliderShape::Box {
+            half_extents: [1.3, 2.5, 1.3],
+        });
         scene.entities.push(tower);
 
         // Treasure Chest & Supply Crates
@@ -394,6 +542,11 @@ pub mod procedural {
             tree.transform = Transform3D::from_xyz(angle.cos() * dist, 0.0, angle.sin() * dist);
             tree.transform.scale = Vec3::splat(s);
             tree.mesh = Some(MeshComponent::primitive("builtin://pine_tree", [1.0, 1.0, 1.0, 1.0]));
+            tree.rigid_body = Some(RigidBodyKind::Static);
+            tree.collider = Some(ColliderShape::Capsule {
+                half_height: 1.2 * s,
+                radius: 0.42 * s,
+            });
             scene.entities.push(tree);
         }
 
@@ -401,10 +554,13 @@ pub mod procedural {
         for i in 0..5 {
             let angle = (i as f32 / 5.0) * std::f32::consts::TAU + 0.4;
             let dist = 7.0 + next_f32() * 4.0;
+            let s = 0.75 + next_f32() * 0.6;
             let mut rock = EntityBlueprint::new(format!("Boulder_{}", i + 1));
             rock.transform = Transform3D::from_xyz(angle.cos() * dist, 0.0, angle.sin() * dist);
-            rock.transform.scale = Vec3::splat(0.75 + next_f32() * 0.6);
+            rock.transform.scale = Vec3::splat(s);
             rock.mesh = Some(MeshComponent::primitive("builtin://rock", [1.0, 1.0, 1.0, 1.0]));
+            rock.rigid_body = Some(RigidBodyKind::Static);
+            rock.collider = Some(ColliderShape::Sphere { radius: 0.75 * s });
             scene.entities.push(rock);
         }
 
@@ -805,5 +961,59 @@ mod tests {
         let entity = world.entity_by_uuid(player_id).unwrap();
         let pos = world.ecs.get::<&Transform3D>(entity).unwrap().position;
         assert!(pos.x > 2.0, "Player should move right along +X, got {}", pos.x);
+    }
+
+    #[test]
+    fn enemy_follows_astar_navgrid_around_wall_towards_player() {
+        let mut scene = SceneDocument::new("EnemyNavArena", SceneMode::D3);
+
+        let mut player = EntityBlueprint::new("HeroPlayer");
+        player.tag = Some("Player".into());
+        player.transform = Transform3D::from_xyz(0.0, 0.85, -3.5);
+        player.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.tps_3d".into(),
+            params: BTreeMap::new(),
+        });
+        scene.entities.push(player);
+
+        // Wall right between enemy (z=+3.5) and player (z=-3.5)
+        let mut wall = EntityBlueprint::new("CenterWall");
+        wall.transform = Transform3D::from_xyz(0.0, 1.0, 0.0);
+        wall.rigid_body = Some(RigidBodyKind::Static);
+        wall.collider = Some(ColliderShape::Box {
+            half_extents: [2.5, 1.5, 0.5],
+        });
+        scene.entities.push(wall);
+
+        let mut enemy = EntityBlueprint::new("Sentinel");
+        enemy.tag = Some("Enemy".into());
+        enemy.transform = Transform3D::from_xyz(0.0, 1.25, 3.5);
+        enemy.scripts.push(ScriptAttachment {
+            script_uri: "luro.ai.patrol_enemy".into(),
+            params: BTreeMap::from([
+                ("patrol_speed".into(), "3.5".into()),
+                ("aggro_range".into(), "12.0".into()),
+            ]),
+        });
+        let enemy_id = enemy.uuid;
+        scene.entities.push(enemy);
+
+        let mut world = LuroWorld::from_scene(&scene);
+        let mut physics = PhysicsWorld::new(SceneMode::D3);
+        let mut stdlib = StdlibRuntimeState::default();
+        let input = InputState::new(InputMap::default_action_map());
+
+        let mut max_lateral_detour = 0.0f32;
+        for _ in 0..90 {
+            stdlib.tick_with_physics(&mut world, &mut physics, &input, 1.0 / 30.0, |_, _| 0.0);
+            let e = world.entity_by_uuid(enemy_id).unwrap();
+            let pos = world.ecs.get::<&Transform3D>(e).unwrap().position;
+            max_lateral_detour = max_lateral_detour.max(pos.x.abs());
+        }
+
+        assert!(
+            max_lateral_detour > 2.2,
+            "Enemy should detour laterally around the center wall via A*, max |x|={max_lateral_detour}"
+        );
     }
 }

@@ -104,35 +104,35 @@ En vez de cobrar créditos por cada prompt o generar código desechable, Luro ap
 Cada sprint entrega una mejora visual y funcional enorme, compilando y pasando pruebas al final de cada etapa:
 
 ### Sprint 1 (`v0.3`) — Salto Visual 3D: Sombras Reales (CSM), PBR con Texturas, glTF Completo & Post-Procesado (Bloom + SSAO)
-- [ ] Pipeline HDR (`Rgba16Float`) + **Bloom** + **ACES Tone Mapping** + **MSAA/FXAA**.
-- [ ] **Cascaded Shadow Maps (CSM)** con PCF suave para luz direccional + luces Point/Spot dinámicas.
-- [ ] **Materiales PBR completos** (`.lmat`: Albedo, Normal Map, Metallic/Roughness, AO, Emissive) + generación procedural de texturas PBR base (madera, piedra, césped, metal, ladrillo) con 0 archivos externos.
-- [ ] **Importador glTF 2.0 / GLB completo** (múltiples nodos, texturas embebidas, materiales PBR, normal maps) + **GPU Instancing** para bosques/rocas/hierba masivos.
-- [ ] **Agua animada** + **Sistema de Partículas 3D/2D** (polvo, chispas, magia, lluvia).
+- [x] Pipeline HDR + **Bloom** + **ACES Tone Mapping** (base implementado en `luro-render`; pendiente SSAO/MSAA 4x).
+- [ ] **Cascaded Shadow Maps (CSM)** de 3–4 cascadas + luces Point/Spot Clustered (actualmente PCF 2048×2048 1 cascada + Point Lights dinámicas).
+- [x] **Materiales PBR** con Albedo + Normal Maps procedurales y generador multimodal cacheado en Luro Vault (pendiente mapa AO/Emissive `.lmat` dedicado).
+- [ ] **Importador glTF 2.0 / GLB completo** con múltiples sub-mallas + **GPU Instancing** automático + Frustum Culling (base `.glb` y esqueletos implementados).
+- [x] **Agua animada con Fresnel** + **Sistema de Partículas 3D**.
 - **Demo verificable:** Una escena 3D con sombras suaves en tiempo real, materiales con relieve (normal maps), reflejo/bloom en cristales, agua animada, partículas y 5,000+ instancias a 120 FPS.
 
 ### Sprint 2 (`v0.4`) — Editor Profesional v2: Gizmos 3D Arrastrables, Docking, Cámara Fly, Content Browser & Terrain Sculptor
-- [ ] Integrar **`egui_dock`** con layouts guardables y paneles separables.
-- [ ] **Gizmos 3D/2D interactivos reales** arrastrables con mouse (Translate ejes/planos, Rotate anillos, Scale cubos, snapping `Ctrl`, Local/World).
-- [ ] **Cámara Fly estilo Unreal** (`RMB + WASD/QE`), multi-selección, `Ctrl+D`, `F`, modos de vista (*Lit/Wireframe/Normals/Colliders*).
-- [ ] **Content Browser visual** con drag & drop de `.glb`/`.png`/`.wav`/`.luau` y thumbnails generados en GPU.
-- [ ] **Brochas de Esculpido de Terreno & Pintura de Biomas** (heightmap editable en vivo + brocha de follaje instanciado) sincronizado con `rapier3d::HeightField`.
-- [ ] **Undo/Redo completo** transaccional (incluyendo acciones del Copiloto IA).
+- [x] Integrar **`egui_dock`** con layouts guardables y paneles separables (15 pestañas acoplables).
+- [x] **Gizmos 3D/2D interactivos reales** arrastrables con mouse (Translate, Rotate, Scale).
+- [x] **Cámara Fly estilo Unreal** (`RMB + WASD/QE`), `Ctrl+D`, `F`, modos de vista (*Lit/Wireframe/Normals/Colliders*).
+- [x] **Content Browser visual** con **Drag & Drop** de prefabs `.lprefab`, modelos `.glb` y assets directamente al Viewport 3D y Jerarquía (pendiente thumbnails GPU).
+- [x] **Brochas de Esculpido de Terreno** en vivo (`EditableTerrain`, elevar/bajar/suavizar/aplanar) con muestreo de altura en Play Mode.
+- [x] **Undo/Redo completo** transaccional (entidades, prefabs y acciones del Copiloto IA con **Live AI Preview**).
 - **Demo verificable:** Construir un nivel 3D desde cero esculpiendo montañas, pintando caminos/bosques, arrastrando modelos `.glb` y ajustándolos con gizmos interactivos.
 
 ### Sprint 3 (`v0.5`) — Gameplay AAA: Física Real con Terreno, Animación Esquelética glTF, NavMesh, Audio 3D y Editor Luau/UI
-- [ ] **Character Controller físico real** de Rapier 3D/2D (rampas, escaleras, plataformas móviles, colisión real con terreno y edificios).
-- [ ] **Animación Esquelética glTF + GPU Skinning** + Animation Timeline & State Machine (`Idle`/`Run`/`Jump`/`Attack`).
-- [ ] **NavMesh 3D / A* 2D + Behavior Trees** para enemigos y NPCs inteligentes.
-- [ ] **UI Canvas Designer visual (WYSIWYG)** con preview de PC, Steam Deck, Android e iOS + controles táctiles reales funcionales.
-- [ ] **Editor de código Luau integrado** con hot-reload en vivo + sistema de **Nested Prefabs (`.lprefab`)**.
+- [x] **Character Controller físico real** de Rapier 3D (`KinematicCharacterController` con colisión real, autostep y **wall sliding**) + muestreo de terreno.
+- [x] **Animación Esquelética `.glb`** + rig integrado de 6 huesos (*Idle / Run / Slash*) sincronizado en Play Mode (pendiente GPU Skinning completo y State Machine visual).
+- [x] **NavGrid A\* dinámico** (evasión de obstáculos estáticos y pendientes del terreno) integrado con IA de enemigos en Play Mode.
+- [x] **UI Canvas Designer visual (WYSIWYG)** con vista previa de **PC 16:9**, **Steam Deck 16:10**, **Android** e **iOS** + overlay vivo e interactivo (controles táctiles) en Play Mode.
+- [x] **Editor de código Luau integrado** con validación `--!strict` + sistema de **Prefabs (`.lprefab`)** con herencia de hijos y overrides.
 - **Demo verificable:** Juego de acción 3D y platformer 2D con personajes animados glTF, enemigos navegando alrededor de obstáculos, combate, HUD responsive y audio 3D.
 
 ### Sprint 4 (`v0.6`) — AI Copilot v2 (Tool-Calling Real + World Dressing + Shader Copilot + Asset Generators + Vault Semántico)
-- [ ] **Tool-Calling Engine real** en `luro-ai` (con soporte nativo para Ollama local + Gemini/Claude/OpenAI BYOK) capaz de ejecutar cadenas de herramientas del motor en 1 transacción Undoable.
-- [ ] **AI World Dressing Determinista:** 1 Spec JSON → colocación de biomas, caminos, aldeas, iluminación y encuentros en < 100 ms.
-- [ ] **AI Shader & Material Copilot** con validación `naga` WGSL en vivo + promoción automática al Vault.
-- [ ] **Conectores Multimodales de Assets (Local-First + BYOK):** Texturas PBR seamless (ComfyUI/Flux/API), Modelos 3D `.glb` (Hunyuan3D/Tripo/Meshy con auto-collider & auto-LOD) y Sprites 2D con recorte alfa.
+- [x] **Tool-Calling Engine real** en `luro-ai` (JSON tipado con 9 herramientas atómicas para Ollama local + BYOK OpenAI-compatible/Gemini) conectado a **`LiveAiSession`** en 1 transacción Undoable y con fallback automático a 0 tokens.
+- [x] **AI World Dressing Determinista:** `BiomeSpec` compacto → colocación Poisson con distancia mínima, filtrado por pendiente, despeje de caminos y relieve compatible con `LiveAiSession` (0 tokens).
+- [x] **AI Shader & Material Copilot** con Shader Graph visual por nodos y validación **`naga`** WGSL en vivo.
+- [x] **Conectores Multimodales de Assets (Local-First + BYOK):** Texturas PBR Albedo + Normal (`ProceduralZeroCost` $0, ComfyUI local, OpenAI BYOK) cacheadas en Luro Vault.
 - [ ] **Luro Vault v2:** SQLite FTS5 + Embeddings ONNX locales + sincronización con Registry Open Source comunitario.
 - **Demo verificable:** Escribir en el chat *"crea una isla volcánica estilizada con templo antiguo, río de lava con shader brillante, 3 guardias patrullando y música ambiental"* → el editor esculpe terreno, genera/reutiliza materiales y shader de lava, coloca assets con biomas y corre **AI QA Playtest** automático.
 

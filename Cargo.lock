@@ -1841,6 +1841,7 @@ dependencies = [
  "glam",
  "luro-core",
  "luro-input",
+ "luro-physics",
  "serde",
  "uuid",
 ]

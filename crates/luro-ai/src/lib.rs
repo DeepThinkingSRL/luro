@@ -10,7 +10,11 @@ pub mod agent;
 pub mod multimodal;
 pub mod qa;
 
-pub use agent::{AgentReply, AiSceneAgent, TerrainAiOp};
+pub use agent::{
+    dress_biome_deterministic, parse_tool_calls_json, summarize_scene_for_llm, tool_schema_prompt,
+    AgentReply, AiSceneAgent, AiToolCall, BiomeKind, BiomeSpec, TerrainAiOp, ToolCallPlan,
+    WorldDressingResult,
+};
 pub use multimodal::{
     generate_or_reuse_pbr_texture, pick_mesh_for_3d_prompt, GeneratedMaterialAsset,
     MultimodalBackend, MultimodalConfig,
@@ -58,6 +62,19 @@ pub trait AiProvider {
         request: &GenerationRequest,
     ) -> Result<GeneratedArtifact, AiError>;
     fn generate_new(&self, request: &GenerationRequest) -> Result<GeneratedArtifact, AiError>;
+
+    /// Plans a typed JSON list of atomic engine tool calls (`ToolCallPlan`) from a user prompt
+    /// and compact scene summary. Providers that do not support tool-calling return `Err`,
+    /// letting `AiSceneAgent` fall back cleanly to 0-token deterministic execution.
+    fn plan_tool_calls(
+        &self,
+        _prompt: &str,
+        _scene_summary: &str,
+    ) -> Result<(String, u32), AiError> {
+        Err(AiError::Provider(
+            "Tool-calling is not supported by this provider".into(),
+        ))
+    }
 }
 
 /// Local Ollama provider (`http://localhost:11434`, $0 API cost).
@@ -95,6 +112,29 @@ impl OllamaProvider {
             .map_err(|e| AiError::Provider(format!("Invalid Ollama JSON: {e}")))?;
         let text = val["response"].as_str().unwrap_or("").to_string();
         let tokens = val["eval_count"].as_u64().unwrap_or(250) as u32;
+        Ok((text, tokens))
+    }
+    fn complete_json(&self, system: &str, prompt: &str) -> Result<(String, u32), AiError> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(20))
+            .build();
+        let body = serde_json::json!({
+            "model": self.model,
+            "system": system,
+            "prompt": prompt,
+            "format": "json",
+            "stream": false,
+            "options": { "temperature": 0.2 }
+        });
+        let resp = agent
+            .post(&self.endpoint)
+            .send_json(body)
+            .map_err(|e| AiError::Provider(format!("Ollama tool-calling request failed: {e}")))?;
+        let val: serde_json::Value = resp
+            .into_json()
+            .map_err(|e| AiError::Provider(format!("Invalid Ollama JSON: {e}")))?;
+        let text = val["response"].as_str().unwrap_or("").to_string();
+        let tokens = val["eval_count"].as_u64().unwrap_or(200) as u32;
         Ok((text, tokens))
     }
 }
@@ -153,6 +193,17 @@ impl AiProvider for OllamaProvider {
             tokens_used: tokens,
         })
     }
+
+    fn plan_tool_calls(
+        &self,
+        prompt: &str,
+        scene_summary: &str,
+    ) -> Result<(String, u32), AiError> {
+        let user_prompt = format!(
+            "Current scene:\n{scene_summary}\n\nUser request:\n{prompt}\n\nReturn ONLY the JSON object."
+        );
+        self.complete_json(tool_schema_prompt(), &user_prompt)
+    }
 }
 
 /// BYOK Cloud provider supporting any OpenAI-compatible Chat Completions endpoint (OpenAI, OpenRouter, Groq, etc.).
@@ -173,6 +224,34 @@ impl OpenAiCompatibleProvider {
             "model": self.model,
             "messages": [
                 {"role": "system", "content": "Output ONLY valid Luau code starting with --!strict."},
+                {"role": "user", "content": prompt}
+            ],
+            "temperature": 0.2
+        });
+        let resp = agent
+            .post(&url)
+            .set("Authorization", &format!("Bearer {}", self.api_key))
+            .send_json(body)
+            .map_err(|e| AiError::Provider(format!("Cloud API request failed: {e}")))?;
+        let val: serde_json::Value = resp
+            .into_json()
+            .map_err(|e| AiError::Provider(format!("Invalid Cloud JSON: {e}")))?;
+        let text = val["choices"][0]["message"]["content"]
+            .as_str()
+            .unwrap_or("")
+            .to_string();
+        let tokens = val["usage"]["total_tokens"].as_u64().unwrap_or(300) as u32;
+        Ok((text, tokens))
+    }
+    fn complete_with_system(&self, system: &str, prompt: &str) -> Result<(String, u32), AiError> {
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_secs(25))
+            .build();
+        let url = format!("{}/chat/completions", self.base_url.trim_end_matches('/'));
+        let body = serde_json::json!({
+            "model": self.model,
+            "messages": [
+                {"role": "system", "content": system},
                 {"role": "user", "content": prompt}
             ],
             "temperature": 0.2
@@ -240,6 +319,17 @@ impl AiProvider for OpenAiCompatibleProvider {
             source_payload: ensure_strict_header(&code),
             tokens_used: tokens,
         })
+    }
+
+    fn plan_tool_calls(
+        &self,
+        prompt: &str,
+        scene_summary: &str,
+    ) -> Result<(String, u32), AiError> {
+        let user_prompt = format!(
+            "Current scene:\n{scene_summary}\n\nUser request:\n{prompt}\n\nRespond ONLY with valid JSON matching the schema."
+        );
+        self.complete_with_system(tool_schema_prompt(), &user_prompt)
     }
 }
 

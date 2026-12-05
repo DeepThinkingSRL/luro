@@ -10,5 +10,6 @@ repository.workspace = true
 glam.workspace = true
 luro-core.workspace = true
 luro-input.workspace = true
+luro-physics.workspace = true
 serde.workspace = true
 uuid.workspace = true
