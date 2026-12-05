@@ -5,6 +5,8 @@
 //! - Animated Stylized Water + Additive 3D Particles VFX + Editable Terrain Heightfield
 
 pub mod mesh;
+pub mod shader_graph;
+pub mod skeleton;
 pub mod terrain;
 pub mod textures;
 pub mod wgpu_renderer;
@@ -15,6 +17,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use mesh::{load_gltf_mesh, LineVertex, MeshData, Vertex3D};
+pub use shader_graph::{validate_wgsl_with_naga, ShaderGraph, ShaderLink, ShaderNode, ShaderNodeKind};
+pub use skeleton::{AnimationClip, Bone, SkinnedAsset};
 pub use terrain::{EditableTerrain, TerrainBrush};
 pub use wgpu_renderer::{GizmoAxis, RenderDebugMode, RenderOverlayOptions, WgpuSceneRenderer};
 

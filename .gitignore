@@ -4,7 +4,7 @@
 *.pdb
 
 # Luro local cache, builds & vault indexes
-/.luro/
+.luro/
 /dist/
 *.lpak
 *.lpkg

@@ -1,11 +1,21 @@
-//! Luro Engine Pro Visual Editor — AAA `wgpu` PBR/Shadows/Bloom Viewport + Draggable 3D Gizmos
-//! + Unreal Fly Camera + Live Terrain Sculptor + Luau Editor + Profiler/AI QA + AI Copilot.
+//! Luro Engine Pro — Unreal-5-Class Free-Docking Visual Editor (`egui_dock` + `wgpu` AAA PBR).
+//!
+//! Includes:
+//! - Free-docking workspace (`egui_dock`: drag, split, stack & reset layouts)
+//! - 2048px PCF Soft Shadows + PBR Normal Maps + HDR Bloom + Animated Water + 3D Particles
+//! - Draggable 3D Gizmos + Unreal Fly Camera + Live Terrain Sculptor
+//! - Live Skeletal Animator (Mixamo/Blender `.glb` + built-in 6-bone Rigged Hero Idle/Run/Slash)
+//! - Visual Material / Shader Graph with draggable nodes, Bezier wires & `naga` WGSL validation
+//! - Multimodal PBR Texture & 3D Asset Generator (ComfyUI / BYOK / $0 Local + Luro Vault cache)
+//! - Interactive AI Copilot Chat + Luau Editor + Live Profiler & AI QA Playtester + Steam/Mobile Export
 
 use eframe::egui;
+use egui_dock::{DockArea, DockState, NodeIndex, Style as DockStyle, TabViewer};
 use glam::{EulerRot, Quat, Vec3};
 use luro_ai::{
-    run_qa_audit, AiProvider, AiSceneAgent, OllamaProvider, OpenAiCompatibleProvider, QaReport,
-    TerrainAiOp,
+    generate_or_reuse_pbr_texture, pick_mesh_for_3d_prompt, run_qa_audit, AiProvider,
+    AiSceneAgent, MultimodalBackend, MultimodalConfig, OllamaProvider, OpenAiCompatibleProvider,
+    QaReport, TerrainAiOp,
 };
 use luro_audio::{AudioEngine, ProceduralSfxPreset};
 use luro_core::{
@@ -17,8 +27,9 @@ use luro_editor::{EditorCommand, EditorPlayState, EditorSession, GizmoMode};
 use luro_input::{InputMap, InputSource, InputState};
 use luro_physics::PhysicsWorld;
 use luro_render::{
-    EditableTerrain, FrameStats, GizmoAxis, RenderDebugMode, RenderOverlayOptions, TerrainBrush,
-    ViewportCamera, WgpuSceneRenderer,
+    validate_wgsl_with_naga, EditableTerrain, FrameStats, GizmoAxis, RenderDebugMode,
+    RenderOverlayOptions, ShaderGraph, ShaderNodeKind, SkinnedAsset, TerrainBrush, ViewportCamera,
+    WgpuSceneRenderer,
 };
 use luro_runtime::{pack_scene_to_lpak, LuroRuntime};
 use luro_scripting::{SandboxPolicy, ScriptHost};
@@ -28,9 +39,16 @@ use std::collections::{BTreeMap, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BottomTab {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum EditorTab {
+    Viewport,
+    Hierarchy,
+    AiCopilot,
+    Inspector,
     Assets,
+    ShaderGraph,
+    Animator,
+    MultimodalAi,
     LuauEditor,
     ProfilerQa,
     Vault,
@@ -39,10 +57,25 @@ enum BottomTab {
     AiSettings,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum RightTab {
-    AiCopilot,
-    Inspector,
+impl EditorTab {
+    fn title(&self) -> &'static str {
+        match self {
+            EditorTab::Viewport => "🎬 Viewport 3D/2D",
+            EditorTab::Hierarchy => "🌲 Jerarquía",
+            EditorTab::AiCopilot => "✨ Copiloto IA",
+            EditorTab::Inspector => "⚙ Inspector",
+            EditorTab::Assets => "🎨 Assets",
+            EditorTab::ShaderGraph => "🔮 Shader Graph",
+            EditorTab::Animator => "🦴 Animador .glb",
+            EditorTab::MultimodalAi => "🧬 Gen IA (PBR/3D)",
+            EditorTab::LuauEditor => "📜 Luau",
+            EditorTab::ProfilerQa => "📊 Profiler & QA",
+            EditorTab::Vault => "📦 Luro Vault",
+            EditorTab::Export => "🚢 Exportar",
+            EditorTab::Console => "🖥 Consola",
+            EditorTab::AiSettings => "🔌 IA Config",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,6 +91,33 @@ struct ChatEntry {
     badge: Option<String>,
 }
 
+enum LiveAiAction {
+    SculptTerrain(TerrainAiOp),
+    SpawnEntity(EntityBlueprint),
+    SetAmbient([f32; 4]),
+    ApplyFinalScene(SceneDocument),
+}
+
+struct LiveAiStep {
+    label: String,
+    action: LiveAiAction,
+}
+
+struct LiveAiSession {
+    prompt: String,
+    before_scene: SceneDocument,
+    before_terrain: EditableTerrain,
+    steps: Vec<LiveAiStep>,
+    completed_labels: Vec<String>,
+    next_index: usize,
+    timer: f32,
+    step_interval: f32,
+    finished: bool,
+    tokens_used: u32,
+    tokens_saved: u32,
+    final_message: String,
+}
+
 struct ViewportTarget {
     width: u32,
     height: u32,
@@ -66,7 +126,49 @@ struct ViewportTarget {
     egui_id: egui::TextureId,
 }
 
+fn default_dock_state() -> DockState<EditorTab> {
+    let mut state = DockState::new(vec![EditorTab::Viewport]);
+    let surface = state.main_surface_mut();
+
+    let [_center, _bottom] = surface.split_below(
+        NodeIndex::root(),
+        0.74,
+        vec![
+            EditorTab::Assets,
+            EditorTab::ShaderGraph,
+            EditorTab::Animator,
+            EditorTab::MultimodalAi,
+            EditorTab::LuauEditor,
+            EditorTab::ProfilerQa,
+            EditorTab::Vault,
+            EditorTab::Export,
+            EditorTab::Console,
+            EditorTab::AiSettings,
+        ],
+    );
+    let [_left, center_right] = surface.split_left(_center, 0.16, vec![EditorTab::Hierarchy]);
+    let [_vp, _right] = surface.split_right(
+        center_right,
+        0.74,
+        vec![EditorTab::AiCopilot, EditorTab::Inspector],
+    );
+    state
+}
+
+fn shader_studio_dock_state() -> DockState<EditorTab> {
+    let mut state = DockState::new(vec![EditorTab::Viewport]);
+    let surface = state.main_surface_mut();
+    let [_top, _bottom] = surface.split_below(
+        NodeIndex::root(),
+        0.52,
+        vec![EditorTab::ShaderGraph, EditorTab::MultimodalAi, EditorTab::Animator],
+    );
+    let [_vp, _right] = surface.split_right(_top, 0.72, vec![EditorTab::Inspector, EditorTab::AiCopilot]);
+    state
+}
+
 struct LuroEditorApp {
+    dock_state: DockState<EditorTab>,
     world: LuroWorld,
     session: EditorSession,
     camera: ViewportCamera,
@@ -80,6 +182,28 @@ struct LuroEditorApp {
     input: InputState,
     audio: AudioEngine,
     vault: VaultIndex,
+
+    // Skeletal Animation Engine
+    skinned_rig: SkinnedAsset,
+    anim_clip_idx: usize,
+    anim_time: f32,
+    anim_playing: bool,
+    anim_speed: f32,
+    anim_glb_path: String,
+    anim_status: String,
+
+    // Visual Shader Graph
+    shader_graph: ShaderGraph,
+    shader_prompt: String,
+    shader_wgsl_preview: String,
+    shader_validation_status: String,
+
+    // Multimodal PBR & 3D Generator
+    mm_config: MultimodalConfig,
+    mm_pbr_prompt: String,
+    mm_model_prompt: String,
+    mm_status: String,
+    pending_pbr_uploads: Vec<(String, PathBuf, PathBuf)>,
 
     // Graphics & Viewport options
     show_grid: bool,
@@ -103,9 +227,8 @@ struct LuroEditorApp {
     scene_path: String,
     import_glb_path: String,
     hierarchy_filter: String,
-    right_tab: RightTab,
-    bottom_tab: BottomTab,
     last_frame: Instant,
+    last_dt: f32,
     fps_smooth: f32,
     frame_ms_smooth: f32,
     frame_history_ms: VecDeque<f32>,
@@ -122,9 +245,10 @@ struct LuroEditorApp {
     last_qa: Option<QaReport>,
     export_status: String,
 
-    // AI Copilot Chat
+    // AI Copilot Chat + Real-Time Live Preview Session
     chat_history: Vec<ChatEntry>,
     chat_input: String,
+    live_ai: Option<LiveAiSession>,
     ai_budget: AiBudgetMode,
     provider_choice: ProviderChoice,
     ollama_url: String,
@@ -195,10 +319,10 @@ impl LuroEditorApp {
 
         let mut logs = vec![
             format!(
-                "[Luro] Pro Engine v{} initialized — PCF Soft Shadows + PBR Normal Maps + HDR Bloom + Water + VFX",
+                "[Luro Pro] v{} — Free Docking + PCF Shadows + HDR Bloom + Skeletal Rig + Shader Graph (naga) + Multimodal PBR",
                 env!("CARGO_PKG_VERSION")
             ),
-            "[Controls] RMB + WASD/QE: Unreal Fly Camera | LMB Drag Gizmo: Move/Rotate/Scale | W/E/R: Gizmo | Ctrl+D: Duplicate | Ctrl+Z: Undo".into(),
+            "[Tip] Arrastra cualquier pestaña para reorganizar tu workspace estilo Unreal Engine 5!".into(),
         ];
 
         let mut scene_path = "scenes/main.lscene".to_string();
@@ -215,15 +339,21 @@ impl LuroEditorApp {
         }
 
         let mode = active_world.mode;
+        let shader_graph = ShaderGraph::preset_lava();
+        let shader_wgsl_preview = shader_graph.compile_to_wgsl();
+        let shader_validation_status = validate_wgsl_with_naga(&shader_wgsl_preview)
+            .unwrap_or_else(|e| format!("Error: {e}"));
+
         let welcome_chat = vec![ChatEntry {
             is_user: false,
-            text: "¡Bienvenido a Luro Pro! Puedo modificar tu mundo 3D/2D en vivo (con Ctrl+Z atómico y 0 tokens gracias al Luro Vault):\n• \"crea 3 montañas y un lago de agua\"\n• \"agrega un bosque de 10 árboles y una aldea de 3 casas\"\n• \"pon noche neon y agrega una luz dorada\"\n• \"agrega 3 enemigos patrullando y 5 cristales\"\n• \"haz al jugador más rápido 16\"".into(),
-            badge: Some("⚡ Shadows + Bloom + Vault Activos".into()),
+            text: "¡Hola! Estás en **Luro Pro** con docking libre estilo Unreal 5.\nPídeme editar el mundo en vivo (con Ctrl+Z atómico y 0 tokens por el Vault):\n• \"crea 3 montañas y un lago de agua\"\n• \"agrega un bosque de 8 árboles y una aldea de 3 casas\"\n• \"pon noche neon y agrega una luz dorada\"\n• También prueba las pestañas **🔮 Shader Graph**, **🦴 Animador .glb** y **🧬 Gen IA (PBR/3D)** abajo!".into(),
+            badge: Some("⚡ Unreal-5 Tier · 0 Tokens Base".into()),
         }];
 
-        let default_luau = "--!strict\n-- Script Luau sandboxed en vivo para la entidad seleccionada\nfunction on_update(dt: number)\n    -- Mueve suavemente la entidad en círculo o responde a input\n    move(math.cos(pos_x + dt) * 0.5 * dt, 0.0, 0.0)\nend\n".to_string();
+        let default_luau = "--!strict\n-- Script Luau sandboxed en vivo\nfunction on_update(dt: number)\n    move(math.cos(pos_x + dt) * 0.5 * dt, 0.0, 0.0)\nend\n".to_string();
 
         Self {
+            dock_state: default_dock_state(),
             world: active_world,
             session: EditorSession::default(),
             camera: active_camera,
@@ -237,6 +367,22 @@ impl LuroEditorApp {
             input: InputState::new(InputMap::default_action_map()),
             audio: AudioEngine::new_with_hardware(),
             vault,
+            skinned_rig: SkinnedAsset::procedural_rigged_hero(),
+            anim_clip_idx: 0,
+            anim_time: 0.0,
+            anim_playing: true,
+            anim_speed: 1.0,
+            anim_glb_path: "assets/models/mixamo_character.glb".into(),
+            anim_status: "Rig integrado activo: 6 huesos (Idle / Run / HeroSlash)".into(),
+            shader_graph,
+            shader_prompt: "lava volcanica brillante".into(),
+            shader_wgsl_preview,
+            shader_validation_status,
+            mm_config: MultimodalConfig::default(),
+            mm_pbr_prompt: "piedra volcanica con grietas de lava".into(),
+            mm_model_prompt: "torre oscura de cristal".into(),
+            mm_status: String::new(),
+            pending_pbr_uploads: Vec::new(),
             show_grid: false,
             show_colliders: false,
             enable_shadows: true,
@@ -254,9 +400,8 @@ impl LuroEditorApp {
             scene_path,
             import_glb_path: "assets/models/custom.glb".into(),
             hierarchy_filter: String::new(),
-            right_tab: RightTab::AiCopilot,
-            bottom_tab: BottomTab::Assets,
             last_frame: Instant::now(),
+            last_dt: 1.0 / 60.0,
             fps_smooth: 60.0,
             frame_ms_smooth: 16.0,
             frame_history_ms: VecDeque::from(vec![16.0; 90]),
@@ -270,6 +415,7 @@ impl LuroEditorApp {
             export_status: String::new(),
             chat_history: welcome_chat,
             chat_input: String::new(),
+            live_ai: None,
             ai_budget: AiBudgetMode::ZeroCostLocal,
             provider_choice: ProviderChoice::NoneOffline,
             ollama_url: "http://localhost:11434/api/generate".into(),
@@ -303,30 +449,15 @@ impl LuroEditorApp {
         self.terrain_dirty = true;
         self.physics.reset(doc.mode);
         self.stdlib.reset();
-        self.log(format!(
-            "[Scene] Loaded {} ({:?}, {} entities)",
-            label,
-            doc.mode,
-            self.world.entity_count()
-        ));
+        self.log(format!("[Scene] Loaded {} ({:?}, {} entities)", label, doc.mode, self.world.entity_count()));
     }
 
-    fn ensure_viewport_target(
-        &mut self,
-        render_state: &eframe::egui_wgpu::RenderState,
-        width: u32,
-        height: u32,
-    ) {
+    fn ensure_viewport_target(&mut self, render_state: &eframe::egui_wgpu::RenderState, width: u32, height: u32) {
         let w = width.clamp(64, 4096);
         let h = height.clamp(64, 4096);
-        let needs_new = match &self.viewport_target {
-            Some(t) => t.width != w || t.height != h,
-            None => true,
-        };
-        if !needs_new {
+        if self.viewport_target.as_ref().map(|t| t.width == w && t.height == h).unwrap_or(false) {
             return;
         }
-
         let texture = render_state.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("luro_editor_viewport_tex"),
             size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -338,31 +469,14 @@ impl LuroEditorApp {
             view_formats: &[],
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-
         let mut egui_renderer = render_state.renderer.write();
         let egui_id = if let Some(old) = &self.viewport_target {
-            egui_renderer.update_egui_texture_from_wgpu_texture(
-                &render_state.device,
-                &view,
-                wgpu::FilterMode::Linear,
-                old.egui_id,
-            );
+            egui_renderer.update_egui_texture_from_wgpu_texture(&render_state.device, &view, wgpu::FilterMode::Linear, old.egui_id);
             old.egui_id
         } else {
-            egui_renderer.register_native_texture(
-                &render_state.device,
-                &view,
-                wgpu::FilterMode::Linear,
-            )
+            egui_renderer.register_native_texture(&render_state.device, &view, wgpu::FilterMode::Linear)
         };
-
-        self.viewport_target = Some(ViewportTarget {
-            width: w,
-            height: h,
-            _texture: texture,
-            view,
-            egui_id,
-        });
+        self.viewport_target = Some(ViewportTarget { width: w, height: h, _texture: texture, view, egui_id });
     }
 
     fn sync_keyboard_input(&mut self, ctx: &egui::Context) {
@@ -371,22 +485,10 @@ impl LuroEditorApp {
         }
         self.input.begin_frame();
         ctx.input(|i| {
-            self.input.set_source(
-                InputSource::Key("W".into()),
-                i.key_down(egui::Key::W) || i.key_down(egui::Key::ArrowUp),
-            );
-            self.input.set_source(
-                InputSource::Key("S".into()),
-                i.key_down(egui::Key::S) || i.key_down(egui::Key::ArrowDown),
-            );
-            self.input.set_source(
-                InputSource::Key("A".into()),
-                i.key_down(egui::Key::A) || i.key_down(egui::Key::ArrowLeft),
-            );
-            self.input.set_source(
-                InputSource::Key("D".into()),
-                i.key_down(egui::Key::D) || i.key_down(egui::Key::ArrowRight),
-            );
+            self.input.set_source(InputSource::Key("W".into()), i.key_down(egui::Key::W) || i.key_down(egui::Key::ArrowUp));
+            self.input.set_source(InputSource::Key("S".into()), i.key_down(egui::Key::S) || i.key_down(egui::Key::ArrowDown));
+            self.input.set_source(InputSource::Key("A".into()), i.key_down(egui::Key::A) || i.key_down(egui::Key::ArrowLeft));
+            self.input.set_source(InputSource::Key("D".into()), i.key_down(egui::Key::D) || i.key_down(egui::Key::ArrowRight));
             self.input.set_source(InputSource::Key("Space".into()), i.key_down(egui::Key::Space));
             self.input.set_source(InputSource::Key("Shift".into()), i.modifiers.shift);
         });
@@ -394,10 +496,17 @@ impl LuroEditorApp {
 
     fn step_play_mode(&mut self, dt: f32) {
         let terrain_ref = &self.terrain;
-        self.stdlib
-            .tick_with_ground(&mut self.world, &self.input, dt, |x, z| {
-                terrain_ref.sample_height(x, z)
-            });
+        self.stdlib.tick_with_ground(&mut self.world, &self.input, dt, |x, z| terrain_ref.sample_height(x, z));
+
+        // Automatically switch Hero skeletal rig between Idle (0) and Run (1) when moving!
+        let moving = self.input.is_action_pressed("move_up")
+            || self.input.is_action_pressed("move_down")
+            || self.input.is_action_pressed("move_left")
+            || self.input.is_action_pressed("move_right");
+        if self.skinned_rig.clips.len() >= 2 {
+            self.anim_clip_idx = if moving { 1 } else { 0 };
+            self.anim_speed = if self.input.is_action_pressed("sprint") { 1.65 } else { 1.0 };
+        }
 
         for ev in &self.stdlib.events_emitted {
             match ev.as_str() {
@@ -416,7 +525,6 @@ impl LuroEditorApp {
         }
         self.world.propagate_transforms();
 
-        // Smooth camera follow on Player
         for (_e, (tag, t)) in self.world.ecs.query::<(&Tag, &Transform3D)>().iter() {
             if tag.0 == "Player" {
                 match self.world.mode {
@@ -464,76 +572,248 @@ impl LuroEditorApp {
         if prompt.is_empty() {
             return;
         }
-        self.chat_history.push(ChatEntry {
-            is_user: true,
-            text: prompt.clone(),
-            badge: None,
-        });
+        // If a previous live AI preview was waiting for accept, commit it cleanly first
+        if self.live_ai.is_some() {
+            self.accept_live_ai();
+        }
 
-        let before_snapshot = self.world.to_scene_document();
+        self.chat_history.push(ChatEntry { is_user: true, text: prompt.clone(), badge: None });
+
+        let before_scene = self.world.to_scene_document();
+        let before_terrain = self.terrain.clone();
+
+        // Stage execution on a cloned world so we can stream every change live into the Viewport!
+        let mut staged_world = LuroWorld::from_scene(&before_scene);
         let provider = self.active_provider();
         let agent = AiSceneAgent::new(self.ai_budget);
         let reply = agent.execute_prompt(
             &prompt,
-            &mut self.world,
+            &mut staged_world,
             self.session.selected_entity,
             &mut self.vault,
             provider.as_deref(),
         );
 
-        // Apply any terrain sculpting operations returned by the AI Copilot!
-        for op in &reply.terrain_ops {
+        let mut steps: Vec<LiveAiStep> = Vec::new();
+
+        // 1. Progressive terrain sculpting steps (each mountain rises visibly in 3 smooth passes!)
+        for (idx, op) in reply.terrain_ops.iter().enumerate() {
             match *op {
                 TerrainAiOp::RaiseHill { x, z, radius, strength } => {
-                    self.terrain.sculpt(x, z, radius, strength, TerrainBrush::Raise);
-                    self.terrain_dirty = true;
+                    for sub in 1..=3 {
+                        steps.push(LiveAiStep {
+                            label: format!("🏔 Esculpiendo montaña {} (etapa {sub}/3)...", idx + 1),
+                            action: LiveAiAction::SculptTerrain(TerrainAiOp::RaiseHill {
+                                x,
+                                z,
+                                radius,
+                                strength: strength / 3.0,
+                            }),
+                        });
+                    }
                 }
                 TerrainAiOp::CarveValley { x, z, radius, strength } => {
-                    self.terrain.sculpt(x, z, radius, strength, TerrainBrush::Lower);
-                    self.terrain_dirty = true;
+                    steps.push(LiveAiStep {
+                        label: format!("🏞 Tallando valle {}...", idx + 1),
+                        action: LiveAiAction::SculptTerrain(TerrainAiOp::CarveValley { x, z, radius, strength }),
+                    });
                 }
                 TerrainAiOp::FlattenAll => {
-                    for h in &mut self.terrain.heights {
-                        *h = 0.0;
-                    }
-                    self.terrain_dirty = true;
+                    steps.push(LiveAiStep {
+                        label: "▬ Aplanando terreno...".into(),
+                        action: LiveAiAction::SculptTerrain(TerrainAiOp::FlattenAll),
+                    });
                 }
             }
         }
 
         if let Some(new_scene) = reply.replaced_scene {
+            // Stream a brand-new generated world progressively: ground/lights first, then props one-by-one!
             let mut rt = LuroRuntime::from_scene(&new_scene, 60);
             let _ = rt.run_headless_smoke_test(60);
-            let name = new_scene.name.clone();
-            self.load_scene_doc(new_scene, &name);
-        } else if !reply.actions_taken.is_empty() {
-            let after_snapshot = self.world.to_scene_document();
+
+            let mut empty_base = SceneDocument::new(&new_scene.name, new_scene.mode);
+            empty_base.ambient_color = new_scene.ambient_color;
+            steps.push(LiveAiStep {
+                label: format!("🌍 Preparando mundo '{}' ({:?})...", new_scene.name, new_scene.mode),
+                action: LiveAiAction::ApplyFinalScene(empty_base),
+            });
+            for bp in new_scene.entities {
+                steps.push(LiveAiStep {
+                    label: format!("✨ Colocando {}...", bp.name),
+                    action: LiveAiAction::SpawnEntity(bp),
+                });
+            }
+        } else {
+            // Diff staged_world vs before_scene to stream each newly created entity live!
+            let existing_ids: std::collections::HashSet<uuid::Uuid> =
+                before_scene.entities.iter().map(|e| e.uuid).collect();
+            let after_doc = staged_world.to_scene_document();
+
+            for bp in &after_doc.entities {
+                if !existing_ids.contains(&bp.uuid) {
+                    steps.push(LiveAiStep {
+                        label: format!("✨ Construyendo {}...", bp.name),
+                        action: LiveAiAction::SpawnEntity(bp.clone()),
+                    });
+                }
+            }
+
+            if after_doc.ambient_color != before_scene.ambient_color {
+                steps.push(LiveAiStep {
+                    label: "🎨 Ajustando atmósfera e iluminación...".into(),
+                    action: LiveAiAction::SetAmbient(after_doc.ambient_color),
+                });
+            }
+
+            // Final sync ensures deletes/parameter/color updates are 100% exact
+            if !reply.actions_taken.is_empty() {
+                steps.push(LiveAiStep {
+                    label: "✅ Aplicando ajustes finales de escena...".into(),
+                    action: LiveAiAction::ApplyFinalScene(after_doc),
+                });
+            }
+        }
+
+        if steps.is_empty() {
+            self.chat_history.push(ChatEntry {
+                is_user: false,
+                text: reply.message,
+                badge: Some("⚡ 0 tokens".into()),
+            });
+            return;
+        }
+
+        let total = steps.len();
+        self.live_ai = Some(LiveAiSession {
+            prompt: prompt.clone(),
+            before_scene,
+            before_terrain,
+            steps,
+            completed_labels: Vec::new(),
+            next_index: 0,
+            timer: 0.0,
+            step_interval: if total > 14 { 0.09 } else { 0.16 },
+            finished: false,
+            tokens_used: reply.tokens_used,
+            tokens_saved: reply.tokens_saved,
+            final_message: reply.message,
+        });
+        self.toast(format!("⚡ Previsualizando {total} paso(s) de la IA en vivo..."));
+    }
+
+    fn execute_one_live_ai_step(&mut self) {
+        let Some(session) = &mut self.live_ai else { return };
+        if session.next_index >= session.steps.len() {
+            session.finished = true;
+            return;
+        }
+
+        let step = &session.steps[session.next_index];
+        let label = step.label.clone();
+        match &step.action {
+            LiveAiAction::SculptTerrain(op) => {
+                match *op {
+                    TerrainAiOp::RaiseHill { x, z, radius, strength } => {
+                        self.terrain.sculpt(x, z, radius, strength, TerrainBrush::Raise);
+                    }
+                    TerrainAiOp::CarveValley { x, z, radius, strength } => {
+                        self.terrain.sculpt(x, z, radius, strength, TerrainBrush::Lower);
+                    }
+                    TerrainAiOp::FlattenAll => {
+                        for h in &mut self.terrain.heights {
+                            *h = 0.0;
+                        }
+                    }
+                }
+                self.terrain_dirty = true;
+                self.audio.play_procedural(ProceduralSfxPreset::Footstep, 0.28);
+            }
+            LiveAiAction::SpawnEntity(bp) => {
+                let id = bp.uuid;
+                self.world.spawn_blueprint(bp);
+                self.world.propagate_transforms();
+                self.session.selected_entity = Some(id);
+                self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.22);
+            }
+            LiveAiAction::SetAmbient(amb) => {
+                self.world.ambient_color = *amb;
+                self.audio.play_procedural(ProceduralSfxPreset::CoinPickup, 0.25);
+            }
+            LiveAiAction::ApplyFinalScene(doc) => {
+                self.world = LuroWorld::from_scene(doc);
+                self.physics.reset(doc.mode);
+                if doc.mode == SceneMode::D2 {
+                    self.camera = ViewportCamera::default_2d();
+                }
+            }
+        }
+
+        session.completed_labels.push(label);
+        session.next_index += 1;
+        if session.next_index >= session.steps.len() {
+            session.finished = true;
+            let badge = if session.tokens_used == 0 {
+                format!("⚡ 0 tokens · ~{} ahorrados · Aceptar o Revertir", session.tokens_saved)
+            } else {
+                format!("🤖 {} tokens · Aceptar o Revertir", session.tokens_used)
+            };
+            let msg = session.final_message.clone();
+            self.log(format!("[AI Copilot Live] {msg}"));
+            self.chat_history.push(ChatEntry { is_user: false, text: msg, badge: Some(badge) });
+            self.audio.play_procedural(ProceduralSfxPreset::CoinPickup, 0.35);
+        }
+    }
+
+    fn tick_live_ai(&mut self, dt: f32) {
+        let should_step = match &mut self.live_ai {
+            Some(s) if !s.finished => {
+                s.timer += dt;
+                if s.timer >= s.step_interval {
+                    s.timer = 0.0;
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        };
+        if should_step {
+            self.execute_one_live_ai_step();
+        }
+    }
+
+    fn finish_live_ai_immediately(&mut self) {
+        while self.live_ai.as_ref().map(|s| !s.finished).unwrap_or(false) {
+            self.execute_one_live_ai_step();
+        }
+    }
+
+    fn accept_live_ai(&mut self) {
+        if let Some(session) = self.live_ai.take() {
+            let after_scene = self.world.to_scene_document();
             self.session.undo_stack.push(EditorCommand::SceneSnapshot {
-                label: prompt.clone(),
-                before: before_snapshot,
-                after: after_snapshot,
+                label: session.prompt,
+                before: session.before_scene,
+                after: after_scene,
+            });
+            self.toast("✅ Cambios de la IA confirmados (Ctrl+Z disponible)");
+        }
+    }
+
+    fn revert_live_ai(&mut self) {
+        if let Some(session) = self.live_ai.take() {
+            self.world = LuroWorld::from_scene(&session.before_scene);
+            self.terrain = session.before_terrain;
+            self.terrain_dirty = true;
+            self.physics.reset(self.world.mode);
+            self.toast("↩ Cambios de la IA revertidos por completo");
+            self.chat_history.push(ChatEntry {
+                is_user: false,
+                text: "Cambios revertidos: tu escena volvió exactamente al estado anterior.".into(),
+                badge: Some("↩ Revertido".into()),
             });
         }
-
-        if let Some(id) = reply.focus_entity {
-            self.session.selected_entity = Some(id);
-        }
-
-        let badge = if reply.tokens_used == 0 {
-            format!("⚡ 0 tokens · ~{} ahorrados · Ctrl+Z listo", reply.tokens_saved)
-        } else {
-            format!("🤖 {} tokens · Promovido al Vault", reply.tokens_used)
-        };
-
-        self.log(format!("[AI Copilot] {}", reply.message));
-        self.toast(format!("IA ejecutó {} acción(es) (Ctrl+Z para deshacer)", reply.actions_taken.len().max(1)));
-        self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.35);
-
-        self.chat_history.push(ChatEntry {
-            is_user: false,
-            text: reply.message,
-            badge: Some(badge),
-        });
     }
 
     fn duplicate_selected(&mut self) {
@@ -548,11 +828,7 @@ impl LuroEditorApp {
             self.world.spawn_blueprint(&bp);
             self.world.propagate_transforms();
             let after = self.world.to_scene_document();
-            self.session.undo_stack.push(EditorCommand::SceneSnapshot {
-                label: "Duplicate".into(),
-                before,
-                after,
-            });
+            self.session.undo_stack.push(EditorCommand::SceneSnapshot { label: "Duplicate".into(), before, after });
             self.session.selected_entity = Some(new_id);
             self.toast("Entidad duplicada (Ctrl+D)");
         }
@@ -579,12 +855,7 @@ impl LuroEditorApp {
                 flip_y: false,
             });
         } else if mesh_uri == "point_light" {
-            bp.light = Some(LightComponent {
-                kind: LightKind::Point,
-                color: [color[0], color[1], color[2]],
-                intensity: 3.0,
-                shadows: false,
-            });
+            bp.light = Some(LightComponent { kind: LightKind::Point, color: [color[0], color[1], color[2]], intensity: 3.0, shadows: false });
             bp.mesh = Some(MeshComponent {
                 mesh_uri: "builtin://sphere".into(),
                 material_uri: None,
@@ -624,16 +895,11 @@ impl LuroEditorApp {
                 });
             }
         }
-
         let uuid = bp.uuid;
         self.world.spawn_blueprint(&bp);
         self.world.propagate_transforms();
         let after = self.world.to_scene_document();
-        self.session.undo_stack.push(EditorCommand::SceneSnapshot {
-            label: format!("Spawn {name}"),
-            before,
-            after,
-        });
+        self.session.undo_stack.push(EditorCommand::SceneSnapshot { label: format!("Spawn {name}"), before, after });
         self.session.selected_entity = Some(uuid);
         self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.25);
         self.toast(format!("Añadido: {name}"));
@@ -667,20 +933,10 @@ impl LuroEditorApp {
     fn promote_selected_to_vault(&mut self) {
         let Some(selected_uuid) = self.session.selected_entity else { return };
         let Some(entity) = self.world.entity_by_uuid(selected_uuid) else { return };
-        let name = self
-            .world
-            .ecs
-            .get::<&Name>(entity)
-            .map(|n| n.0.clone())
-            .unwrap_or_else(|_| "CustomPrefab".into());
-        let slug: String = name
-            .to_lowercase()
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect();
+        let name = self.world.ecs.get::<&Name>(entity).map(|n| n.0.clone()).unwrap_or_else(|_| "CustomPrefab".into());
+        let slug: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
         let id = format!("vault.user.{slug}");
-
-        let manifest = AssetManifest {
+        self.vault.register(AssetManifest {
             id: id.clone(),
             version: "1.0.0".into(),
             kind: AssetKind::Prefab,
@@ -691,13 +947,12 @@ impl LuroEditorApp {
             license: "MIT".into(),
             origin: AssetOrigin::Manual,
             verified: true,
-            summary: format!("Prefab '{name}' promovido desde Luro Editor (reutilizable a 0 tokens)."),
+            summary: format!("Prefab '{name}' promovido desde Luro Pro."),
             capabilities: vec![slug.clone(), "prefab".into()],
-            tags: vec![slug, "prefab".into(), "user".into()],
+            tags: vec![slug, "prefab".into()],
             entry: format!("prefabs/{id}.lprefab"),
             parameters: BTreeMap::new(),
-        };
-        self.vault.register(manifest);
+        });
         self.toast(format!("Guardado en Luro Vault: {id}"));
     }
 
@@ -724,27 +979,23 @@ impl LuroEditorApp {
                     if ui.button("🌍 3D").clicked() {
                         let doc = procedural::generate_3d_adventure_scene("LuroValley3D", 42);
                         self.load_scene_doc(doc, "Stylized 3D Valley");
-                        self.toast("Mundo 3D AAA cargado");
                     }
                     if ui.button("🎮 2D").clicked() {
                         let doc = procedural::generate_2d_scene("LuroPlatformer2D", true);
                         self.load_scene_doc(doc, "2D Platformer");
-                        self.toast("Nivel 2D cargado");
                     }
                     if ui.button("💾 Guardar").clicked() {
                         let doc = self.world.to_scene_document();
                         if let Some(parent) = PathBuf::from(&self.scene_path).parent() {
                             let _ = std::fs::create_dir_all(parent);
                         }
-                        match doc.save_to_file(&self.scene_path) {
-                            Ok(()) => self.toast(format!("Guardado: {}", self.scene_path)),
-                            Err(e) => self.log(format!("[Scene Error] {e}")),
+                        if doc.save_to_file(&self.scene_path).is_ok() {
+                            self.toast(format!("Guardado: {}", self.scene_path));
                         }
                     }
 
                     ui.separator();
 
-                    // Play / Pause / Stop
                     let is_playing = self.session.play_state == EditorPlayState::Playing;
                     let play_btn = if is_playing {
                         egui::Button::new(egui::RichText::new("⏸ Pausar").strong().color(egui::Color32::WHITE))
@@ -779,43 +1030,41 @@ impl LuroEditorApp {
                             self.world = restored;
                             self.physics.reset(self.world.mode);
                             self.stdlib.reset();
+                            self.anim_clip_idx = 0;
                             self.toast("Escena restaurada");
                         }
                     }
 
                     ui.separator();
-
-                    // Gizmo & Sculpt Mode buttons
-                    if ui.selectable_label(!self.sculpt_mode && self.session.gizmo_mode == GizmoMode::Translate, "✥ Mover (W)").clicked() {
+                    if ui.selectable_label(!self.sculpt_mode && self.session.gizmo_mode == GizmoMode::Translate, "✥ W").clicked() {
                         self.sculpt_mode = false;
                         self.session.gizmo_mode = GizmoMode::Translate;
                     }
-                    if ui.selectable_label(!self.sculpt_mode && self.session.gizmo_mode == GizmoMode::Rotate, "↻ Rotar (E)").clicked() {
+                    if ui.selectable_label(!self.sculpt_mode && self.session.gizmo_mode == GizmoMode::Rotate, "↻ E").clicked() {
                         self.sculpt_mode = false;
                         self.session.gizmo_mode = GizmoMode::Rotate;
                     }
-                    if ui.selectable_label(!self.sculpt_mode && self.session.gizmo_mode == GizmoMode::Scale, "⤢ Escala (R)").clicked() {
+                    if ui.selectable_label(!self.sculpt_mode && self.session.gizmo_mode == GizmoMode::Scale, "⤢ R").clicked() {
                         self.sculpt_mode = false;
                         self.session.gizmo_mode = GizmoMode::Scale;
                     }
-                    let sculpt_btn = egui::Button::new("🏔 Esculpir")
-                        .fill(if self.sculpt_mode { egui::Color32::from_rgb(180, 100, 22) } else { egui::Color32::from_rgb(35, 42, 58) });
+                    let sculpt_btn = egui::Button::new("🏔 Esculpir").fill(if self.sculpt_mode {
+                        egui::Color32::from_rgb(180, 100, 22)
+                    } else {
+                        egui::Color32::from_rgb(35, 42, 58)
+                    });
                     if ui.add(sculpt_btn).clicked() {
                         self.sculpt_mode = !self.sculpt_mode;
-                        if self.sculpt_mode {
-                            self.toast("Modo Esculpido activo: Clic Izquierdo y arrastra sobre el terreno");
-                        }
                     }
 
                     ui.separator();
-                    // Render Quality & Debug Toggles
                     ui.checkbox(&mut self.enable_shadows, "Sombras");
                     ui.checkbox(&mut self.enable_bloom, "Bloom");
                     ui.checkbox(&mut self.show_grid, "Grid");
                     ui.checkbox(&mut self.mobile_touch_preview, "Móvil");
 
                     egui::ComboBox::from_id_salt("debug_view")
-                        .width(80.0)
+                        .width(74.0)
                         .selected_text(match self.debug_mode {
                             RenderDebugMode::LitPbr => "Lit PBR",
                             RenderDebugMode::Unlit => "Unlit",
@@ -829,6 +1078,14 @@ impl LuroEditorApp {
                             ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Shadows, "Shadows");
                         });
 
+                    ui.separator();
+                    if ui.small_button("⊞ Layout Default").clicked() {
+                        self.dock_state = default_dock_state();
+                    }
+                    if ui.small_button("🔮 Layout Shaders").clicked() {
+                        self.dock_state = shader_studio_dock_state();
+                    }
+
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.colored_label(
                             egui::Color32::from_rgb(110, 231, 183),
@@ -837,11 +1094,10 @@ impl LuroEditorApp {
                     });
                 });
 
-                // Live Terrain Sculpting sub-bar when active!
                 if self.sculpt_mode {
                     ui.separator();
                     ui.horizontal(|ui| {
-                        ui.strong(egui::RichText::new("🏔 Brocha de Terreno:").color(egui::Color32::from_rgb(251, 191, 36)));
+                        ui.strong(egui::RichText::new("🏔 Brocha:").color(egui::Color32::from_rgb(251, 191, 36)));
                         ui.selectable_value(&mut self.sculpt_brush, TerrainBrush::Raise, "⬆ Elevar");
                         ui.selectable_value(&mut self.sculpt_brush, TerrainBrush::Lower, "⬇ Bajar");
                         ui.selectable_value(&mut self.sculpt_brush, TerrainBrush::Smooth, "〰 Suavizar");
@@ -857,122 +1113,348 @@ impl LuroEditorApp {
             });
     }
 
-    fn draw_hierarchy_panel(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::left("luro_hierarchy")
-            .default_width(220.0)
-            .frame(
-                egui::Frame::none()
-                    .fill(egui::Color32::from_rgb(20, 24, 34))
-                    .inner_margin(egui::Margin::same(10.0))
-                    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(34, 41, 56))),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.strong(egui::RichText::new("JERARQUÍA").size(12.0).color(egui::Color32::from_rgb(148, 163, 184)));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            egui::RichText::new(format!("{:?} · {}", self.world.mode, self.world.entity_count()))
-                                .size(11.5)
-                                .color(egui::Color32::from_rgb(56, 189, 248)),
-                        );
-                    });
-                });
-                ui.add_space(4.0);
-                ui.add(egui::TextEdit::singleline(&mut self.hierarchy_filter).hint_text("🔍 Filtrar..."));
-                ui.add_space(6.0);
+    // --- Tab Content Renderers ---
 
-                let filter = self.hierarchy_filter.to_lowercase();
-                let entities = self.world.list_entities();
-                egui::ScrollArea::vertical().show(ui, |ui| {
-                    for (uuid, name, parent) in entities {
-                        if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
-                            continue;
-                        }
-                        let icon = if name.contains("Player") || name.contains("Hero") {
-                            "🛡"
-                        } else if name.contains("Light") || name.contains("Sun") {
-                            "💡"
-                        } else if name.contains("Water") || name.contains("Lagoon") {
-                            "🌊"
-                        } else if name.contains("Tree") || name.contains("Pine") {
-                            "🌲"
-                        } else if name.contains("Crystal") || name.contains("Coin") || name.contains("Chest") {
-                            "💎"
-                        } else if name.contains("Sentinel") || name.contains("Enemy") {
-                            "👾"
-                        } else if name.contains("House") || name.contains("Cottage") || name.contains("Tower") || name.contains("Portal") {
-                            "🏰"
-                        } else if name.contains("Terrain") || name.contains("Ground") {
-                            "⛰"
-                        } else {
-                            "▪"
-                        };
-                        let indent = if parent.is_some() { "  └ " } else { "" };
-                        let selected = self.session.selected_entity == Some(uuid);
-                        if ui.selectable_label(selected, format!("{indent}{icon} {name}")).clicked() {
-                            self.session.selected_entity = Some(uuid);
-                            self.right_tab = RightTab::Inspector;
+    fn ui_viewport(&mut self, ui: &mut egui::Ui, render_state: Option<&eframe::egui_wgpu::RenderState>) {
+        let avail = ui.available_size();
+        let ppp = ui.ctx().pixels_per_point();
+        let px_w = (avail.x * ppp).round().max(64.0) as u32;
+        let px_h = (avail.y * ppp).round().max(64.0) as u32;
+        self.camera.aspect_ratio = (px_w as f32) / (px_h.max(1) as f32);
+
+        let Some(rs) = render_state else { return };
+
+        // Upload any pending procedural terrain or multimodal PBR textures + live animated Hero skinning!
+        if self.terrain_dirty {
+            self.renderer.upload_mesh(&rs.device, "procedural://terrain", &self.terrain.build_mesh());
+            self.terrain_dirty = false;
+        }
+        for (key, albedo, normal) in self.pending_pbr_uploads.drain(..) {
+            let _ = self.renderer.load_pbr_pair(&rs.device, &rs.queue, key, albedo, normal);
+        }
+        if self.anim_playing {
+            let skinned = self.skinned_rig.skin_mesh(self.anim_clip_idx, self.anim_time);
+            self.renderer.upload_mesh(&rs.device, "builtin://hero", &skinned);
+        }
+
+        self.ensure_viewport_target(rs, px_w, px_h);
+        if let Some(target) = &self.viewport_target {
+            self.last_stats = self.renderer.render_to_view(
+                &rs.device,
+                &rs.queue,
+                &target.view,
+                target.width,
+                target.height,
+                &self.world,
+                &self.camera,
+                RenderOverlayOptions {
+                    show_grid: self.show_grid,
+                    show_colliders: self.show_colliders,
+                    enable_shadows: self.enable_shadows,
+                    enable_bloom: self.enable_bloom,
+                    enable_particles: self.enable_particles,
+                    debug_mode: self.debug_mode,
+                    active_gizmo_axis: self.active_gizmo_axis,
+                    selected_entity: if self.session.play_state == EditorPlayState::Editing && !self.sculpt_mode {
+                        self.session.selected_entity
+                    } else {
+                        None
+                    },
+                    clear_color: [0.08, 0.10, 0.15, 1.0],
+                },
+            );
+
+            let (rect, response) = ui.allocate_exact_size(avail, egui::Sense::click_and_drag());
+            ui.painter().image(
+                target.egui_id,
+                rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+
+            if response.hovered() {
+                let scroll = ui.input(|i| i.raw_scroll_delta.y);
+                if scroll.abs() > 0.1 {
+                    let factor = if scroll > 0.0 { 0.88 } else { 1.13 };
+                    self.camera.zoom(factor, self.world.mode);
+                }
+            }
+
+            if response.dragged_by(egui::PointerButton::Secondary) {
+                let delta = response.drag_delta();
+                match self.world.mode {
+                    SceneMode::D3 => {
+                        self.camera.orbit(delta.x * 0.008, delta.y * 0.008);
+                        if !ui.ctx().wants_keyboard_input() && self.session.play_state == EditorPlayState::Editing {
+                            let (mut fwd, mut rgt, mut up, mut boost) = (0.0, 0.0, 0.0, 1.0);
+                            ui.ctx().input(|i| {
+                                if i.key_down(egui::Key::W) { fwd += 1.0; }
+                                if i.key_down(egui::Key::S) { fwd -= 1.0; }
+                                if i.key_down(egui::Key::D) { rgt += 1.0; }
+                                if i.key_down(egui::Key::A) { rgt -= 1.0; }
+                                if i.key_down(egui::Key::E) { up += 1.0; }
+                                if i.key_down(egui::Key::Q) { up -= 1.0; }
+                                if i.modifiers.shift { boost = 2.2; }
+                            });
+                            if fwd != 0.0 || rgt != 0.0 || up != 0.0 {
+                                self.camera.fly_move(fwd, rgt, up, self.fly_speed * boost, self.last_dt);
+                            }
                         }
                     }
-                });
+                    SceneMode::D2 => self.camera.pan(delta.x, delta.y, SceneMode::D2),
+                }
+            } else if response.dragged_by(egui::PointerButton::Middle) {
+                let delta = response.drag_delta();
+                self.camera.pan(delta.x, delta.y, self.world.mode);
+            }
 
-                if let Some(sel) = self.session.selected_entity {
-                    ui.separator();
-                    ui.horizontal(|ui| {
-                        if ui.small_button("🎯 F").on_hover_text("Enfocar (F)").clicked() {
+            if self.session.play_state == EditorPlayState::Editing {
+                if self.sculpt_mode && self.world.mode == SceneMode::D3 {
+                    if response.dragged_by(egui::PointerButton::Primary) || response.clicked_by(egui::PointerButton::Primary) {
+                        if let Some(pos) = response.interact_pointer_pos() {
+                            let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
+                            let ny = (pos.y - rect.min.y) / rect.height().max(1.0);
+                            let (origin, dir) = self.camera.screen_to_ray(nx, ny, SceneMode::D3);
+                            if let Some(hit) = self.camera.ray_plane_y(origin, dir, 0.0) {
+                                self.terrain.sculpt(hit.x, hit.z, self.sculpt_radius, self.sculpt_strength, self.sculpt_brush);
+                                self.terrain_dirty = true;
+                            }
+                        }
+                    }
+                } else {
+                    if response.drag_started_by(egui::PointerButton::Primary) {
+                        if let (Some(sel), Some(pos)) = (self.session.selected_entity, response.interact_pointer_pos()) {
                             if let Some(e) = self.world.entity_by_uuid(sel) {
                                 if let Ok(t) = self.world.ecs.get::<&Transform3D>(e) {
-                                    self.camera.target = t.position;
-                                    self.camera.position = t.position + Vec3::new(0.0, 4.0, 7.0);
+                                    let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
+                                    let ny = (pos.y - rect.min.y) / rect.height().max(1.0);
+                                    let (ro, rd) = self.camera.screen_to_ray(nx, ny, self.world.mode);
+                                    let axis = self.camera.pick_gizmo_axis(ro, rd, t.position, 2.0);
+                                    self.active_gizmo_axis = axis;
+                                    if axis != GizmoAxis::None {
+                                        self.gizmo_drag_start_transform = Some(*t);
+                                    }
                                 }
                             }
                         }
-                        if ui.small_button("📋 Dup").on_hover_text("Duplicar (Ctrl+D)").clicked() {
-                            self.duplicate_selected();
+                    }
+
+                    if response.dragged_by(egui::PointerButton::Primary) && self.active_gizmo_axis != GizmoAxis::None {
+                        if let Some(sel) = self.session.selected_entity {
+                            if let Some(e) = self.world.entity_by_uuid(sel) {
+                                let delta = response.drag_delta();
+                                let snap = ui.input(|i| i.modifiers.ctrl);
+                                let amount = (delta.x - delta.y) * 0.028;
+                                if let Ok(mut t) = self.world.ecs.get::<&mut Transform3D>(e) {
+                                    match self.session.gizmo_mode {
+                                        GizmoMode::Translate => {
+                                            match self.active_gizmo_axis {
+                                                GizmoAxis::X => t.position.x += delta.x * 0.03,
+                                                GizmoAxis::Y => t.position.y -= delta.y * 0.03,
+                                                GizmoAxis::Z => t.position.z += delta.y * 0.03,
+                                                GizmoAxis::None => {}
+                                            }
+                                            if snap {
+                                                t.position = (t.position * 2.0).round() * 0.5;
+                                            }
+                                        }
+                                        GizmoMode::Rotate => {
+                                            let q = match self.active_gizmo_axis {
+                                                GizmoAxis::X => Quat::from_rotation_x(amount),
+                                                GizmoAxis::Y => Quat::from_rotation_y(amount),
+                                                GizmoAxis::Z => Quat::from_rotation_z(amount),
+                                                GizmoAxis::None => Quat::IDENTITY,
+                                            };
+                                            t.rotation = (q * t.rotation).normalize();
+                                        }
+                                        GizmoMode::Scale => {
+                                            let factor = (1.0 + amount * 0.5).clamp(0.2, 5.0);
+                                            match self.active_gizmo_axis {
+                                                GizmoAxis::X => t.scale.x = (t.scale.x * factor).clamp(0.1, 50.0),
+                                                GizmoAxis::Y => t.scale.y = (t.scale.y * factor).clamp(0.1, 50.0),
+                                                GizmoAxis::Z => t.scale.z = (t.scale.z * factor).clamp(0.1, 50.0),
+                                                GizmoAxis::None => {}
+                                            }
+                                        }
+                                    }
+                                }
+                                self.world.propagate_transforms();
+                            }
                         }
-                        if ui.small_button("🗑 Del").clicked() {
-                            let before = self.world.to_scene_document();
-                            self.world.despawn_by_uuid(sel);
-                            let after = self.world.to_scene_document();
-                            self.session.undo_stack.push(EditorCommand::SceneSnapshot {
-                                label: "Delete".into(),
-                                before,
-                                after,
-                            });
-                            self.session.selected_entity = None;
+                    }
+
+                    if response.drag_stopped_by(egui::PointerButton::Primary) {
+                        if let (Some(sel), Some(before)) = (self.session.selected_entity, self.gizmo_drag_start_transform.take()) {
+                            if let Some(e) = self.world.entity_by_uuid(sel) {
+                                if let Ok(after) = self.world.ecs.get::<&Transform3D>(e) {
+                                    self.session.undo_stack.push(EditorCommand::SetTransform {
+                                        entity_uuid: sel,
+                                        before,
+                                        after: *after,
+                                    });
+                                }
+                            }
                         }
-                    });
+                        self.active_gizmo_axis = GizmoAxis::None;
+                    }
+
+                    if response.clicked_by(egui::PointerButton::Primary) {
+                        if let Some(pos) = response.interact_pointer_pos() {
+                            let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
+                            let ny = (pos.y - rect.min.y) / rect.height().max(1.0);
+                            let (origin, dir) = self.camera.screen_to_ray(nx, ny, self.world.mode);
+                            self.session.selected_entity = self.world.pick_entity_ray(origin, dir);
+                        }
+                    }
                 }
-            });
+            }
+
+            // Floating Viewport HUD
+            let pill_rect = egui::Rect::from_min_size(rect.min + egui::vec2(10.0, 10.0), egui::vec2(380.0, 25.0));
+            ui.painter().rect_filled(pill_rect, 6.0, egui::Color32::from_rgba_unmultiplied(12, 16, 26, 200));
+            let mode_label = if self.sculpt_mode {
+                "🏔 ESCULPIENDO · Clic Izq: Esculpir · Clic Der: Volar"
+            } else {
+                match self.session.play_state {
+                    EditorPlayState::Editing => "EDITOR · RMB+WASD: Volar · Arrastra XYZ: Mover · W/E/R",
+                    EditorPlayState::Playing => "▶ JUGANDO · WASD Mover · Shift Correr · Espacio Saltar",
+                    EditorPlayState::Paused => "⏸ PAUSADO",
+                }
+            };
+            ui.painter().text(
+                pill_rect.left_center() + egui::vec2(10.0, 0.0),
+                egui::Align2::LEFT_CENTER,
+                mode_label,
+                egui::FontId::proportional(11.5),
+                egui::Color32::from_rgb(226, 232, 240),
+            );
+
+            if self.session.play_state == EditorPlayState::Playing {
+                let score_rect = egui::Rect::from_min_size(egui::pos2(rect.max.x - 160.0, rect.min.y + 10.0), egui::vec2(150.0, 30.0));
+                ui.painter().rect_filled(score_rect, 8.0, egui::Color32::from_rgba_unmultiplied(16, 155, 98, 225));
+                ui.painter().text(
+                    score_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("💎 Puntos: {}", self.stdlib.score),
+                    egui::FontId::proportional(14.0),
+                    egui::Color32::WHITE,
+                );
+            }
+
+            if let Some((msg, at)) = &self.toast_msg {
+                if at.elapsed().as_secs_f32() < 3.5 {
+                    let toast_rect = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.max.y - 24.0), egui::vec2(410.0, 26.0));
+                    ui.painter().rect_filled(toast_rect, 13.0, egui::Color32::from_rgba_unmultiplied(14, 116, 144, 232));
+                    ui.painter().text(toast_rect.center(), egui::Align2::CENTER_CENTER, msg, egui::FontId::proportional(12.0), egui::Color32::WHITE);
+                }
+            }
+
+            // Live AI Real-Time Building Banner inside the 3D Viewport!
+            if let Some(live) = &self.live_ai {
+                let total = live.steps.len().max(1);
+                let done = live.next_index.min(total);
+                let progress = done as f32 / total as f32;
+                let current_text = if live.finished {
+                    format!("✅ IA terminó ({done}/{total} pasos) — Acepta o Revierte en el Copiloto")
+                } else {
+                    format!("⚡ IA construyendo en vivo ({done}/{total}): {}", live.steps[done].label)
+                };
+                let banner = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.min.y + 52.0), egui::vec2(470.0, 34.0));
+                ui.painter().rect_filled(banner, 8.0, egui::Color32::from_rgba_unmultiplied(16, 26, 44, 235));
+                ui.painter().rect_stroke(banner, 8.0, egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(56, 189, 248)));
+                let bar_bg = egui::Rect::from_min_max(egui::pos2(banner.min.x + 8.0, banner.max.y - 6.0), egui::pos2(banner.max.x - 8.0, banner.max.y - 2.0));
+                let bar_fill = egui::Rect::from_min_max(bar_bg.min, egui::pos2(bar_bg.min.x + bar_bg.width() * progress, bar_bg.max.y));
+                ui.painter().rect_filled(bar_bg, 2.0, egui::Color32::from_rgb(35, 45, 65));
+                ui.painter().rect_filled(bar_fill, 2.0, egui::Color32::from_rgb(52, 211, 153));
+                ui.painter().text(
+                    egui::pos2(banner.center().x, banner.min.y + 13.0),
+                    egui::Align2::CENTER_CENTER,
+                    current_text,
+                    egui::FontId::proportional(11.5),
+                    egui::Color32::WHITE,
+                );
+            }
+
+            if self.mobile_touch_preview {
+                let pad_center = egui::pos2(rect.min.x + 80.0, rect.max.y - 80.0);
+                ui.painter().circle_stroke(pad_center, 48.0_f32, egui::Stroke::new(2.0_f32, egui::Color32::from_white_alpha(150)));
+                ui.painter().circle_filled(pad_center, 18.0_f32, egui::Color32::from_white_alpha(115));
+                let jump_center = egui::pos2(rect.max.x - 80.0, rect.max.y - 80.0);
+                ui.painter().circle_filled(jump_center, 32.0_f32, egui::Color32::from_rgba_unmultiplied(16, 185, 129, 175));
+                ui.painter().text(jump_center, egui::Align2::CENTER_CENTER, "JUMP", egui::FontId::proportional(12.5), egui::Color32::WHITE);
+            }
+        }
     }
 
-    fn draw_right_panel(&mut self, ctx: &egui::Context) {
-        egui::SidePanel::right("luro_right_panel")
-            .default_width(340.0)
-            .min_width(285.0)
-            .frame(
-                egui::Frame::none()
-                    .fill(egui::Color32::from_rgb(20, 24, 34))
-                    .inner_margin(egui::Margin::same(10.0))
-                    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(34, 41, 56))),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.selectable_value(&mut self.right_tab, RightTab::AiCopilot, "✨ Copiloto IA");
-                    ui.selectable_value(&mut self.right_tab, RightTab::Inspector, "⚙ Inspector");
-                });
-                ui.separator();
+    fn ui_hierarchy(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(format!("{:?} · {} entidades", self.world.mode, self.world.entity_count())).color(egui::Color32::from_rgb(56, 189, 248)));
+        });
+        ui.add(egui::TextEdit::singleline(&mut self.hierarchy_filter).hint_text("🔍 Filtrar..."));
+        ui.add_space(4.0);
 
-                match self.right_tab {
-                    RightTab::AiCopilot => self.draw_ai_copilot_panel(ui),
-                    RightTab::Inspector => self.draw_inspector_contents(ui),
+        let filter = self.hierarchy_filter.to_lowercase();
+        let entities = self.world.list_entities();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (uuid, name, parent) in entities {
+                if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
+                    continue;
+                }
+                let icon = if name.contains("Player") || name.contains("Hero") {
+                    "🛡"
+                } else if name.contains("Light") || name.contains("Sun") {
+                    "💡"
+                } else if name.contains("Water") || name.contains("Lagoon") {
+                    "🌊"
+                } else if name.contains("Tree") || name.contains("Pine") {
+                    "🌲"
+                } else if name.contains("Crystal") || name.contains("Coin") || name.contains("Chest") {
+                    "💎"
+                } else if name.contains("Sentinel") || name.contains("Enemy") {
+                    "👾"
+                } else if name.contains("House") || name.contains("Cottage") || name.contains("Tower") || name.contains("Portal") {
+                    "🏰"
+                } else if name.contains("Terrain") || name.contains("Ground") {
+                    "⛰"
+                } else {
+                    "▪"
+                };
+                let indent = if parent.is_some() { "  └ " } else { "" };
+                let selected = self.session.selected_entity == Some(uuid);
+                if ui.selectable_label(selected, format!("{indent}{icon} {name}")).clicked() {
+                    self.session.selected_entity = Some(uuid);
+                }
+            }
+        });
+
+        if let Some(sel) = self.session.selected_entity {
+            ui.separator();
+            ui.horizontal(|ui| {
+                if ui.small_button("🎯 F").clicked() {
+                    if let Some(e) = self.world.entity_by_uuid(sel) {
+                        if let Ok(t) = self.world.ecs.get::<&Transform3D>(e) {
+                            self.camera.target = t.position;
+                            self.camera.position = t.position + Vec3::new(0.0, 4.0, 7.0);
+                        }
+                    }
+                }
+                if ui.small_button("📋 Dup").clicked() {
+                    self.duplicate_selected();
+                }
+                if ui.small_button("🗑 Del").clicked() {
+                    let before = self.world.to_scene_document();
+                    self.world.despawn_by_uuid(sel);
+                    let after = self.world.to_scene_document();
+                    self.session.undo_stack.push(EditorCommand::SceneSnapshot { label: "Delete".into(), before, after });
+                    self.session.selected_entity = None;
                 }
             });
+        }
     }
 
-    fn draw_ai_copilot_panel(&mut self, ui: &mut egui::Ui) {
+    fn ui_ai_copilot(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            let presets = [
+            for (label, prompt) in [
                 ("🏔 +Montañas", "Crea 3 montañas en el terreno"),
                 ("🌊 +Lago", "Agrega un lago de agua"),
                 ("🌲 +Bosque", "Agrega un bosque de 8 arboles y 4 rocas"),
@@ -980,78 +1462,108 @@ impl LuroEditorApp {
                 ("🌅 Atardecer", "Cambia el ambiente a atardecer"),
                 ("🏰 +Aldea", "Agrega una aldea de 3 casas y una torre"),
                 ("👾 +Enemigos", "Agrega 3 enemigos patrullando"),
-            ];
-            for (label, prompt) in presets {
+            ] {
                 if ui.small_button(label).clicked() {
                     self.send_ai_chat(prompt.to_string());
                 }
             }
         });
+        ui.add_space(4.0);
 
-        ui.add_space(6.0);
-
-        let chat_height = (ui.available_height() - 102.0).max(120.0);
-        egui::ScrollArea::vertical()
-            .max_height(chat_height)
-            .stick_to_bottom(true)
-            .show(ui, |ui| {
-                for entry in &self.chat_history {
-                    let (bg, title, title_col) = if entry.is_user {
-                        (egui::Color32::from_rgb(26, 48, 74), "Tú", egui::Color32::from_rgb(125, 211, 252))
-                    } else {
-                        (egui::Color32::from_rgb(28, 33, 46), "✦ Luro IA", egui::Color32::from_rgb(110, 231, 183))
-                    };
-
-                    egui::Frame::none()
-                        .fill(bg)
-                        .rounding(8.0)
-                        .inner_margin(egui::Margin::same(9.0))
-                        .show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.strong(egui::RichText::new(title).size(12.0).color(title_col));
-                                if let Some(badge) = &entry.badge {
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.label(egui::RichText::new(badge).size(10.0).color(egui::Color32::from_rgb(167, 243, 208)));
-                                    });
-                                }
-                            });
-                            ui.add_space(2.0);
-                            ui.label(egui::RichText::new(&entry.text).size(12.5));
+        // Live Step-by-Step Preview Card inside Copiloto IA (Accept / Revert / Skip)
+        let mut want_finish = false;
+        let mut want_accept = false;
+        let mut want_revert = false;
+        if let Some(live) = &self.live_ai {
+            let total = live.steps.len().max(1);
+            let done = live.next_index.min(total);
+            egui::Frame::none()
+                .fill(egui::Color32::from_rgb(18, 34, 52))
+                .rounding(8.0)
+                .inner_margin(egui::Margin::same(8.0))
+                .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(56, 189, 248)))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.strong(egui::RichText::new(if live.finished { "✅ Previsualización Lista" } else { "⚡ Construyendo en Tiempo Real" }).color(egui::Color32::from_rgb(125, 211, 252)));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(format!("{done}/{total}"));
                         });
-                    ui.add_space(6.0);
-                }
-            });
+                    });
+                    ui.add(egui::ProgressBar::new(done as f32 / total as f32).animate(!live.finished));
+                    if let Some(last) = live.completed_labels.last() {
+                        ui.label(egui::RichText::new(format!("Último paso: {last}")).size(11.0).color(egui::Color32::from_rgb(167, 243, 208)));
+                    }
+                    ui.horizontal(|ui| {
+                        if !live.finished && ui.small_button("⏩ Terminar Ya").clicked() {
+                            want_finish = true;
+                        }
+                        if ui.add(egui::Button::new(egui::RichText::new("✅ Aceptar").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(16, 155, 98))).clicked() {
+                            want_accept = true;
+                        }
+                        if ui.add(egui::Button::new(egui::RichText::new("↩ Revertir").color(egui::Color32::WHITE)).fill(egui::Color32::from_rgb(185, 45, 55))).clicked() {
+                            want_revert = true;
+                        }
+                    });
+                });
+            ui.add_space(4.0);
+        }
+        if want_finish {
+            self.finish_live_ai_immediately();
+        }
+        if want_accept {
+            self.accept_live_ai();
+        } else if want_revert {
+            self.revert_live_ai();
+        }
 
+        let chat_h = (ui.available_height() - 92.0).max(80.0);
+        egui::ScrollArea::vertical().max_height(chat_h).stick_to_bottom(true).show(ui, |ui| {
+            for entry in &self.chat_history {
+                let (bg, title, col) = if entry.is_user {
+                    (egui::Color32::from_rgb(26, 48, 74), "Tú", egui::Color32::from_rgb(125, 211, 252))
+                } else {
+                    (egui::Color32::from_rgb(28, 33, 46), "✦ Luro IA", egui::Color32::from_rgb(110, 231, 183))
+                };
+                egui::Frame::none().fill(bg).rounding(8.0).inner_margin(egui::Margin::same(8.0)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.strong(egui::RichText::new(title).size(12.0).color(col));
+                        if let Some(b) = &entry.badge {
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.label(egui::RichText::new(b).size(10.0).color(egui::Color32::from_rgb(167, 243, 208)));
+                            });
+                        }
+                    });
+                    ui.label(egui::RichText::new(&entry.text).size(12.0));
+                });
+                ui.add_space(5.0);
+            }
+        });
         ui.separator();
-
-        let edit_resp = ui.add(
+        let resp = ui.add(
             egui::TextEdit::multiline(&mut self.chat_input)
                 .desired_rows(2)
                 .desired_width(f32::INFINITY)
-                .hint_text("Pide cambios en el proyecto: 'crea 2 montañas, agrega agua y pon noche neon'..."),
+                .hint_text("Pide cambios en el proyecto..."),
         );
-
-        let enter_send = edit_resp.has_focus()
-            && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
-
+        let enter_send = resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter) && !i.modifiers.shift);
         ui.horizontal(|ui| {
-            let send_btn = egui::Button::new(egui::RichText::new("🚀 Ejecutar en Proyecto").strong().color(egui::Color32::WHITE))
+            let btn = egui::Button::new(egui::RichText::new("🚀 Ejecutar en Proyecto").strong().color(egui::Color32::WHITE))
                 .fill(egui::Color32::from_rgb(14, 132, 196));
-            if ui.add(send_btn).clicked() || enter_send {
-                let text = std::mem::take(&mut self.chat_input);
-                self.send_ai_chat(text);
+            if ui.add(btn).clicked() || enter_send {
+                let txt = std::mem::take(&mut self.chat_input);
+                self.send_ai_chat(txt);
             }
-            if ui.small_button("🧪 QA").on_hover_text("Auditar escena con AI QA").clicked() {
+            if ui.small_button("🧪 QA").clicked() {
                 self.last_qa = Some(run_qa_audit(&self.world));
-                self.bottom_tab = BottomTab::ProfilerQa;
+                self.toast("Auditoría AI QA lista en pestaña Profiler & QA");
             }
         });
     }
 
-    fn draw_inspector_contents(&mut self, ui: &mut egui::Ui) {
+    fn ui_inspector(&mut self, ui: &mut egui::Ui) {
         let Some(sel_uuid) = self.session.selected_entity else {
-            ui.label("Selecciona un objeto en el Viewport 3D/2D o en Jerarquía para editar sus propiedades.");
+            ui.label("Selecciona una entidad en Viewport o Jerarquía para editarla.");
             return;
         };
         let Some(entity) = self.world.entity_by_uuid(sel_uuid) else {
@@ -1066,191 +1578,382 @@ impl LuroEditorApp {
                     ui.text_edit_singleline(&mut name.0);
                 });
             }
-
-            ui.add_space(5.0);
-            egui::CollapsingHeader::new("Transform")
-                .default_open(true)
-                .show(ui, |ui| {
-                    let mut changed = false;
-                    let mut before_t = Transform3D::default();
-                    let mut after_t = Transform3D::default();
-
-                    if let Ok(mut t) = self.world.ecs.get::<&mut Transform3D>(entity) {
-                        before_t = *t;
-                        ui.horizontal(|ui| {
-                            ui.label("Pos");
-                            changed |= ui.add(egui::DragValue::new(&mut t.position.x).speed(0.1).prefix("X:")).changed();
-                            changed |= ui.add(egui::DragValue::new(&mut t.position.y).speed(0.1).prefix("Y:")).changed();
-                            changed |= ui.add(egui::DragValue::new(&mut t.position.z).speed(0.1).prefix("Z:")).changed();
-                        });
-
-                        let (mut rx, mut ry, mut rz) = t.rotation.to_euler(EulerRot::XYZ);
-                        let (mut dx, mut dy, mut dz) = (rx.to_degrees(), ry.to_degrees(), rz.to_degrees());
-                        let mut rot_c = false;
-                        ui.horizontal(|ui| {
-                            ui.label("Rot");
-                            rot_c |= ui.add(egui::DragValue::new(&mut dx).speed(1.0).prefix("X:")).changed();
-                            rot_c |= ui.add(egui::DragValue::new(&mut dy).speed(1.0).prefix("Y:")).changed();
-                            rot_c |= ui.add(egui::DragValue::new(&mut dz).speed(1.0).prefix("Z:")).changed();
-                        });
-                        if rot_c {
-                            rx = dx.to_radians();
-                            ry = dy.to_radians();
-                            rz = dz.to_radians();
-                            t.rotation = Quat::from_euler(EulerRot::XYZ, rx, ry, rz);
-                            changed = true;
-                        }
-
-                        ui.horizontal(|ui| {
-                            ui.label("Scl");
-                            changed |= ui.add(egui::DragValue::new(&mut t.scale.x).speed(0.05).prefix("X:")).changed();
-                            changed |= ui.add(egui::DragValue::new(&mut t.scale.y).speed(0.05).prefix("Y:")).changed();
-                            changed |= ui.add(egui::DragValue::new(&mut t.scale.z).speed(0.05).prefix("Z:")).changed();
-                        });
-                        after_t = *t;
+            egui::CollapsingHeader::new("Transform").default_open(true).show(ui, |ui| {
+                let mut changed = false;
+                let mut before_t = Transform3D::default();
+                let mut after_t = Transform3D::default();
+                if let Ok(mut t) = self.world.ecs.get::<&mut Transform3D>(entity) {
+                    before_t = *t;
+                    ui.horizontal(|ui| {
+                        ui.label("Pos");
+                        changed |= ui.add(egui::DragValue::new(&mut t.position.x).speed(0.1).prefix("X:")).changed();
+                        changed |= ui.add(egui::DragValue::new(&mut t.position.y).speed(0.1).prefix("Y:")).changed();
+                        changed |= ui.add(egui::DragValue::new(&mut t.position.z).speed(0.1).prefix("Z:")).changed();
+                    });
+                    let (mut rx, mut ry, mut rz) = t.rotation.to_euler(EulerRot::XYZ);
+                    let (mut dx, mut dy, mut dz) = (rx.to_degrees(), ry.to_degrees(), rz.to_degrees());
+                    let mut rot_c = false;
+                    ui.horizontal(|ui| {
+                        ui.label("Rot");
+                        rot_c |= ui.add(egui::DragValue::new(&mut dx).speed(1.0).prefix("X:")).changed();
+                        rot_c |= ui.add(egui::DragValue::new(&mut dy).speed(1.0).prefix("Y:")).changed();
+                        rot_c |= ui.add(egui::DragValue::new(&mut dz).speed(1.0).prefix("Z:")).changed();
+                    });
+                    if rot_c {
+                        rx = dx.to_radians();
+                        ry = dy.to_radians();
+                        rz = dz.to_radians();
+                        t.rotation = Quat::from_euler(EulerRot::XYZ, rx, ry, rz);
+                        changed = true;
                     }
-                    if changed {
-                        self.world.propagate_transforms();
-                        self.session.undo_stack.push(EditorCommand::SetTransform {
-                            entity_uuid: sel_uuid,
-                            before: before_t,
-                            after: after_t,
-                        });
-                    }
-                });
+                    ui.horizontal(|ui| {
+                        ui.label("Scl");
+                        changed |= ui.add(egui::DragValue::new(&mut t.scale.x).speed(0.05).prefix("X:")).changed();
+                        changed |= ui.add(egui::DragValue::new(&mut t.scale.y).speed(0.05).prefix("Y:")).changed();
+                        changed |= ui.add(egui::DragValue::new(&mut t.scale.z).speed(0.05).prefix("Z:")).changed();
+                    });
+                    after_t = *t;
+                }
+                if changed {
+                    self.world.propagate_transforms();
+                    self.session.undo_stack.push(EditorCommand::SetTransform { entity_uuid: sel_uuid, before: before_t, after: after_t });
+                }
+            });
 
             if let Ok(mut mesh) = self.world.ecs.get::<&mut MeshComponent>(entity) {
-                egui::CollapsingHeader::new("Modelo 3D & Material PBR")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Mesh:");
-                            ui.text_edit_singleline(&mut mesh.mesh_uri);
-                        });
-                        let current_mat = mesh.material_uri.clone().unwrap_or_else(|| "(Auto)".into());
-                        egui::ComboBox::from_label("Textura PBR")
-                            .selected_text(current_mat)
-                            .show_ui(ui, |ui| {
-                                if ui.selectable_label(mesh.material_uri.is_none(), "(Auto)").clicked() {
-                                    mesh.material_uri = None;
-                                }
-                                for m in ["tex://grass", "tex://stone", "tex://wood", "tex://metal", "tex://crystal"] {
-                                    if ui.selectable_label(mesh.material_uri.as_deref() == Some(m), m).clicked() {
-                                        mesh.material_uri = Some(m.to_string());
-                                    }
-                                }
-                            });
-                        ui.horizontal(|ui| {
-                            ui.label("Tint:");
-                            ui.color_edit_button_rgba_unmultiplied(&mut mesh.base_color);
-                        });
-                        ui.add(egui::Slider::new(&mut mesh.metallic, 0.0..=1.0).text("Metallic"));
-                        ui.add(egui::Slider::new(&mut mesh.roughness, 0.05..=1.0).text("Roughness"));
-                        ui.checkbox(&mut mesh.cast_shadows, "Proyectar Sombras");
+                egui::CollapsingHeader::new("Modelo 3D & PBR").default_open(true).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Mesh:");
+                        ui.text_edit_singleline(&mut mesh.mesh_uri);
                     });
+                    let current_mat = mesh.material_uri.clone().unwrap_or_else(|| "(Auto)".into());
+                    egui::ComboBox::from_label("Textura PBR").selected_text(current_mat).show_ui(ui, |ui| {
+                        if ui.selectable_label(mesh.material_uri.is_none(), "(Auto)").clicked() {
+                            mesh.material_uri = None;
+                        }
+                        for m in ["tex://grass", "tex://stone", "tex://wood", "tex://metal", "tex://crystal"] {
+                            if ui.selectable_label(mesh.material_uri.as_deref() == Some(m), m).clicked() {
+                                mesh.material_uri = Some(m.to_string());
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Tint:");
+                        ui.color_edit_button_rgba_unmultiplied(&mut mesh.base_color);
+                    });
+                    ui.add(egui::Slider::new(&mut mesh.metallic, 0.0..=1.0).text("Metallic"));
+                    ui.add(egui::Slider::new(&mut mesh.roughness, 0.05..=1.0).text("Roughness"));
+                    ui.checkbox(&mut mesh.cast_shadows, "Sombras PCF");
+                });
             }
 
             if let Ok(mut light) = self.world.ecs.get::<&mut LightComponent>(entity) {
-                egui::CollapsingHeader::new("Iluminación")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Color:");
-                            ui.color_edit_button_rgb(&mut light.color);
-                        });
-                        ui.add(egui::Slider::new(&mut light.intensity, 0.0..=8.0).text("Intensidad"));
+                egui::CollapsingHeader::new("Luz").default_open(true).show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("Color:");
+                        ui.color_edit_button_rgb(&mut light.color);
                     });
-            }
-
-            if let Ok(mut sprite) = self.world.ecs.get::<&mut SpriteComponent>(entity) {
-                egui::CollapsingHeader::new("Sprite 2D")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label("Textura:");
-                            ui.text_edit_singleline(&mut sprite.texture_path);
-                        });
-                        ui.horizontal(|ui| {
-                            ui.label("Tint:");
-                            ui.color_edit_button_rgba_unmultiplied(&mut sprite.color);
-                        });
-                        ui.checkbox(&mut sprite.flip_x, "Flip X");
-                        ui.checkbox(&mut sprite.flip_y, "Flip Y");
-                    });
-            }
-
-            if let Ok(mut rb) = self.world.ecs.get::<&mut RigidBodyKind>(entity) {
-                egui::CollapsingHeader::new("Física Rapier")
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.selectable_value(&mut *rb, RigidBodyKind::Static, "Static");
-                            ui.selectable_value(&mut *rb, RigidBodyKind::Dynamic, "Dynamic");
-                            ui.selectable_value(&mut *rb, RigidBodyKind::Kinematic, "Kinematic");
-                        });
-                    });
+                    ui.add(egui::Slider::new(&mut light.intensity, 0.0..=8.0).text("Intensidad"));
+                });
             }
 
             if let Ok(mut scripts) = self.world.ecs.get::<&mut ScriptList>(entity) {
-                egui::CollapsingHeader::new(format!("Scripts ({})", scripts.0.len()))
-                    .default_open(true)
-                    .show(ui, |ui| {
-                        for s in &mut scripts.0 {
-                            ui.group(|ui| {
-                                ui.label(egui::RichText::new(&s.script_uri).monospace().color(egui::Color32::from_rgb(125, 211, 252)));
-                                for (k, v) in &mut s.params {
-                                    ui.horizontal(|ui| {
-                                        ui.label(format!("{k}:"));
-                                        ui.text_edit_singleline(v);
-                                    });
-                                }
-                            });
-                        }
-                    });
+                egui::CollapsingHeader::new(format!("Scripts ({})", scripts.0.len())).default_open(true).show(ui, |ui| {
+                    for s in &mut scripts.0 {
+                        ui.group(|ui| {
+                            ui.label(egui::RichText::new(&s.script_uri).monospace().color(egui::Color32::from_rgb(125, 211, 252)));
+                            for (k, v) in &mut s.params {
+                                ui.horizontal(|ui| {
+                                    ui.label(format!("{k}:"));
+                                    ui.text_edit_singleline(v);
+                                });
+                            }
+                        });
+                    }
+                });
             }
 
-            ui.add_space(8.0);
-            if ui.button("⭐ Promover al Luro Vault (0 tokens)").clicked() {
+            ui.add_space(6.0);
+            if ui.button("⭐ Promover al Luro Vault").clicked() {
                 self.promote_selected_to_vault();
             }
         });
     }
 
-    fn draw_bottom_dock(&mut self, ctx: &egui::Context) {
-        egui::TopBottomPanel::bottom("luro_bottom_dock")
-            .resizable(true)
-            .default_height(185.0)
-            .frame(
-                egui::Frame::none()
-                    .fill(egui::Color32::from_rgb(17, 21, 30))
-                    .inner_margin(egui::Margin::same(9.0))
-                    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(34, 41, 56))),
-            )
-            .show(ctx, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    ui.selectable_value(&mut self.bottom_tab, BottomTab::Assets, "🎨 Assets 3D/2D");
-                    ui.selectable_value(&mut self.bottom_tab, BottomTab::LuauEditor, "📜 Editor Luau");
-                    ui.selectable_value(&mut self.bottom_tab, BottomTab::ProfilerQa, "📊 Profiler & AI QA");
-                    ui.selectable_value(&mut self.bottom_tab, BottomTab::Vault, "📦 Luro Vault");
-                    ui.selectable_value(&mut self.bottom_tab, BottomTab::Export, "🚢 Exportar (Steam/Móvil)");
-                    ui.selectable_value(&mut self.bottom_tab, BottomTab::Console, format!("🖥 Consola ({})", self.console_logs.len()));
-                    ui.selectable_value(&mut self.bottom_tab, BottomTab::AiSettings, "🔌 IA Config");
-                });
-                ui.separator();
-
-                match self.bottom_tab {
-                    BottomTab::Assets => self.draw_asset_palette_tab(ui),
-                    BottomTab::LuauEditor => self.draw_luau_editor_tab(ui),
-                    BottomTab::ProfilerQa => self.draw_profiler_qa_tab(ui),
-                    BottomTab::Vault => self.draw_vault_tab(ui),
-                    BottomTab::Export => self.draw_export_tab(ui),
-                    BottomTab::Console => self.draw_console_tab(ui),
-                    BottomTab::AiSettings => self.draw_ai_settings_tab(ui),
+    fn ui_shader_graph(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Material / Shader Graph → WGSL (`naga`):");
+            if ui.small_button("🌋 Lava").clicked() {
+                self.shader_graph = ShaderGraph::preset_lava();
+                self.shader_wgsl_preview = self.shader_graph.compile_to_wgsl();
+                self.shader_validation_status = validate_wgsl_with_naga(&self.shader_wgsl_preview).unwrap_or_else(|e| e);
+            }
+            if ui.small_button("💠 Holograma").clicked() {
+                self.shader_graph = ShaderGraph::preset_hologram();
+                self.shader_wgsl_preview = self.shader_graph.compile_to_wgsl();
+                self.shader_validation_status = validate_wgsl_with_naga(&self.shader_wgsl_preview).unwrap_or_else(|e| e);
+            }
+            if ui.small_button("💎 Cristal").clicked() {
+                self.shader_graph = ShaderGraph::preset_emerald_crystal();
+                self.shader_wgsl_preview = self.shader_graph.compile_to_wgsl();
+                self.shader_validation_status = validate_wgsl_with_naga(&self.shader_wgsl_preview).unwrap_or_else(|e| e);
+            }
+            ui.separator();
+            ui.add(egui::TextEdit::singleline(&mut self.shader_prompt).desired_width(180.0).hint_text("Prompt de shader..."));
+            if ui.small_button("✨ IA Shader").clicked() {
+                self.shader_graph = ShaderGraph::from_prompt(&self.shader_prompt);
+                self.shader_wgsl_preview = self.shader_graph.compile_to_wgsl();
+                self.shader_validation_status = validate_wgsl_with_naga(&self.shader_wgsl_preview).unwrap_or_else(|e| e);
+                self.toast(format!("Grafo '{}' generado y validado con naga", self.shader_graph.name));
+            }
+            if ui.small_button("🎨 Aplicar a Entidad").clicked() {
+                let (col, met, rough) = self.shader_graph.extract_material_preview();
+                let mut applied = false;
+                if let Some(sel) = self.session.selected_entity {
+                    if let Some(e) = self.world.entity_by_uuid(sel) {
+                        if let Ok(mut m) = self.world.ecs.get::<&mut MeshComponent>(e) {
+                            m.base_color = col;
+                            m.metallic = met;
+                            m.roughness = rough;
+                            applied = true;
+                        }
+                    }
                 }
+                if applied {
+                    let name = self.shader_graph.name.clone();
+                    self.toast(format!("Shader '{name}' aplicado a la entidad seleccionada"));
+                } else {
+                    self.toast("Selecciona una entidad primero para aplicar el material");
+                }
+            }
+            if ui.small_button("⭐ Guardar en Vault").clicked() {
+                let wgsl = self.shader_graph.compile_to_wgsl();
+                let id = format!("vault.shader.{}", self.shader_graph.name.to_lowercase());
+                self.vault.register_with_payload(
+                    AssetManifest {
+                        id: id.clone(),
+                        version: "1.0.0".into(),
+                        kind: AssetKind::Shader,
+                        mode: CapabilityMode::D3,
+                        license: "MIT".into(),
+                        origin: AssetOrigin::Manual,
+                        verified: true,
+                        summary: format!("Shader WGSL '{}' validado con naga", self.shader_graph.name),
+                        capabilities: vec!["shader".into(), "wgsl".into(), self.shader_graph.name.to_lowercase()],
+                        tags: vec!["shader".into(), "material".into(), self.shader_graph.name.to_lowercase()],
+                        entry: format!("shaders/{id}.wgsl"),
+                        parameters: BTreeMap::new(),
+                    },
+                    wgsl,
+                );
+                self.toast(format!("Shader guardado en Luro Vault: {id}"));
+            }
+        });
+
+        ui.colored_label(egui::Color32::from_rgb(110, 231, 183), &self.shader_validation_status);
+
+        // Interactive Node Canvas + Live WGSL side-by-side
+        ui.columns(2, |cols| {
+            let canvas_size = egui::vec2(cols[0].available_width(), (cols[0].available_height() - 4.0).max(160.0));
+            let (canvas_rect, _) = cols[0].allocate_exact_size(canvas_size, egui::Sense::hover());
+            let painter = cols[0].painter_at(canvas_rect);
+            painter.rect_filled(canvas_rect, 6.0, egui::Color32::from_rgb(12, 16, 23));
+
+            // Draw subtle dot grid on node canvas
+            let mut gx = canvas_rect.min.x + 16.0;
+            while gx < canvas_rect.max.x {
+                let mut gy = canvas_rect.min.y + 16.0;
+                while gy < canvas_rect.max.y {
+                    painter.circle_filled(egui::pos2(gx, gy), 1.0_f32, egui::Color32::from_rgba_unmultiplied(100, 120, 150, 50));
+                    gy += 24.0;
+                }
+                gx += 24.0;
+            }
+
+            // Draw Bezier wires between linked nodes
+            for link in &self.shader_graph.links {
+                let from = self.shader_graph.nodes.iter().find(|n| n.id == link.from_node);
+                let to = self.shader_graph.nodes.iter().find(|n| n.id == link.to_node);
+                if let (Some(a), Some(b)) = (from, to) {
+                    let p0 = canvas_rect.min + egui::vec2(a.pos[0] + 128.0, a.pos[1] + 24.0);
+                    let p3 = canvas_rect.min + egui::vec2(b.pos[0], b.pos[1] + 24.0);
+                    let p1 = p0 + egui::vec2(42.0, 0.0);
+                    let p2 = p3 - egui::vec2(42.0, 0.0);
+                    painter.add(egui::epaint::CubicBezierShape::from_points_stroke(
+                        [p0, p1, p2, p3],
+                        false,
+                        egui::Color32::TRANSPARENT,
+                        egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(56, 189, 248)),
+                    ));
+                }
+            }
+
+            // Draw draggable interactive nodes!
+            let mut graph_changed = false;
+            for node in &mut self.shader_graph.nodes {
+                let nrect = egui::Rect::from_min_size(canvas_rect.min + egui::vec2(node.pos[0], node.pos[1]), egui::vec2(128.0, 54.0));
+                let resp = cols[0].interact(nrect, egui::Id::new(("sg_node", node.id)), egui::Sense::drag());
+                if resp.dragged() {
+                    node.pos[0] = (node.pos[0] + resp.drag_delta().x).clamp(4.0, 800.0);
+                    node.pos[1] = (node.pos[1] + resp.drag_delta().y).clamp(4.0, 400.0);
+                }
+                let header_col = match node.kind {
+                    ShaderNodeKind::PbrOutput { .. } => egui::Color32::from_rgb(16, 145, 92),
+                    ShaderNodeKind::ColorConst(_) => egui::Color32::from_rgb(180, 95, 25),
+                    ShaderNodeKind::EmissiveBoost { .. } => egui::Color32::from_rgb(147, 51, 234),
+                    _ => egui::Color32::from_rgb(24, 96, 152),
+                };
+                painter.rect_filled(nrect, 6.0, egui::Color32::from_rgb(25, 31, 44));
+                painter.rect_stroke(nrect, 6.0, egui::Stroke::new(1.0_f32, header_col));
+                let hrect = egui::Rect::from_min_size(nrect.min, egui::vec2(128.0, 18.0));
+                painter.rect_filled(hrect, 5.0, header_col);
+                painter.text(hrect.center(), egui::Align2::CENTER_CENTER, &node.title, egui::FontId::proportional(11.0), egui::Color32::WHITE);
+
+                let body_pos = nrect.min + egui::vec2(6.0, 22.0);
+                let mut child_ui = cols[0].new_child(egui::UiBuilder::new().max_rect(egui::Rect::from_min_size(body_pos, egui::vec2(116.0, 28.0))));
+                match &mut node.kind {
+                    ShaderNodeKind::ColorConst(rgb) => {
+                        graph_changed |= child_ui.color_edit_button_rgb(rgb).changed();
+                    }
+                    ShaderNodeKind::SinWave { frequency, .. } => {
+                        graph_changed |= child_ui.add(egui::DragValue::new(frequency).speed(0.2).prefix("Hz:")).changed();
+                    }
+                    ShaderNodeKind::Fresnel { power } => {
+                        graph_changed |= child_ui.add(egui::DragValue::new(power).speed(0.1).prefix("Pow:")).changed();
+                    }
+                    ShaderNodeKind::EmissiveBoost { strength } => {
+                        graph_changed |= child_ui.add(egui::DragValue::new(strength).speed(0.1).prefix("Glow:")).changed();
+                    }
+                    ShaderNodeKind::PbrOutput { metallic, roughness } => {
+                        child_ui.horizontal(|ui| {
+                            graph_changed |= ui.add(egui::DragValue::new(metallic).speed(0.05).range(0.0..=1.0).prefix("M:")).changed();
+                            graph_changed |= ui.add(egui::DragValue::new(roughness).speed(0.05).range(0.05..=1.0).prefix("R:")).changed();
+                        });
+                    }
+                    _ => {
+                        child_ui.label(egui::RichText::new("Auto Input").size(10.0));
+                    }
+                }
+            }
+            if graph_changed {
+                self.shader_wgsl_preview = self.shader_graph.compile_to_wgsl();
+                self.shader_validation_status = validate_wgsl_with_naga(&self.shader_wgsl_preview).unwrap_or_else(|e| e);
+            }
+
+            // Right column: Live compiled WGSL output
+            egui::ScrollArea::vertical().show(&mut cols[1], |ui| {
+                ui.add(
+                    egui::TextEdit::multiline(&mut self.shader_wgsl_preview)
+                        .code_editor()
+                        .desired_width(f32::INFINITY),
+                );
             });
+        });
     }
 
-    fn draw_asset_palette_tab(&mut self, ui: &mut egui::Ui) {
+    fn ui_animator(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong(format!("Rig: {} ({} huesos)", self.skinned_rig.name, self.skinned_rig.bones.len()));
+            ui.separator();
+            ui.checkbox(&mut self.anim_playing, "▶ Reproducir");
+            ui.add(egui::Slider::new(&mut self.anim_speed, 0.1..=2.5).text("Velocidad"));
+            ui.separator();
+            ui.label("Importar Mixamo/Blender .glb:");
+            ui.add(egui::TextEdit::singleline(&mut self.anim_glb_path).desired_width(210.0));
+            if ui.small_button("📥 Cargar Rig .glb").clicked() {
+                match SkinnedAsset::load_gltf(&self.anim_glb_path) {
+                    Ok(asset) => {
+                        self.anim_status = format!(
+                            "✅ Cargado '{}' ({} huesos, {} clips)",
+                            asset.name,
+                            asset.bones.len(),
+                            asset.clips.len()
+                        );
+                        self.skinned_rig = asset;
+                        self.anim_clip_idx = 0;
+                        self.anim_time = 0.0;
+                        self.toast("Rig .glb animado cargado en vivo");
+                    }
+                    Err(e) => self.anim_status = format!("❌ {e}"),
+                }
+            }
+            if ui.small_button("🛡 Rig Héroe Default").clicked() {
+                self.skinned_rig = SkinnedAsset::procedural_rigged_hero();
+                self.anim_clip_idx = 0;
+                self.anim_status = "Rig integrado activo: 6 huesos (Idle / Run / HeroSlash)".into();
+            }
+        });
+
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Clips de Animación:");
+            for (idx, clip) in self.skinned_rig.clips.iter().enumerate() {
+                if ui.selectable_label(self.anim_clip_idx == idx, format!("🎞 {} ({:.2}s)", clip.name, clip.duration)).clicked() {
+                    self.anim_clip_idx = idx;
+                    self.anim_time = 0.0;
+                }
+            }
+        });
+
+        let dur = self.skinned_rig.clips.get(self.anim_clip_idx).map(|c| c.duration).unwrap_or(1.0).max(0.05);
+        ui.add(egui::Slider::new(&mut self.anim_time, 0.0..=dur).text("Timeline (s)"));
+        ui.colored_label(egui::Color32::from_rgb(110, 231, 183), &self.anim_status);
+    }
+
+    fn ui_multimodal_ai(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.label("Backend Multimodal:");
+            ui.selectable_value(&mut self.mm_config.backend, MultimodalBackend::ProceduralZeroCost, "⚡ Sintetizador PBR ($0)");
+            ui.selectable_value(&mut self.mm_config.backend, MultimodalBackend::ComfyUiLocal, "🖥 ComfyUI Local");
+            ui.selectable_value(&mut self.mm_config.backend, MultimodalBackend::OpenAiImagesByok, "☁ OpenAI Images BYOK");
+            if self.mm_config.backend == MultimodalBackend::ComfyUiLocal {
+                ui.add(egui::TextEdit::singleline(&mut self.mm_config.comfyui_url).desired_width(170.0));
+            } else if self.mm_config.backend == MultimodalBackend::OpenAiImagesByok {
+                ui.add(egui::TextEdit::singleline(&mut self.mm_config.api_key).password(true).desired_width(160.0));
+            }
+        });
+        ui.separator();
+
+        // 1. PBR Albedo + Normal Map generator (Resolve-Before-Generate -> Luro Vault!)
+        ui.horizontal(|ui| {
+            ui.strong("Textura PBR (Albedo + Normal):");
+            ui.add(egui::TextEdit::singleline(&mut self.mm_pbr_prompt).desired_width(280.0));
+            if ui.button("🎨 Generar / Reutilizar PBR").clicked() {
+                match generate_or_reuse_pbr_texture(&self.mm_pbr_prompt, &self.mm_config, &mut self.vault) {
+                    Ok(mat) => {
+                        self.pending_pbr_uploads.push((mat.vault_id.clone(), mat.albedo_path.clone(), mat.normal_path.clone()));
+                        if let Some(sel) = self.session.selected_entity {
+                            if let Some(e) = self.world.entity_by_uuid(sel) {
+                                if let Ok(mut mesh) = self.world.ecs.get::<&mut MeshComponent>(e) {
+                                    mesh.material_uri = Some(mat.vault_id.clone());
+                                    mesh.base_color = [1.0, 1.0, 1.0, 1.0];
+                                }
+                            }
+                        }
+                        self.mm_status = format!("✅ {} → {} (aplicado a entidad seleccionada)", mat.vault_id, mat.summary);
+                        self.toast(if mat.reused_from_vault { "Textura PBR reutilizada del Vault (0 costo)" } else { "Textura PBR generada y guardada en Vault" });
+                    }
+                    Err(e) => self.mm_status = format!("❌ {e}"),
+                }
+            }
+        });
+
+        // 2. 3D Asset generator
+        ui.horizontal(|ui| {
+            ui.strong("Asset 3D / Prefab por Prompt:");
+            ui.add(egui::TextEdit::singleline(&mut self.mm_model_prompt).desired_width(280.0));
+            if ui.button("🧊 Generar y Colocar en Escena").clicked() {
+                let (name, uri) = pick_mesh_for_3d_prompt(&self.mm_model_prompt, self.world.mode);
+                self.spawn_asset(name, uri, [1.0, 1.0, 1.0, 1.0], 0.0, false, None);
+                self.mm_status = format!("✅ Colocado '{}' ({}) reutilizando geometría estilizada + Vault", name, uri);
+            }
+        });
+
+        if !self.mm_status.is_empty() {
+            ui.colored_label(egui::Color32::from_rgb(110, 231, 183), &self.mm_status);
+        }
+    }
+
+    fn ui_assets(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label("Importar .glb/.gltf:");
             ui.text_edit_singleline(&mut self.import_glb_path);
@@ -1262,7 +1965,7 @@ impl LuroEditorApp {
         ui.add_space(4.0);
         egui::ScrollArea::horizontal().show(ui, |ui| {
             ui.horizontal(|ui| {
-                let cards: &[(&str, &str, &str, f32, bool, Option<&str>)] = &[
+                for &(label, name, uri, y, dynamic, tag) in &[
                     ("🛡 Héroe", "Hero", "builtin://hero", 0.85, false, None),
                     ("🌲 Pino", "PineTree", "builtin://pine_tree", 0.0, false, None),
                     ("🏠 Casa", "Cottage", "builtin://house", 0.0, false, None),
@@ -1276,12 +1979,8 @@ impl LuroEditorApp {
                     ("🪨 Roca", "Boulder", "builtin://rock", 0.0, false, None),
                     ("📦 Caja", "WoodCrate", "builtin://crate_wood", 1.2, true, None),
                     ("🖼 Sprite 2D", "Sprite2D", "sprite2d", 0.0, false, None),
-                ];
-
-                for &(label, name, uri, y, dynamic, tag) in cards {
-                    let btn = egui::Button::new(egui::RichText::new(label).size(12.5))
-                        .min_size(egui::vec2(96.0, 52.0));
-                    if ui.add(btn).clicked() {
+                ] {
+                    if ui.add(egui::Button::new(label).min_size(egui::vec2(92.0, 48.0))).clicked() {
                         let col = if uri == "point_light" { [1.0, 0.78, 0.35, 1.0] } else { [1.0, 1.0, 1.0, 1.0] };
                         self.spawn_asset(name, uri, col, y, dynamic, tag);
                     }
@@ -1290,167 +1989,74 @@ impl LuroEditorApp {
         });
     }
 
-    fn draw_luau_editor_tab(&mut self, ui: &mut egui::Ui) {
+    fn ui_luau_editor(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label("Script URI:");
+            ui.label("Script:");
             ui.text_edit_singleline(&mut self.luau_script_name);
-            if ui.button("✅ Validar, Registrar y Adjuntar").clicked() {
+            if ui.button("✅ Validar y Adjuntar").clicked() {
                 match self.scripts.register_script(&self.luau_script_name, &self.luau_code) {
                     Ok(()) => {
                         let name = self.luau_script_name.clone();
                         self.attach_script_to_selected(&name);
-                        self.luau_status = format!("✅ '{}' compilado y validado en sandbox (--!strict OK)", name);
+                        self.luau_status = format!("✅ '{}' válido (--!strict)", name);
                     }
-                    Err(e) => {
-                        self.luau_status = format!("❌ {e}");
-                    }
+                    Err(e) => self.luau_status = format!("❌ {e}"),
                 }
             }
-            if !self.luau_status.is_empty() {
-                ui.label(&self.luau_status);
-            }
+            ui.label(&self.luau_status);
         });
-        egui::ScrollArea::vertical().max_height(105.0).show(ui, |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut self.luau_code)
-                    .code_editor()
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(4),
-            );
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            ui.add(egui::TextEdit::multiline(&mut self.luau_code).code_editor().desired_width(f32::INFINITY).desired_rows(5));
         });
     }
 
-    fn draw_profiler_qa_tab(&mut self, ui: &mut egui::Ui) {
+    fn ui_profiler_qa(&mut self, ui: &mut egui::Ui) {
         ui.columns(2, |cols| {
-            // Left: Real-time Frame Time Sparkline Graph
-            cols[0].horizontal(|ui| {
-                ui.strong("Frame Time (ms):");
-                ui.colored_label(
-                    egui::Color32::from_rgb(110, 231, 183),
-                    format!(
-                        "{:.1}ms ({:.0} FPS) | Draw Calls: {} | Entidades: {}",
-                        self.frame_ms_smooth, self.fps_smooth, self.last_stats.draw_calls, self.world.entity_count()
-                    ),
-                );
-            });
-            let graph_size = egui::vec2(cols[0].available_width(), 92.0);
-            let (rect, _) = cols[0].allocate_exact_size(graph_size, egui::Sense::hover());
+            cols[0].colored_label(
+                egui::Color32::from_rgb(110, 231, 183),
+                format!("{:.1}ms ({:.0} FPS) | Draws: {} | Entidades: {}", self.frame_ms_smooth, self.fps_smooth, self.last_stats.draw_calls, self.world.entity_count()),
+            );
+            let (rect, _) = cols[0].allocate_exact_size(egui::vec2(cols[0].available_width(), 90.0), egui::Sense::hover());
             let painter = cols[0].painter();
             painter.rect_filled(rect, 6.0, egui::Color32::from_rgb(12, 16, 24));
-            let target_y = rect.max.y - (16.6 / 33.3) * rect.height();
-            painter.line_segment(
-                [egui::pos2(rect.min.x, target_y), egui::pos2(rect.max.x, target_y)],
-                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 90)),
-            );
             let count = self.frame_history_ms.len().max(2);
             let step_x = rect.width() / (count - 1) as f32;
-            let points: Vec<egui::Pos2> = self
+            let pts: Vec<egui::Pos2> = self
                 .frame_history_ms
                 .iter()
                 .enumerate()
-                .map(|(i, &ms)| {
-                    let norm = (ms / 33.3).clamp(0.0, 1.0);
-                    egui::pos2(rect.min.x + i as f32 * step_x, rect.max.y - norm * rect.height())
-                })
+                .map(|(i, &ms)| egui::pos2(rect.min.x + i as f32 * step_x, rect.max.y - (ms / 33.3).clamp(0.0, 1.0) * rect.height()))
                 .collect();
-            painter.add(egui::Shape::line(
-                points,
-                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(52, 211, 153)),
-            ));
+            painter.add(egui::Shape::line(pts, egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(52, 211, 153))));
 
-            // Right: AI QA Playtester Audit
             cols[1].horizontal(|ui| {
-                ui.strong("AI QA Playtester (Steam + Móvil)");
-                if ui.small_button("🧪 Auditar Escena").clicked() {
+                ui.strong("AI QA Playtester");
+                if ui.small_button("🧪 Auditar").clicked() {
                     self.last_qa = Some(run_qa_audit(&self.world));
                 }
             });
             if let Some(qa) = &self.last_qa {
-                cols[1].colored_label(
-                    egui::Color32::from_rgb(110, 231, 183),
-                    format!(
-                        "Calificación: {} ({}/100) · Móvil Ready: {}",
-                        qa.grade,
-                        qa.score,
-                        if qa.mobile_ready { "SÍ" } else { "Optimizar" }
-                    ),
-                );
-                egui::ScrollArea::vertical().max_height(75.0).show(&mut cols[1], |ui| {
-                    for s in &qa.strengths {
-                        ui.label(egui::RichText::new(format!("✅ {s}")).size(11.5));
-                    }
-                    for issue in &qa.issues {
-                        ui.colored_label(
-                            egui::Color32::from_rgb(251, 191, 36),
-                            format!("[{}] {} → {}", issue.severity, issue.message, issue.suggestion),
-                        );
-                    }
-                });
-            } else {
-                cols[1].label("Pulsa 'Auditar Escena' para verificar jugabilidad, iluminación, física y presupuesto de FPS móvil.");
-            }
-        });
-    }
-
-    fn draw_export_tab(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal_wrapped(|ui| {
-            let targets = [
-                ("🖥 Exportar Steam (Windows)", "steam-windows"),
-                ("🐧 Exportar Steam (Linux/Deck)", "steam-linux"),
-                ("🍎 Exportar Steam (macOS)", "steam-macos"),
-                ("🤖 Exportar Android (APK/AAB)", "android"),
-                ("📱 Exportar iOS (Metal/Xcode)", "ios"),
-            ];
-            for (label, target) in targets {
-                if ui.button(label).clicked() {
-                    let doc = self.world.to_scene_document();
-                    let dir = PathBuf::from("dist").join(target);
-                    let _ = std::fs::create_dir_all(&dir);
-                    match pack_scene_to_lpak(&doc, dir.join("game.lpak")) {
-                        Ok(sha) => {
-                            if target.starts_with("steam") {
-                                let _ = std::fs::write(dir.join("steam_appid.txt"), "480\n");
-                                let _ = std::fs::create_dir_all(dir.join("workshop_mods"));
-                            } else if target == "android" {
-                                let _ = std::fs::create_dir_all(dir.join("app/src/main/assets"));
-                                let _ = std::fs::copy(dir.join("game.lpak"), dir.join("app/src/main/assets/game.lpak"));
-                            }
-                            self.export_status = format!("✅ Exportado dist/{target}/game.lpak (SHA-256: {})", &sha[..16]);
-                            self.toast(format!("Build {target} generado en dist/{target}"));
-                        }
-                        Err(e) => self.export_status = format!("❌ Error: {e}"),
-                    }
+                cols[1].colored_label(egui::Color32::from_rgb(110, 231, 183), format!("Nota: {} ({}/100) · Móvil: {}", qa.grade, qa.score, if qa.mobile_ready { "SÍ" } else { "NO" }));
+                for s in &qa.strengths {
+                    cols[1].label(format!("✅ {s}"));
+                }
+                for issue in &qa.issues {
+                    cols[1].colored_label(egui::Color32::from_rgb(251, 191, 36), format!("[{}] {}", issue.severity, issue.message));
                 }
             }
         });
-        if !self.export_status.is_empty() {
-            ui.add_space(6.0);
-            ui.colored_label(egui::Color32::from_rgb(110, 231, 183), &self.export_status);
-        }
     }
 
-    fn draw_vault_tab(&mut self, ui: &mut egui::Ui) {
+    fn ui_vault(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.label("Buscar:");
             ui.text_edit_singleline(&mut self.vault_search);
-            ui.colored_label(
-                egui::Color32::from_rgb(110, 231, 183),
-                format!(
-                    "{} items · {} reuses · ~{} tokens ahorrados",
-                    self.vault.len(),
-                    self.vault.stats.total_reuses,
-                    self.vault.stats.estimated_tokens_saved
-                ),
-            );
+            ui.colored_label(egui::Color32::from_rgb(110, 231, 183), format!("{} items · ~{} tokens ahorrados", self.vault.len(), self.vault.stats.estimated_tokens_saved));
         });
         let entries: Vec<AssetManifest> = if self.vault_search.trim().is_empty() {
             self.vault.all_entries().into_iter().cloned().collect()
         } else {
-            self.vault
-                .search(&VaultQuery::from_text(&self.vault_search))
-                .into_iter()
-                .map(|m| m.manifest)
-                .collect()
+            self.vault.search(&VaultQuery::from_text(&self.vault_search)).into_iter().map(|m| m.manifest).collect()
         };
         let mut attach_id = None;
         egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1469,37 +2075,52 @@ impl LuroEditorApp {
         }
     }
 
-    fn draw_console_tab(&self, ui: &mut egui::Ui) {
+    fn ui_export(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            for (label, target) in [
+                ("🖥 Steam Windows", "steam-windows"),
+                ("🐧 Steam Linux/Deck", "steam-linux"),
+                ("🍎 Steam macOS", "steam-macos"),
+                ("🤖 Android (APK/AAB)", "android"),
+                ("📱 iOS (Metal)", "ios"),
+            ] {
+                if ui.button(label).clicked() {
+                    let doc = self.world.to_scene_document();
+                    let dir = PathBuf::from("dist").join(target);
+                    let _ = std::fs::create_dir_all(&dir);
+                    if let Ok(sha) = pack_scene_to_lpak(&doc, dir.join("game.lpak")) {
+                        self.export_status = format!("✅ dist/{target}/game.lpak ({})", &sha[..16]);
+                        self.toast(format!("Exportado {target}"));
+                    }
+                }
+            }
+        });
+        if !self.export_status.is_empty() {
+            ui.colored_label(egui::Color32::from_rgb(110, 231, 183), &self.export_status);
+        }
+    }
+
+    fn ui_console(&self, ui: &mut egui::Ui) {
         egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
             for line in &self.console_logs {
-                let color = if line.contains("Error") {
-                    egui::Color32::from_rgb(252, 129, 129)
-                } else if line.contains("AI Copilot") || line.contains("Vault") {
-                    egui::Color32::from_rgb(110, 231, 183)
-                } else {
-                    egui::Color32::from_rgb(203, 213, 225)
-                };
-                ui.colored_label(color, egui::RichText::new(line).monospace().size(12.0));
+                ui.label(egui::RichText::new(line).monospace().size(11.5));
             }
         });
     }
 
-    fn draw_ai_settings_tab(&mut self, ui: &mut egui::Ui) {
+    fn ui_ai_settings(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.label("Presupuesto:");
-            ui.selectable_value(&mut self.ai_budget, AiBudgetMode::ZeroCostLocal, "$0 Solo Local/Vault");
+            ui.selectable_value(&mut self.ai_budget, AiBudgetMode::ZeroCostLocal, "$0 Local/Vault");
             ui.selectable_value(&mut self.ai_budget, AiBudgetMode::Balanced, "Balanceado");
             ui.selectable_value(&mut self.ai_budget, AiBudgetMode::MaxCreative, "Máx. Creativo");
             ui.separator();
-            ui.label("Proveedor:");
+            ui.label("LLM:");
             ui.selectable_value(&mut self.provider_choice, ProviderChoice::NoneOffline, "Offline ($0)");
             ui.selectable_value(&mut self.provider_choice, ProviderChoice::OllamaLocal, "Ollama Local");
-            ui.selectable_value(&mut self.provider_choice, ProviderChoice::ByokOpenAi, "API BYOK");
+            ui.selectable_value(&mut self.provider_choice, ProviderChoice::ByokOpenAi, "BYOK API");
         });
         match self.provider_choice {
-            ProviderChoice::NoneOffline => {
-                ui.label("Modo offline $0: Copiloto IA + Luro Vault + World Dressing + Esculpido IA funcionan al instante sin gastar API.");
-            }
             ProviderChoice::OllamaLocal => {
                 ui.horizontal(|ui| {
                     ui.label("Endpoint:");
@@ -1518,7 +2139,44 @@ impl LuroEditorApp {
                     ui.add(egui::TextEdit::singleline(&mut self.byok_key).password(true));
                 });
             }
+            ProviderChoice::NoneOffline => {}
         }
+    }
+}
+
+struct LuroTabViewer<'a> {
+    app: &'a mut LuroEditorApp,
+    render_state: Option<&'a eframe::egui_wgpu::RenderState>,
+}
+
+impl TabViewer for LuroTabViewer<'_> {
+    type Tab = EditorTab;
+
+    fn title(&mut self, tab: &mut Self::Tab) -> egui::WidgetText {
+        tab.title().into()
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, tab: &mut Self::Tab) {
+        match tab {
+            EditorTab::Viewport => self.app.ui_viewport(ui, self.render_state),
+            EditorTab::Hierarchy => self.app.ui_hierarchy(ui),
+            EditorTab::AiCopilot => self.app.ui_ai_copilot(ui),
+            EditorTab::Inspector => self.app.ui_inspector(ui),
+            EditorTab::Assets => self.app.ui_assets(ui),
+            EditorTab::ShaderGraph => self.app.ui_shader_graph(ui),
+            EditorTab::Animator => self.app.ui_animator(ui),
+            EditorTab::MultimodalAi => self.app.ui_multimodal_ai(ui),
+            EditorTab::LuauEditor => self.app.ui_luau_editor(ui),
+            EditorTab::ProfilerQa => self.app.ui_profiler_qa(ui),
+            EditorTab::Vault => self.app.ui_vault(ui),
+            EditorTab::Export => self.app.ui_export(ui),
+            EditorTab::Console => self.app.ui_console(ui),
+            EditorTab::AiSettings => self.app.ui_ai_settings(ui),
+        }
+    }
+
+    fn closeable(&mut self, tab: &mut Self::Tab) -> bool {
+        *tab != EditorTab::Viewport
     }
 }
 
@@ -1527,6 +2185,7 @@ impl eframe::App for LuroEditorApp {
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.0001, 0.05);
         self.last_frame = now;
+        self.last_dt = dt;
         let ms = dt * 1000.0;
         self.fps_smooth = self.fps_smooth * 0.90 + (1.0 / dt) * 0.10;
         self.frame_ms_smooth = self.frame_ms_smooth * 0.90 + ms * 0.10;
@@ -1535,10 +2194,13 @@ impl eframe::App for LuroEditorApp {
             self.frame_history_ms.pop_front();
         }
 
-        // Standard Pro Editor Hotkeys (W/E/R gizmos, F focus, Ctrl+D duplicate, Ctrl+Z/Y undo/redo, Del)
+        if self.anim_playing {
+            let dur = self.skinned_rig.clips.get(self.anim_clip_idx).map(|c| c.duration).unwrap_or(1.0).max(0.05);
+            self.anim_time = (self.anim_time + dt * self.anim_speed).rem_euclid(dur);
+        }
+
         if !ctx.wants_keyboard_input() && self.session.play_state == EditorPlayState::Editing {
             let mut want_dup = false;
-            let mut want_focus = false;
             ctx.input(|i| {
                 if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
                     self.session.undo_stack.undo(&mut self.world);
@@ -1562,37 +2224,14 @@ impl eframe::App for LuroEditorApp {
                         self.sculpt_mode = false;
                         self.session.gizmo_mode = GizmoMode::Scale;
                     }
-                    if i.key_pressed(egui::Key::F) {
-                        want_focus = true;
-                    }
-                }
-                if i.key_pressed(egui::Key::Delete) {
-                    if let Some(sel) = self.session.selected_entity.take() {
-                        let before = self.world.to_scene_document();
-                        self.world.despawn_by_uuid(sel);
-                        let after = self.world.to_scene_document();
-                        self.session.undo_stack.push(EditorCommand::SceneSnapshot {
-                            label: "Delete".into(),
-                            before,
-                            after,
-                        });
-                    }
                 }
             });
             if want_dup {
                 self.duplicate_selected();
             }
-            if want_focus {
-                if let Some(sel) = self.session.selected_entity {
-                    if let Some(e) = self.world.entity_by_uuid(sel) {
-                        if let Ok(t) = self.world.ecs.get::<&Transform3D>(e) {
-                            self.camera.target = t.position;
-                            self.camera.position = t.position + Vec3::new(0.0, 4.0, 7.5);
-                        }
-                    }
-                }
-            }
         }
+
+        self.tick_live_ai(dt);
 
         if self.session.play_state == EditorPlayState::Playing {
             self.sync_keyboard_input(ctx);
@@ -1600,274 +2239,15 @@ impl eframe::App for LuroEditorApp {
         }
 
         self.draw_top_bar(ctx);
-        self.draw_hierarchy_panel(ctx);
-        self.draw_right_panel(ctx);
-        self.draw_bottom_dock(ctx);
 
-        // Central AAA GPU Viewport
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(egui::Color32::from_rgb(12, 16, 22)))
-            .show(ctx, |ui| {
-                let avail = ui.available_size();
-                let ppp = ctx.pixels_per_point();
-                let px_w = (avail.x * ppp).round().max(64.0) as u32;
-                let px_h = (avail.y * ppp).round().max(64.0) as u32;
-                self.camera.aspect_ratio = (px_w as f32) / (px_h.max(1) as f32);
-
-                if let Some(render_state) = frame.wgpu_render_state() {
-                    if self.terrain_dirty {
-                        self.renderer.upload_mesh(
-                            &render_state.device,
-                            "procedural://terrain",
-                            &self.terrain.build_mesh(),
-                        );
-                        self.terrain_dirty = false;
-                    }
-
-                    self.ensure_viewport_target(render_state, px_w, px_h);
-                    if let Some(target) = &self.viewport_target {
-                        self.last_stats = self.renderer.render_to_view(
-                            &render_state.device,
-                            &render_state.queue,
-                            &target.view,
-                            target.width,
-                            target.height,
-                            &self.world,
-                            &self.camera,
-                            RenderOverlayOptions {
-                                show_grid: self.show_grid,
-                                show_colliders: self.show_colliders,
-                                enable_shadows: self.enable_shadows,
-                                enable_bloom: self.enable_bloom,
-                                enable_particles: self.enable_particles,
-                                debug_mode: self.debug_mode,
-                                active_gizmo_axis: self.active_gizmo_axis,
-                                selected_entity: if self.session.play_state == EditorPlayState::Editing && !self.sculpt_mode {
-                                    self.session.selected_entity
-                                } else {
-                                    None
-                                },
-                                clear_color: [0.08, 0.10, 0.15, 1.0],
-                            },
-                        );
-
-                        let (rect, response) = ui.allocate_exact_size(avail, egui::Sense::click_and_drag());
-                        ui.painter().image(
-                            target.egui_id,
-                            rect,
-                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                            egui::Color32::WHITE,
-                        );
-
-                        // Viewport Zoom + Unreal-style Fly Camera (RMB + WASD/QE)
-                        if response.hovered() {
-                            let scroll = ui.input(|i| i.raw_scroll_delta.y);
-                            if scroll.abs() > 0.1 {
-                                let factor = if scroll > 0.0 { 0.88 } else { 1.13 };
-                                self.camera.zoom(factor, self.world.mode);
-                            }
-                        }
-
-                        if response.dragged_by(egui::PointerButton::Secondary) {
-                            let delta = response.drag_delta();
-                            match self.world.mode {
-                                SceneMode::D3 => {
-                                    self.camera.orbit(delta.x * 0.008, delta.y * 0.008);
-                                    if !ctx.wants_keyboard_input() && self.session.play_state == EditorPlayState::Editing {
-                                        let (mut fwd, mut rgt, mut up, mut boost) = (0.0, 0.0, 0.0, 1.0);
-                                        ctx.input(|i| {
-                                            if i.key_down(egui::Key::W) { fwd += 1.0; }
-                                            if i.key_down(egui::Key::S) { fwd -= 1.0; }
-                                            if i.key_down(egui::Key::D) { rgt += 1.0; }
-                                            if i.key_down(egui::Key::A) { rgt -= 1.0; }
-                                            if i.key_down(egui::Key::E) { up += 1.0; }
-                                            if i.key_down(egui::Key::Q) { up -= 1.0; }
-                                            if i.modifiers.shift { boost = 2.2; }
-                                        });
-                                        if fwd != 0.0 || rgt != 0.0 || up != 0.0 {
-                                            self.camera.fly_move(fwd, rgt, up, self.fly_speed * boost, dt);
-                                        }
-                                    }
-                                }
-                                SceneMode::D2 => self.camera.pan(delta.x, delta.y, SceneMode::D2),
-                            }
-                        } else if response.dragged_by(egui::PointerButton::Middle) {
-                            let delta = response.drag_delta();
-                            self.camera.pan(delta.x, delta.y, self.world.mode);
-                        }
-
-                        // Live Terrain Sculpting OR Draggable 3D Gizmos OR Entity Picking
-                        if self.session.play_state == EditorPlayState::Editing {
-                            if self.sculpt_mode && self.world.mode == SceneMode::D3 {
-                                if response.dragged_by(egui::PointerButton::Primary)
-                                    || response.clicked_by(egui::PointerButton::Primary)
-                                {
-                                    if let Some(pos) = response.interact_pointer_pos() {
-                                        let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
-                                        let ny = (pos.y - rect.min.y) / rect.height().max(1.0);
-                                        let (origin, dir) = self.camera.screen_to_ray(nx, ny, SceneMode::D3);
-                                        if let Some(hit) = self.camera.ray_plane_y(origin, dir, 0.0) {
-                                            self.terrain.sculpt(
-                                                hit.x,
-                                                hit.z,
-                                                self.sculpt_radius,
-                                                self.sculpt_strength,
-                                                self.sculpt_brush,
-                                            );
-                                            self.terrain_dirty = true;
-                                        }
-                                    }
-                                }
-                            } else {
-                                // Check gizmo axis hit on drag start
-                                if response.drag_started_by(egui::PointerButton::Primary) {
-                                    if let (Some(sel), Some(pos)) = (self.session.selected_entity, response.interact_pointer_pos()) {
-                                        if let Some(e) = self.world.entity_by_uuid(sel) {
-                                            if let Ok(t) = self.world.ecs.get::<&Transform3D>(e) {
-                                                let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
-                                                let ny = (pos.y - rect.min.y) / rect.height().max(1.0);
-                                                let (ro, rd) = self.camera.screen_to_ray(nx, ny, self.world.mode);
-                                                let axis = self.camera.pick_gizmo_axis(ro, rd, t.position, 2.0);
-                                                self.active_gizmo_axis = axis;
-                                                if axis != GizmoAxis::None {
-                                                    self.gizmo_drag_start_transform = Some(*t);
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                // Dragging selected entity along active X/Y/Z Gizmo axis!
-                                if response.dragged_by(egui::PointerButton::Primary) && self.active_gizmo_axis != GizmoAxis::None {
-                                    if let Some(sel) = self.session.selected_entity {
-                                        if let Some(e) = self.world.entity_by_uuid(sel) {
-                                            let delta = response.drag_delta();
-                                            let snap = ui.input(|i| i.modifiers.ctrl);
-                                            let amount = (delta.x - delta.y) * 0.028;
-                                            if let Ok(mut t) = self.world.ecs.get::<&mut Transform3D>(e) {
-                                                match self.session.gizmo_mode {
-                                                    GizmoMode::Translate => {
-                                                        match self.active_gizmo_axis {
-                                                            GizmoAxis::X => t.position.x += delta.x * 0.03,
-                                                            GizmoAxis::Y => t.position.y -= delta.y * 0.03,
-                                                            GizmoAxis::Z => t.position.z += delta.y * 0.03,
-                                                            GizmoAxis::None => {}
-                                                        }
-                                                        if snap {
-                                                            t.position = (t.position * 2.0).round() * 0.5;
-                                                        }
-                                                    }
-                                                    GizmoMode::Rotate => {
-                                                        let q = match self.active_gizmo_axis {
-                                                            GizmoAxis::X => Quat::from_rotation_x(amount),
-                                                            GizmoAxis::Y => Quat::from_rotation_y(amount),
-                                                            GizmoAxis::Z => Quat::from_rotation_z(amount),
-                                                            GizmoAxis::None => Quat::IDENTITY,
-                                                        };
-                                                        t.rotation = (q * t.rotation).normalize();
-                                                    }
-                                                    GizmoMode::Scale => {
-                                                        let factor = (1.0 + amount * 0.5).clamp(0.2, 5.0);
-                                                        match self.active_gizmo_axis {
-                                                            GizmoAxis::X => t.scale.x = (t.scale.x * factor).clamp(0.1, 50.0),
-                                                            GizmoAxis::Y => t.scale.y = (t.scale.y * factor).clamp(0.1, 50.0),
-                                                            GizmoAxis::Z => t.scale.z = (t.scale.z * factor).clamp(0.1, 50.0),
-                                                            GizmoAxis::None => {}
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                            self.world.propagate_transforms();
-                                        }
-                                    }
-                                }
-
-                                // Commit Undo entry when Gizmo drag finishes
-                                if response.drag_stopped_by(egui::PointerButton::Primary) {
-                                    if let (Some(sel), Some(before)) = (self.session.selected_entity, self.gizmo_drag_start_transform.take()) {
-                                        if let Some(e) = self.world.entity_by_uuid(sel) {
-                                            if let Ok(after) = self.world.ecs.get::<&Transform3D>(e) {
-                                                self.session.undo_stack.push(EditorCommand::SetTransform {
-                                                    entity_uuid: sel,
-                                                    before,
-                                                    after: *after,
-                                                });
-                                            }
-                                        }
-                                    }
-                                    self.active_gizmo_axis = GizmoAxis::None;
-                                }
-
-                                // Regular click selection
-                                if response.clicked_by(egui::PointerButton::Primary) {
-                                    if let Some(pos) = response.interact_pointer_pos() {
-                                        let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
-                                        let ny = (pos.y - rect.min.y) / rect.height().max(1.0);
-                                        let (origin, dir) = self.camera.screen_to_ray(nx, ny, self.world.mode);
-                                        let picked = self.world.pick_entity_ray(origin, dir);
-                                        self.session.selected_entity = picked;
-                                        if picked.is_some() {
-                                            self.right_tab = RightTab::Inspector;
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Viewport Top-Left Status Pill
-                        let pill_rect = egui::Rect::from_min_size(rect.min + egui::vec2(12.0, 12.0), egui::vec2(385.0, 26.0));
-                        ui.painter().rect_filled(pill_rect, 6.0, egui::Color32::from_rgba_unmultiplied(12, 16, 26, 200));
-                        let mode_label = if self.sculpt_mode {
-                            "🏔 ESCULPIENDO TERRENO · Clic Izq: Esculpir · Clic Der: Cámara"
-                        } else {
-                            match self.session.play_state {
-                                EditorPlayState::Editing => "EDITOR · RMB+WASD: Volar · Arrastra flechas XYZ: Mover · W/E/R",
-                                EditorPlayState::Playing => "▶ JUGANDO · WASD Mover · Shift Correr · Espacio Saltar",
-                                EditorPlayState::Paused => "⏸ PAUSADO",
-                            }
-                        };
-                        ui.painter().text(
-                            pill_rect.left_center() + egui::vec2(10.0, 0.0),
-                            egui::Align2::LEFT_CENTER,
-                            mode_label,
-                            egui::FontId::proportional(11.5),
-                            egui::Color32::from_rgb(226, 232, 240),
-                        );
-
-                        // Play Mode Score HUD
-                        if self.session.play_state == EditorPlayState::Playing {
-                            let score_rect = egui::Rect::from_min_size(egui::pos2(rect.max.x - 165.0, rect.min.y + 12.0), egui::vec2(153.0, 32.0));
-                            ui.painter().rect_filled(score_rect, 8.0, egui::Color32::from_rgba_unmultiplied(16, 155, 98, 225));
-                            ui.painter().text(
-                                score_rect.center(),
-                                egui::Align2::CENTER_CENTER,
-                                format!("💎 Puntos: {}", self.stdlib.score),
-                                egui::FontId::proportional(14.0),
-                                egui::Color32::WHITE,
-                            );
-                        }
-
-                        // Toast notification
-                        if let Some((msg, at)) = &self.toast_msg {
-                            if at.elapsed().as_secs_f32() < 3.5 {
-                                let toast_rect = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.max.y - 26.0), egui::vec2(420.0, 28.0));
-                                ui.painter().rect_filled(toast_rect, 14.0, egui::Color32::from_rgba_unmultiplied(14, 116, 144, 232));
-                                ui.painter().text(toast_rect.center(), egui::Align2::CENTER_CENTER, msg, egui::FontId::proportional(12.5), egui::Color32::WHITE);
-                            }
-                        }
-
-                        // Mobile Touch Emulator Overlay
-                        if self.mobile_touch_preview {
-                            let pad_center = egui::pos2(rect.min.x + 85.0, rect.max.y - 85.0);
-                            ui.painter().circle_stroke(pad_center, 52.0_f32, egui::Stroke::new(2.0_f32, egui::Color32::from_white_alpha(150)));
-                            ui.painter().circle_filled(pad_center, 20.0_f32, egui::Color32::from_white_alpha(115));
-                            let jump_center = egui::pos2(rect.max.x - 85.0, rect.max.y - 85.0);
-                            ui.painter().circle_filled(jump_center, 34.0_f32, egui::Color32::from_rgba_unmultiplied(16, 185, 129, 175));
-                            ui.painter().text(jump_center, egui::Align2::CENTER_CENTER, "JUMP", egui::FontId::proportional(13.0), egui::Color32::WHITE);
-                        }
-                    }
-                }
-            });
+        // Render full free-docking workspace with `egui_dock`!
+        let mut dock_state = std::mem::replace(&mut self.dock_state, DockState::new(vec![]));
+        let render_state = frame.wgpu_render_state();
+        let mut viewer = LuroTabViewer { app: self, render_state };
+        DockArea::new(&mut dock_state)
+            .style(DockStyle::from_egui(ctx.style().as_ref()))
+            .show(ctx, &mut viewer);
+        self.dock_state = dock_state;
 
         ctx.request_repaint();
     }
@@ -1876,8 +2256,8 @@ impl eframe::App for LuroEditorApp {
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Luro Engine Pro — 2D/3D PBR Editor & AI Copilot")
-            .with_inner_size([1500.0, 920.0])
+            .with_title("Luro Engine Pro — Unreal-Class Free-Docking Editor")
+            .with_inner_size([1520.0, 940.0])
             .with_min_inner_size([1024.0, 640.0]),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()

@@ -159,6 +159,7 @@ pub struct WgpuSceneRenderer {
     composite_pipeline: wgpu::RenderPipeline,
     frame_buffer: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
+    shadow_frame_bind_group: wgpu::BindGroup,
     _shadow_tex: wgpu::Texture,
     shadow_view: wgpu::TextureView,
     object_bind_group_layout: wgpu::BindGroupLayout,
@@ -320,10 +321,23 @@ impl WgpuSceneRenderer {
             ],
         });
 
-        // Pass 0: Shadow Depth Pipeline
+        // Pass 0: Shadow Depth Pipeline (binds ONLY frame uniform buffer, NOT shadow_map!)
+        let shadow_frame_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("luro_shadow_frame_bgl"),
+            entries: &[wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::VERTEX,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
         let shadow_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("luro_shadow_layout"),
-            bind_group_layouts: &[&frame_bgl, &object_bgl],
+            bind_group_layouts: &[&shadow_frame_bgl, &object_bgl],
             push_constant_ranges: &[],
         });
         let shadow_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
@@ -579,6 +593,14 @@ impl WgpuSceneRenderer {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&shadow_sampler) },
             ],
         });
+        let shadow_frame_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("luro_shadow_frame_bg"),
+            layout: &shadow_frame_bgl,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame_buffer.as_entire_binding(),
+            }],
+        });
 
         let repeat_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("luro_repeat_sampler"),
@@ -622,6 +644,7 @@ impl WgpuSceneRenderer {
             composite_pipeline,
             frame_buffer,
             frame_bind_group,
+            shadow_frame_bind_group,
             _shadow_tex: shadow_tex,
             shadow_view,
             object_bind_group_layout: object_bgl,
@@ -684,6 +707,39 @@ impl WgpuSceneRenderer {
 
     pub fn format(&self) -> wgpu::TextureFormat {
         self.format
+    }
+
+    /// Loads a custom PBR Albedo + Normal Map pair from disk (e.g. from the Multimodal AI Generator).
+    pub fn load_pbr_pair(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: impl Into<String>,
+        albedo_path: impl AsRef<std::path::Path>,
+        normal_path: impl AsRef<std::path::Path>,
+    ) -> Result<(), String> {
+        let key = key.into();
+        let albedo = image::open(albedo_path.as_ref())
+            .map_err(|e| format!("albedo load error: {e}"))?
+            .to_rgba8();
+        let (w, h) = albedo.dimensions();
+        let normal = image::open(normal_path.as_ref())
+            .map(|i| i.to_rgba8().into_raw())
+            .unwrap_or_else(|_| vec![128, 128, 255, 255].repeat((w * h) as usize));
+
+        let mat = Self::create_material_textures(
+            device,
+            queue,
+            &self.texture_bind_group_layout,
+            &self.repeat_sampler,
+            w,
+            h,
+            &albedo,
+            &normal,
+            &key,
+        );
+        self.materials.insert(key, mat);
+        Ok(())
     }
 
     pub fn upload_mesh(&mut self, device: &wgpu::Device, uri: impl Into<String>, data: &MeshData) {
@@ -1200,7 +1256,7 @@ impl WgpuSceneRenderer {
                 occlusion_query_set: None,
             });
             spass.set_pipeline(&self.shadow_pipeline);
-            spass.set_bind_group(0, &self.frame_bind_group, &[]);
+            spass.set_bind_group(0, &self.shadow_frame_bind_group, &[]);
             for (idx, item) in items.iter().enumerate() {
                 if !item.cast_shadows {
                     continue;

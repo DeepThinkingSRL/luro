@@ -12,6 +12,7 @@ glam.workspace = true
 gltf.workspace = true
 image.workspace = true
 luro-core.workspace = true
+naga.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

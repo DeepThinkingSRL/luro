@@ -9,6 +9,7 @@ repository.workspace = true
 [dependencies]
 eframe.workspace = true
 egui.workspace = true
+egui_dock.workspace = true
 egui-wgpu.workspace = true
 glam.workspace = true
 luro-ai.workspace = true
