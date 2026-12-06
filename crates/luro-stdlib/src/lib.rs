@@ -434,10 +434,10 @@ pub mod procedural {
 
         pub fn label(&self) -> &'static str {
             match self {
-                GameTemplateKind::Adventure3D => "🗺 Aventura RPG 3D",
-                GameTemplateKind::FpsNeonArena3D => "🔫 Arena Shooter Neon 3D",
-                GameTemplateKind::Platformer2D => "🏃 Plataformas 2D",
-                GameTemplateKind::TopDownDungeon2D => "⚔ Dungeon Top-Down 2D",
+                GameTemplateKind::Adventure3D => "Aventura RPG 3D",
+                GameTemplateKind::FpsNeonArena3D => "Arena Shooter Neon 3D",
+                GameTemplateKind::Platformer2D => "Plataformas 2D",
+                GameTemplateKind::TopDownDungeon2D => "Dungeon Top-Down 2D",
             }
         }
     }

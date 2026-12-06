@@ -157,6 +157,65 @@ impl AudioEngine {
             sink.detach();
         }
     }
+
+    /// Plays a procedural 3D spatial sound with smooth distance attenuation and stereo L/R panning
+    /// relative to the listener's world position and right vector.
+    pub fn play_procedural_3d(
+        &mut self,
+        preset: ProceduralSfxPreset,
+        listener_pos: Vec3,
+        listener_right: Vec3,
+        source_pos: Vec3,
+        max_distance: f32,
+        volume: f32,
+    ) {
+        if self.muted {
+            return;
+        }
+        let (gain_l, gain_r) =
+            compute_spatial_stereo_gains(listener_pos, listener_right, source_pos, max_distance);
+        if gain_l <= 0.001 && gain_r <= 0.001 {
+            return;
+        }
+        self.played_count += 1;
+
+        let Some(handle) = &self.handle else { return };
+        let (sample_rate, mono) = synthesize_sfx(preset);
+        let mut stereo = Vec::with_capacity(mono.len() * 2);
+        for s in mono {
+            stereo.push(s * gain_l);
+            stereo.push(s * gain_r);
+        }
+        if let Ok(sink) = Sink::try_new(handle) {
+            sink.set_volume((volume * self.master_volume).clamp(0.0, 1.5));
+            sink.append(SamplesBuffer::new(2, sample_rate, stereo));
+            sink.detach();
+        }
+    }
+}
+
+/// Computes equal-power stereo `(left_gain, right_gain)` from a 3D listener and source position.
+pub fn compute_spatial_stereo_gains(
+    listener_pos: Vec3,
+    listener_right: Vec3,
+    source_pos: Vec3,
+    max_distance: f32,
+) -> (f32, f32) {
+    let delta = source_pos - listener_pos;
+    let dist = delta.length();
+    let max_d = max_distance.max(0.5);
+    if dist >= max_d {
+        return (0.0, 0.0);
+    }
+    let atten = (1.0 - dist / max_d).powf(1.8);
+    let dir = if dist > 1e-4 {
+        delta / dist
+    } else {
+        Vec3::ZERO
+    };
+    let pan = dir.dot(listener_right.normalize_or_zero()).clamp(-1.0, 1.0); // -1 left, +1 right
+    let angle = (pan + 1.0) * 0.25 * std::f32::consts::PI;
+    (angle.cos() * atten, angle.sin() * atten)
 }
 
 #[cfg(test)]
@@ -169,5 +228,14 @@ mod tests {
         assert_eq!(sr, 44_100);
         assert!(samples.len() > 5_000);
         assert!(samples.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+    }
+
+    #[test]
+    fn spatial_3d_audio_pans_right_and_attenuates_beyond_max_distance() {
+        let (l, r) = compute_spatial_stereo_gains(Vec3::ZERO, Vec3::X, Vec3::new(5.0, 0.0, 0.0), 20.0);
+        assert!(r > l * 2.0, "Sound to the right should have higher right gain: L={l}, R={r}");
+        let (far_l, far_r) = compute_spatial_stereo_gains(Vec3::ZERO, Vec3::X, Vec3::new(30.0, 0.0, 0.0), 20.0);
+        assert_eq!(far_l, 0.0);
+        assert_eq!(far_r, 0.0);
     }
 }

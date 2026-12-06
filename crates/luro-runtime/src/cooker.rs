@@ -62,11 +62,11 @@ impl ExportTarget {
 
     pub fn display_name(&self) -> &'static str {
         match self {
-            Self::SteamWindows => "🖥 Steam Windows (DX12/Vulkan)",
-            Self::SteamLinuxDeck => "🐧 Steam Linux / Steam Deck (Vulkan)",
-            Self::SteamMacos => "🍎 Steam macOS (Metal)",
-            Self::Android => "🤖 Android (APK/AAB · Vulkan/GLES3)",
-            Self::Ios => "📱 iOS (Metal · Xcode)",
+            Self::SteamWindows => "Steam Windows (DX12/Vulkan)",
+            Self::SteamLinuxDeck => "Steam Linux / Steam Deck (Vulkan)",
+            Self::SteamMacos => "Steam macOS (Metal)",
+            Self::Android => "Android (APK/AAB - Vulkan/GLES3)",
+            Self::Ios => "iOS (Metal - Xcode)",
         }
     }
 

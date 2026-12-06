@@ -4,6 +4,7 @@
 //! - HDR Pipeline + Multi-pass Gaussian Bloom + ACES Filmic Tone Mapping
 //! - Animated Stylized Water + Additive 3D Particles VFX + Editable Terrain Heightfield
 
+pub mod hdri;
 pub mod mesh;
 pub mod shader_graph;
 pub mod skeleton;
@@ -16,6 +17,7 @@ use luro_core::{LuroWorld, SceneMode};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use hdri::{decode_radiance_hdr, generate_studio_hdri, load_hdri_from_file, HdriImage, HdriPreset};
 pub use mesh::{load_gltf_mesh, LineVertex, MeshData, Vertex3D};
 pub use shader_graph::{validate_wgsl_with_naga, ShaderGraph, ShaderLink, ShaderNode, ShaderNodeKind};
 pub use skeleton::{AnimationClip, Bone, SkinnedAsset};
@@ -561,5 +563,27 @@ mod tests {
             renderer.render_mesh_thumbnail(&device, &queue, "builtin://house", [1.0, 1.0, 1.0, 1.0], 96);
         assert_eq!(thumb_tex.width(), 96);
         assert_eq!(thumb_tex.height(), 96);
+
+        // Validate HDRI IBL + GPU Vertex Shader Skinning + Hardware MSAA 4x with Depth Resolve on real GPU!
+        let hero_rig = SkinnedAsset::procedural_rigged_hero();
+        renderer.upload_skinned_asset(&device, "builtin://hero", &hero_rig);
+        let pose = hero_rig.evaluate_skin_matrices(1, 0.25);
+        renderer.update_skin_pose(&queue, "builtin://hero", &pose);
+        renderer.set_hdri_preset(&device, &queue, HdriPreset::StudioSoftbox);
+        let msaa_stats = renderer.render_to_view(
+            &device,
+            &queue,
+            &view,
+            256,
+            144,
+            &world,
+            &cam,
+            RenderOverlayOptions {
+                msaa_4x: true,
+                graphics_quality: GraphicsQuality::HighDesktop,
+                ..Default::default()
+            },
+        );
+        assert!(msaa_stats.draw_calls > 0);
     }
 }

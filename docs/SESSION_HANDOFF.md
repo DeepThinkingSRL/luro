@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-05  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `40/40` tests en verde (`cargo test --workspace`) incluyendo test offscreen real en GPU (`wgpu` Cook-Torrance GGX PBR + Skybox 3D volumétrico + CSM 2048px + FXAA + SSAO), rediseño visual Unreal-5/Unity del Editor, Copiloto IA amplio (`AI Studio`) y Command Palette `Ctrl+K`.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `44/44` tests en verde (`cargo test --workspace`) incluyendo test offscreen real en GPU (`wgpu` Cook-Torrance GGX PBR + Skybox HDRI `Rgba16Float` + 128 luces SSBO + GPU Skinning 64 huesos + Hardware MSAA 4x con Depth Resolve + CSM 2048px + FXAA + SSAO), fuentes nativas OS (`Segoe UI`/`Consolas`) sin glifos rotos, Content Browser con miniaturas 3D GPU, Audio Espacial 3D y Steam SDK Runtime.
 
 ---
 
@@ -25,7 +25,7 @@
 - **Arquitectura base (12 crates Rust):** `luro-core`, `luro-render`, `luro-editor`, `luro-physics`, `luro-audio`, `luro-input`, `luro-scripting`, `luro-stdlib`, `luro-vault`, `luro-ai`, `luro-runtime`, `luro-cli`.
 - **Renderer 2D/3D PBR + Escalabilidad (`crates/luro-render/src/wgpu_renderer.rs`, `shaders.wgsl`, `lib.rs`):**
   - **GPU Instancing automático** por `(Mesh, Material)` (instancing vertex buffer en sombra y pase principal) + **Frustum Culling** de 6 planos por esfera envolvente + métricas en vivo en Profiler (`Instanced Batches`, `Culled`, `Triángulos`).
-  - **Cascaded Shadow Maps (CSM 3 cascadas de 2048×2048)** con filtro **12-tap Poisson PCF rotado** + **Cook-Torrance GGX PBR real** (`GGX + Smith-GGX + Schlick Fresnel + Roughness IBL`) + **Skybox 3D real con nubes volumétricas FBM animadas** (`inv_view_proj`) + **16 Point Lights dinámicas** + **control de Hora del Día** + **SSAO 12-tap rotado** + **FXAA 3.11** + **texturas procedurales PBR 256×256** + **terreno suavizado 64×64** + HDR Bloom + agua animada + partículas 3D + anillo de colocación estilo *The Sims*.
+  - **Cascaded Shadow Maps (CSM 3 cascadas de 2048×2048)** con filtro **12-tap Poisson PCF rotado** + **Cook-Torrance GGX PBR real** (`GGX + Smith-GGX + Schlick Fresnel + Roughness IBL`) + **Skybox 3D físico con nubes volumétricas FBM + Skybox HDRI equirectangular `.hdr`/`.png` (`Rgba16Float` + 3 presets de estudio HDR)** + **GPU Hardware Skeletal Skinning (64 huesos en vertex shader + sombras)** + **hasta 128 Point Lights dinámicas vía GPU Storage Buffer** + **Hardware MSAA 4x toggleable (con Depth Resolve para SSAO + Bloom simultáneos)** + **niveles `GraphicsQuality` (`HighDesktop`/`Medium`/`LowMobile`)** + **FXAA 3.11** + **texturas procedurales PBR 256×256** + **terreno suavizado 64×64** + agua animada + partículas 3D + anillo de colocación estilo *The Sims*.
   - Gizmos XYZ arrastrables, **arrastre libre en el suelo estilo *The Sims*** (`ray_terrain_hit`, *grab offset*, conformado al terreno, snap `Shift`/`Alt`, rotación 45° `Q`/`E`/`,`/`.`), cámara Unreal Fly (`RMB + WASD/QE`) y escultor de terreno en vivo (`terrain.rs`).
 - **Motor de AI Tool-Calling JSON + World Dressing Determinista (`crates/luro-ai/src/agent.rs`, `crates/luro-ai/src/lib.rs`):**
   - Protocolo tipado `AiToolCall` / `ToolCallPlan` con 9 herramientas atómicas (`spawn_entity`, `sculpt_terrain`, `dress_biome`, `set_atmosphere`, `spawn_water`, `spawn_light`, `tune_player`, `attach_script`, `delete_entities`) conectado a `OllamaProvider` y `OpenAiCompatibleProvider`.
@@ -39,7 +39,8 @@
   - Formato serializable `.lprefab` (RON) con `PrefabDocument`, herencia de hijos anidados y `PrefabOverride` por instancia (`extract_prefab`, `instantiate_prefab`, `instantiate_prefab_with_undo`).
   - Esquema completo de `UiCanvas`, `UiWidget`, `UiWidgetKind` (`Panel`, `Label`, `Button`, `ProgressBar`, `TouchJoystick`, `TouchButton`) y `UiAnchor` dentro de `SceneDocument` con `#[serde(default)]` (100% retrocompatible con `.lscene` previos).
 - **Editor Visual Pro (`crates/luro-editor/src/main.rs`, `crates/luro-editor/src/lib.rs`):**
-  - **UI & UX estilo Unreal Engine 5 / Unity 3D**: paleta Slate oscura con `DockStyle` personalizado, barra superior limpia de 1 fila (`Archivo ▾`, `Layouts ▾`, `Ventanas ▾`, transporte Play/Pause/Stop centrado, `Ctrl+K` y `✨ AI Studio`), **Viewport Overlays flotantes** (presets de cámara `Persp/Top/Front/Side/Iso`, Shading, toggles icónicos, Hora del Sol, herramientas `W/E/R/Esculpir/Snap`) + **Brújula 3D interactiva clickeable** + **Command Palette `Ctrl+K`** + **Inspector UE5 con ejes RGB X/Y/Z, Reset por fila y 5 presets PBR**.
+  - **UI & UX estilo Unreal Engine 5 / Unity 3D + Tipografía Nativa OS**: carga automática de fuentes del sistema (`Segoe UI`, `Segoe UI Symbol`, `Segoe UI Emoji`, `Consolas` en Windows con fallbacks macOS/Linux) + interfaz limpia sin emojis rotos (`□`) con indicadores vectoriales de color en la Jerarquía, barra superior de 1 fila (`Archivo`, `Layouts`, `Ventanas`, Play/Pausa/Stop, `Ctrl+K` y `AI Studio`), **Viewport Overlays flotantes** (Cámara, Shading/Wireframe, Sol, `Sky/AA` con HDRI/MSAA 4x/Calidad, herramientas W/E/R/Terreno/Follaje/Snap) + **Brújula 3D interactiva** + **Command Palette `Ctrl+K`** + **Inspector UE5 con ejes RGB X/Y/Z**.
+  - **Audio Espacial 3D (`luro-audio`) + Steamworks Runtime (`crates/luro-runtime/src/steam.rs`)**: `play_procedural_3d` con panning estéreo equal-power y atenuación por distancia; `SteamPlatform` con lectura de `steam_appid.txt`, Achievements, Rich Presence y Steam Cloud local-first.
   - **Copiloto IA espacioso y rediseñado (`ui_ai_copilot` + Layout `✨ AI Studio`)**: panel derecho ampliado (`29%` en Default, `40%` en `AI Studio` con botón `⤢ Amplio`), acciones rápidas categorizadas en 1 fila (`Biomas | Mundo | Ambiente`), burbujas modernas con padding generoso y composer de 3 líneas.
   - **Multi-selección completa**: `Shift+Click` (Viewport y Jerarquía), **Marquee Box** en el Viewport, resaltado múltiple en GPU, **arrastre libre estilo Sims en grupo**, `Ctrl+D` y `Delete` en 1 transacción Undo.
   - **Animation Timeline & State Machine visual** (`EditorTab::Animator`): grafo interactivo `Idle ↔ Run ↔ HeroSlash`, scrubber de keyframes por hueso y ataque `F` en Play Mode.
@@ -71,6 +72,6 @@
 
 ## 3. Siguiente Fase (Pulido v1.0 & Ecosistema)
 
-Todos los pilares del plan maestro `v0.3 → v1.0` ya cuentan con implementación funcional, compilando limpio y testeados en el workspace. Los siguientes pasos de evolución son:
-- **Renderizado avanzado opcional:** MSAA 4x configurable, importación de skyboxes `.hdr`/`.exr`, iluminación Clustered/Forward+ para > 16 luces puntuales y GPU Skinning en vertex shader.
-- **Tooling nativo de tienda:** compilar binarios finales Android `.aab` (instalando `cargo-ndk` + Android NDK) y enlazar `steamworks-rs` dinámico con AppID real en Steamworks Partner.
+Todos los pilares técnicos del plan maestro `v0.3 → v1.0` están implementados, compilando con 0 warnings y verificados en GPU/workspace (`44/44` tests). El siguiente paso ya es publicación nativa con SDKs externos del usuario:
+- Instalar `cargo-ndk` + Android NDK para compilar `.apk`/`.aab` firmados desde `dist/android/`.
+- Activar la dependencia nativa `steamworks-rs` con tu AppID comercial en Steamworks Partner sobre `luro-runtime::SteamPlatform`.

@@ -6,11 +6,13 @@
 //! - Native standalone `winit` + `wgpu` window player (`run_standalone_window`) for Steam & Desktop builds
 
 pub mod cooker;
+pub mod steam;
 
 pub use cooker::{
     cook_and_export, inspect_lpak_index, CookReport, ExportTarget, StreamingChunkEntry,
     StreamingLpakIndex,
 };
+pub use steam::{SteamPlatform, SteamProfileState};
 
 use luro_audio::{AudioEngine, ProceduralSfxPreset};
 use luro_core::{EventBus, GameClock, LuroWorld, SceneDocument, SceneMode};
