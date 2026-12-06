@@ -403,6 +403,7 @@ pub struct FrameStats {
     pub instanced_batches: usize,
     pub draw_calls: usize,
     pub triangles: usize,
+    pub lod_swaps: usize,
 }
 
 pub trait RenderBackend {
@@ -432,6 +433,7 @@ impl RenderBackend for HeadlessRenderer {
             instanced_batches: count,
             draw_calls: count,
             triangles: count * 12,
+            lod_swaps: 0,
         })
     }
 }

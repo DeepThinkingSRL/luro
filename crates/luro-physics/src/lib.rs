@@ -501,6 +501,7 @@ struct Backend3D {
     ccd: rapier3d::prelude::CCDSolver,
     query_pipeline: rapier3d::prelude::QueryPipeline,
     handles: HashMap<Uuid, rapier3d::prelude::RigidBodyHandle>,
+    terrain_collider: Option<rapier3d::prelude::ColliderHandle>,
 }
 
 impl Backend3D {
@@ -517,7 +518,36 @@ impl Backend3D {
             ccd: rapier3d::prelude::CCDSolver::new(),
             query_pipeline: rapier3d::prelude::QueryPipeline::new(),
             handles: HashMap::new(),
+            terrain_collider: None,
         }
+    }
+
+    fn sync_terrain_heightfield(&mut self, grid_size: usize, world_size: f32, heights: &[f32]) {
+        use rapier3d::prelude::*;
+
+        if grid_size < 2 || heights.len() < grid_size * grid_size || world_size <= 0.01 {
+            return;
+        }
+        if let Some(old_handle) = self.terrain_collider.take() {
+            self.colliders.remove(
+                old_handle,
+                &mut self.islands,
+                &mut self.bodies,
+                true,
+            );
+        }
+
+        // Parry/Rapier3D HeightField maps row (r) -> Z axis and col (c) -> X axis.
+        // EditableTerrain stores `heights[z * grid_size + x]`, so `heights[r * n + c]` matches 1:1.
+        let n = grid_size;
+        let matrix = DMatrix::from_fn(n, n, |r, c| heights[r * n + c]);
+        let col = ColliderBuilder::heightfield(matrix, vector![world_size, 1.0, world_size])
+            .restitution(0.15)
+            .friction(0.85)
+            .build();
+        let handle = self.colliders.insert(col);
+        self.terrain_collider = Some(handle);
+        self.query_pipeline.update(&self.colliders);
     }
 
     fn register_missing_entities(&mut self, world: &LuroWorld) {
@@ -540,6 +570,14 @@ impl Backend3D {
                     }
                 }
             } else {
+                // If a real sculpted heightfield collider is active, skip the flat placeholder box on `procedural://terrain`
+                if self.terrain_collider.is_some() {
+                    if let Ok(mesh) = world.ecs.get::<&MeshComponent>(entity) {
+                        if mesh.mesh_uri == "procedural://terrain" {
+                            continue;
+                        }
+                    }
+                }
                 let collider = world
                     .ecs
                     .get::<&LuroColliderShape>(entity)
@@ -834,6 +872,14 @@ impl PhysicsWorld {
         self.backend_2d = Backend2D::new();
     }
 
+    /// Builds or replaces the real Rapier 3D `HeightField` static collider matching `EditableTerrain`.
+    pub fn sync_terrain_heightfield(&mut self, grid_size: usize, world_size: f32, heights: &[f32]) {
+        if self.config.mode == SceneMode::D3 {
+            self.backend_3d
+                .sync_terrain_heightfield(grid_size, world_size, heights);
+        }
+    }
+
     /// Moves a 3D capsule character against static/dynamic Rapier colliders with wall sliding & autostep.
     pub fn move_character_3d(
         &mut self,
@@ -991,6 +1037,74 @@ mod tests {
             pos.z > 2.5,
             "Character should slide smoothly along +Z wall face, got z={}",
             pos.z
+        );
+    }
+
+    #[test]
+    fn rapier3d_heightfield_collider_supports_box_on_sculpted_hill() {
+        let n = 33usize;
+        let world_size = 32.0f32;
+        let mut heights = vec![0.0f32; n * n];
+        // Sculpt an asymmetric plateau hill at (x = +6.0, z = -4.0) with height = 3.5
+        for z in 0..n {
+            let wz = ((z as f32 / (n - 1) as f32) - 0.5) * world_size;
+            for x in 0..n {
+                let wx = ((x as f32 / (n - 1) as f32) - 0.5) * world_size;
+                let dist = ((wx - 6.0).powi(2) + (wz + 4.0).powi(2)).sqrt();
+                if dist < 4.5 {
+                    heights[z * n + x] = 3.5;
+                }
+            }
+        }
+
+        let mut scene = SceneDocument::new("TerrainPhysics", SceneMode::D3);
+        let mut hill_box = EntityBlueprint::new("HillCrate");
+        hill_box.rigid_body = Some(RigidBodyKind::Dynamic);
+        hill_box.collider = Some(LuroColliderShape::Box {
+            half_extents: [0.5, 0.5, 0.5],
+        });
+        hill_box.transform = Transform3D::from_xyz(6.0, 7.0, -4.0);
+        let hill_id = hill_box.uuid;
+
+        let mut valley_box = EntityBlueprint::new("ValleyCrate");
+        valley_box.rigid_body = Some(RigidBodyKind::Dynamic);
+        valley_box.collider = Some(LuroColliderShape::Box {
+            half_extents: [0.5, 0.5, 0.5],
+        });
+        valley_box.transform = Transform3D::from_xyz(-6.0, 4.0, 4.0);
+        let valley_id = valley_box.uuid;
+
+        scene.entities.push(hill_box);
+        scene.entities.push(valley_box);
+
+        let mut world = LuroWorld::from_scene(&scene);
+        let mut physics = PhysicsWorld::new(SceneMode::D3);
+        physics.sync_terrain_heightfield(n, world_size, &heights);
+
+        for _ in 0..180 {
+            physics.step(&mut world, 1.0 / 60.0);
+        }
+
+        let hill_y = world
+            .ecs
+            .get::<&Transform3D>(world.entity_by_uuid(hill_id).unwrap())
+            .unwrap()
+            .position
+            .y;
+        let valley_y = world
+            .ecs
+            .get::<&Transform3D>(world.entity_by_uuid(valley_id).unwrap())
+            .unwrap()
+            .position
+            .y;
+
+        assert!(
+            hill_y > 3.6 && hill_y < 4.5,
+            "Hill box should rest on y=3.5 plateau (center ~4.0), got {hill_y}"
+        );
+        assert!(
+            valley_y > 0.2 && valley_y < 1.1,
+            "Valley box should rest on y=0.0 floor (center ~0.5), got {valley_y}"
         );
     }
 }

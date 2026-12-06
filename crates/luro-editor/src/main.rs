@@ -20,9 +20,9 @@ use luro_ai::{
 use luro_audio::{AudioEngine, ProceduralSfxPreset};
 use luro_core::{
     AiBudgetMode, ColliderShape, EntityBlueprint, Hierarchy, LightComponent, LightKind, LuroWorld,
-    MeshComponent, Name, PrefabDocument, PrefabOverride, RigidBodyKind, SceneDocument, SceneMode,
-    ScriptAttachment, ScriptList, SpriteComponent, Tag, Transform3D, UiAnchor, UiCanvas, UiWidget,
-    UiWidgetKind,
+    MaterialDocument, MeshComponent, Name, PrefabDocument, PrefabOverride, RigidBodyKind,
+    SceneDocument, SceneMode, ScriptAttachment, ScriptList, SpriteComponent, Tag, Transform3D,
+    UiAnchor, UiCanvas, UiWidget, UiWidgetKind,
 };
 use luro_editor::{
     EditorCommand, EditorPlayState, EditorSession, GizmoMode, UiPreviewDevice,
@@ -375,6 +375,7 @@ struct LuroEditorApp {
     selected_ui_widget: Option<uuid::Uuid>,
     dragging_asset: Option<DragAssetPayload>,
     saved_prefabs: Vec<(String, PathBuf)>,
+    saved_materials: Vec<(String, PathBuf, [f32; 4])>,
     saved_glb_models: Vec<(String, String)>,
     prefab_name_input: String,
     asset_filter: String,
@@ -692,6 +693,7 @@ impl LuroEditorApp {
             selected_ui_widget: None,
             dragging_asset: None,
             saved_prefabs: scan_prefabs_dir(),
+            saved_materials: scan_materials_dir(),
             saved_glb_models: scan_glb_models_dir(),
             prefab_name_input: String::new(),
             asset_filter: String::new(),
@@ -800,10 +802,33 @@ impl LuroEditorApp {
             }
         }
 
+        let player_pos = self
+            .world
+            .ecs
+            .query::<(&Tag, &Transform3D)>()
+            .iter()
+            .find(|(_, (tag, _))| tag.0 == "Player")
+            .map(|(_, (_, t))| t.position)
+            .unwrap_or(self.camera.target);
+        let (cam_right, _, _) = self.camera.camera_basis();
         for ev in &self.stdlib.events_emitted {
             match ev.as_str() {
-                "sfx:jump" => self.audio.play_procedural(ProceduralSfxPreset::Jump, 0.45),
-                "sfx:coin" => self.audio.play_procedural(ProceduralSfxPreset::CoinPickup, 0.55),
+                "sfx:jump" => self.audio.play_procedural_3d(
+                    ProceduralSfxPreset::Jump,
+                    self.camera.position,
+                    cam_right,
+                    player_pos,
+                    28.0,
+                    0.50,
+                ),
+                "sfx:coin" => self.audio.play_procedural_3d(
+                    ProceduralSfxPreset::CoinPickup,
+                    self.camera.position,
+                    cam_right,
+                    player_pos,
+                    28.0,
+                    0.60,
+                ),
                 _ => {}
             }
         }
@@ -1319,11 +1344,89 @@ impl LuroEditorApp {
                 self.prefab_name_input.clear();
                 self.saved_prefabs = scan_prefabs_dir();
                 self.log(format!("[Prefab] Guardado '{}' ({} hijos) en {}", safe_name, prefab.children.len(), path.display()));
-                self.toast(format!("💾 Prefab guardado: {}.lprefab", safe_name));
+                self.toast(format!("Prefab guardado: {safe_name}.lprefab"));
             }
             Err(e) => {
                 self.log(format!("[Prefab Error] {e}"));
                 self.toast(format!("Error guardando prefab: {e}"));
+            }
+        }
+    }
+
+    fn save_selected_material_lmat(&mut self) {
+        let Some(sel) = self.session.selected_entity else {
+            self.toast("Selecciona una entidad con Mesh para guardar su material .lmat");
+            return;
+        };
+        let Some(entity) = self.world.entity_by_uuid(sel) else {
+            return;
+        };
+        let Some(mesh) = self.world.ecs.get::<&MeshComponent>(entity).ok().map(|m| (*m).clone()) else {
+            self.toast("La entidad seleccionada no tiene MeshComponent");
+            return;
+        };
+        let base_name = self
+            .world
+            .ecs
+            .get::<&Name>(entity)
+            .ok()
+            .map(|n| n.0.clone())
+            .unwrap_or_else(|| "Material".into());
+        let safe_name: String = base_name
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+            .collect();
+        let safe_name = if safe_name.is_empty() { "Material".into() } else { format!("{safe_name}_Mat") };
+
+        let mat = MaterialDocument::from_mesh_component(&safe_name, &mesh);
+        let path = PathBuf::from(format!("assets/materials/{safe_name}.lmat"));
+        match mat.save_to_file(&path) {
+            Ok(()) => {
+                self.saved_materials = scan_materials_dir();
+                self.log(format!("[Material] Guardado '{safe_name}' en {}", path.display()));
+                self.toast(format!("Material PBR guardado: {safe_name}.lmat"));
+            }
+            Err(e) => {
+                self.log(format!("[Material Error] {e}"));
+                self.toast(format!("Error guardando material: {e}"));
+            }
+        }
+    }
+
+    fn apply_material_lmat_to_selected(&mut self, path: &PathBuf) {
+        let Some(sel) = self.session.selected_entity else {
+            self.toast("Selecciona una entidad 3D antes de aplicar un material .lmat");
+            return;
+        };
+        let Some(entity) = self.world.entity_by_uuid(sel) else {
+            return;
+        };
+        match MaterialDocument::load_from_file(path) {
+            Ok(mat) => {
+                let before = self.world.to_scene_document();
+                let mut applied = false;
+                if let Ok(mut mesh) = self.world.ecs.get::<&mut MeshComponent>(entity) {
+                    let tex_uri = mat.albedo_texture.clone().or_else(|| mesh.material_uri.clone());
+                    mat.apply_to_mesh(&mut mesh, tex_uri);
+                    applied = true;
+                }
+                if applied {
+                    let after = self.world.to_scene_document();
+                    self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+                        label: format!("Aplicar Material {}", mat.name),
+                        before,
+                        after,
+                    });
+                    self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.25);
+                    self.log(format!("[Material] Aplicado '{}' desde {}", mat.name, path.display()));
+                    self.toast(format!("Material aplicado: {}", mat.name));
+                } else {
+                    self.toast("La entidad seleccionada no tiene MeshComponent");
+                }
+            }
+            Err(e) => {
+                self.log(format!("[Material Error] {e}"));
+                self.toast(format!("Error cargando material .lmat: {e}"));
             }
         }
     }
@@ -1354,7 +1457,7 @@ impl LuroEditorApp {
                 );
                 self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.28);
                 self.log(format!("[Prefab] Instanciado '{}' ({} entidad/es)", prefab.name, spawned.len()));
-                self.toast(format!("📦 Prefab instanciado: {}", prefab.name));
+                self.toast(format!("Prefab instanciado: {}", prefab.name));
             }
             Err(e) => {
                 self.log(format!("[Prefab Error] {e}"));
@@ -1709,6 +1812,13 @@ impl LuroEditorApp {
                                 self.foliage_mode = false;
                                 self.session.enter_play_mode(&self.world);
                                 self.physics.reset(self.world.mode);
+                                if self.world.mode == SceneMode::D3 {
+                                    self.physics.sync_terrain_heightfield(
+                                        self.terrain.grid_size,
+                                        self.terrain.world_size,
+                                        &self.terrain.heights,
+                                    );
+                                }
                                 self.stdlib.reset();
                                 self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.35);
                                 self.toast("Modo Juego: WASD Mover | Shift Correr | Espacio Saltar | F Atacar");
@@ -3911,6 +4021,7 @@ impl LuroEditorApp {
             });
 
             // --- Mesh & PBR Material Card (with Live Swatch + 1-Click Material Presets) ---
+            let mut save_lmat_clicked = false;
             if let Ok(mut mesh) = self.world.ecs.get::<&mut MeshComponent>(entity) {
                 ui.add_space(6.0);
                 card_frame.show(ui, |ui| {
@@ -3957,8 +4068,21 @@ impl LuroEditorApp {
                                 }
                             }
                         });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            if ui
+                                .button(egui::RichText::new("Guardar .lmat").size(11.0).strong())
+                                .on_hover_text("Guarda este material PBR en assets/materials/ como archivo .lmat reutilizable")
+                                .clicked()
+                            {
+                                save_lmat_clicked = true;
+                            }
+                        });
                     });
                 });
+            }
+            if save_lmat_clicked {
+                self.save_selected_material_lmat();
             }
 
             if let Ok(mut light) = self.world.ecs.get::<&mut LightComponent>(entity) {
@@ -4603,12 +4727,13 @@ impl LuroEditorApp {
             if ui.small_button("Guardar Prefab").clicked() {
                 self.save_selected_as_prefab();
             }
-            if ui.small_button("Refrescar").on_hover_text("Refrescar prefabs y .glb locales").clicked() {
+            if ui.small_button("Refrescar").on_hover_text("Refrescar prefabs, materiales .lmat y .glb locales").clicked() {
                 self.saved_prefabs = scan_prefabs_dir();
+                self.saved_materials = scan_materials_dir();
                 self.saved_glb_models = scan_glb_models_dir();
             }
             ui.label(
-                egui::RichText::new("Arrastra tarjetas al Viewport o suelta .glb / .hdr / .lprefab / .lscene desde Windows")
+                egui::RichText::new("Arrastra tarjetas al Viewport o suelta .glb / .hdr / .lmat / .lprefab / .lscene desde Windows")
                     .size(10.5)
                     .color(egui::Color32::from_rgb(138, 152, 176)),
             );
@@ -4747,6 +4872,20 @@ impl LuroEditorApp {
                     if resp.drag_started() {
                         self.dragging_asset = Some(DragAssetPayload::PrefabFile { name, path });
                     }
+                }
+
+                // 1.5. Reusable PBR Materials (.lmat)
+                let mats = self.saved_materials.clone();
+                for (name, path, tint) in mats {
+                    if !filter.is_empty() && !name.to_lowercase().contains(&filter) && !"material".contains(&filter) {
+                        continue;
+                    }
+                    let swatch = rgba_to_color32(tint);
+                    let resp = draw_card(ui, &name, "LMAT", swatch, None, "MAT");
+                    if resp.clicked() {
+                        self.apply_material_lmat_to_selected(&path);
+                    }
+                    resp.on_hover_text("Clic para aplicar este material PBR (.lmat) a la entidad seleccionada");
                 }
 
                 // 2. Local .glb / .gltf Models (with real GPU 3D thumbnails!)
@@ -5142,13 +5281,14 @@ impl LuroEditorApp {
             cols[0].colored_label(
                 egui::Color32::from_rgb(110, 231, 183),
                 format!(
-                    "{:.1}ms ({:.0} FPS) | Draws: {} (Batches: {}) | Visibles: {} · Culled: {} | Tris: {}",
+                    "{:.1}ms ({:.0} FPS) | Draws: {} (Batches: {}) | Visibles: {} | Culled: {} | LOD1: {} | Tris: {}",
                     self.frame_ms_smooth,
                     self.fps_smooth,
                     self.last_stats.draw_calls,
                     self.last_stats.instanced_batches,
                     self.last_stats.rendered_entities,
                     self.last_stats.culled_entities,
+                    self.last_stats.lod_swaps,
                     self.last_stats.triangles,
                 ),
             );
@@ -5485,6 +5625,26 @@ fn scan_prefabs_dir() -> Vec<(String, PathBuf)> {
     out
 }
 
+fn scan_materials_dir() -> Vec<(String, PathBuf, [f32; 4])> {
+    let mut out = Vec::new();
+    let dir = PathBuf::from("assets/materials");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("lmat") {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    let color = MaterialDocument::load_from_file(&p)
+                        .map(|m| m.base_color)
+                        .unwrap_or([0.56, 0.72, 0.96, 1.0]);
+                    out.push((stem.to_string(), p, color));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
 fn scan_glb_models_dir() -> Vec<(String, String)> {
     let mut out = Vec::new();
     let dir = PathBuf::from("assets/models");
@@ -5763,7 +5923,7 @@ impl eframe::App for LuroEditorApp {
             fg.text(
                 box_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "Suelta aquí para importar a Luro Engine\n(.glb / .gltf | .hdr Skybox | .lprefab | .lscene)",
+                "Suelta aquí para importar a Luro Engine\n(.glb / .gltf | .hdr Skybox | .lmat | .lprefab | .lscene)",
                 egui::FontId::proportional(14.5),
                 egui::Color32::WHITE,
             );
@@ -5775,10 +5935,13 @@ impl eframe::App for LuroEditorApp {
                 "glb" | "gltf" => {
                     let uri = path.to_string_lossy().replace('\\', "/");
                     self.spawn_asset(&stem, &uri, [1.0, 1.0, 1.0, 1.0], 0.0, false, None);
-                    self.toast(format!("🗿 Modelo 3D importado desde Windows: {stem}.{ext}"));
+                    self.toast(format!("Modelo 3D importado desde Windows: {stem}.{ext}"));
                 }
                 "hdr" => {
                     self.pending_hdri_file = Some(path);
+                }
+                "lmat" => {
+                    self.apply_material_lmat_to_selected(&path);
                 }
                 "lprefab" => {
                     let pos = Vec3::new(self.camera.target.x, 0.0, self.camera.target.z);
@@ -5788,11 +5951,11 @@ impl eframe::App for LuroEditorApp {
                     if let Ok(doc) = SceneDocument::load_from_file(&path) {
                         self.scene_path = path.to_string_lossy().to_string();
                         self.load_scene_doc(doc, &stem);
-                        self.toast(format!("🌍 Escena cargada desde Windows: {stem}.lscene"));
+                        self.toast(format!("Escena cargada desde Windows: {stem}.lscene"));
                     }
                 }
                 _ => {
-                    self.toast(format!("Formato no soportado para drop directo: .{ext} (usa .glb, .hdr, .lprefab o .lscene)"));
+                    self.toast(format!("Formato no soportado para drop directo: .{ext} (usa .glb, .hdr, .lmat, .lprefab o .lscene)"));
                 }
             }
         }
@@ -5800,9 +5963,9 @@ impl eframe::App for LuroEditorApp {
         // Floating Drag & Drop visual cursor indicator for Content Browser assets / prefabs
         if let Some(payload) = &self.dragging_asset {
             let label = match payload {
-                DragAssetPayload::Builtin { name, .. } => format!("📦 Soltar '{name}'"),
-                DragAssetPayload::PrefabFile { name, .. } => format!("🧩 Soltar Prefab '{name}.lprefab'"),
-                DragAssetPayload::GltfFile { name, .. } => format!("🗿 Soltar Modelo '{name}'"),
+                DragAssetPayload::Builtin { name, .. } => format!("Soltar '{name}'"),
+                DragAssetPayload::PrefabFile { name, .. } => format!("Soltar Prefab '{name}.lprefab'"),
+                DragAssetPayload::GltfFile { name, .. } => format!("Soltar Modelo '{name}'"),
             };
             if let Some(pos) = ctx.pointer_hover_pos() {
                 let fg = ctx.layer_painter(egui::LayerId::new(

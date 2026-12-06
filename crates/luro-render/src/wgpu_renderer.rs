@@ -92,6 +92,7 @@ impl SkinnedVertexGpu {
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 struct ShadowCascadeUniform {
     light_view_proj: [[f32; 4]; 4],
+    time_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -1066,6 +1067,7 @@ impl WgpuSceneRenderer {
         );
         let init_cascade = ShadowCascadeUniform {
             light_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
+            time_params: [0.0; 4],
         };
         let make_cascade_buf = |i: usize| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1195,6 +1197,13 @@ impl WgpuSceneRenderer {
         renderer.upload_mesh(device, "builtin://rock", &mesh::stylized_rock());
         renderer.upload_mesh(device, "builtin://chest", &mesh::stylized_chest());
         renderer.upload_mesh(device, "builtin://crate_wood", &mesh::stylized_crate());
+
+        // Lightweight LOD1 proxy meshes swapped automatically at distance based on GraphicsQuality
+        renderer.upload_mesh(device, "builtin://pine_tree_lod", &mesh::pyramid());
+        renderer.upload_mesh(device, "builtin://rock_lod", &mesh::sphere(6, 4));
+        renderer.upload_mesh(device, "builtin://sphere_lod", &mesh::sphere(8, 6));
+        renderer.upload_mesh(device, "builtin://house_lod", &mesh::cube());
+        renderer.upload_mesh(device, "builtin://tower_lod", &mesh::cube());
 
         let default_terrain = crate::terrain::EditableTerrain::default_valley(64, 48.0);
         renderer.upload_mesh(device, "procedural://terrain", &default_terrain.build_mesh());
@@ -1929,6 +1938,7 @@ impl WgpuSceneRenderer {
             light_vps[i] = light_proj * light_view;
             let cu = ShadowCascadeUniform {
                 light_view_proj: light_vps[i].to_cols_array_2d(),
+                time_params: [elapsed, 0.0, 0.0, 0.0],
             };
             queue.write_buffer(&self.shadow_cascade_buffers[i], 0, bytemuck::bytes_of(&cu));
         }
@@ -1990,6 +2000,10 @@ impl WgpuSceneRenderer {
                 let is_water = mesh_comp.mesh_uri == "builtin://water";
                 let surface_mode = if is_water {
                     3.0
+                } else if mesh_comp.mesh_uri == "builtin://pine_tree" {
+                    4.0
+                } else if mesh_comp.mesh_uri == "procedural://terrain" {
+                    5.0
                 } else if mesh_comp.mesh_uri == "builtin://crystal"
                     || (mesh_comp.metallic > 0.75 && mesh_comp.roughness < 0.25)
                 {
@@ -2007,7 +2021,7 @@ impl WgpuSceneRenderer {
                 items.push(DrawItem {
                     mesh_uri: mesh_comp.mesh_uri.clone(),
                     mat_key,
-                    cast_shadows: mesh_comp.cast_shadows && surface_mode < 2.5,
+                    cast_shadows: mesh_comp.cast_shadows && !is_water,
                     is_water,
                     world_pos,
                     max_scale,
@@ -2122,6 +2136,12 @@ impl WgpuSceneRenderer {
         let mut skinned_main_groups: BTreeMap<(String, String), Vec<InstanceGpuData>> = BTreeMap::new();
         let mut rendered_entities = 0usize;
         let mut culled_entities = 0usize;
+        let mut lod_swaps = 0usize;
+        let lod_threshold = match overlay.graphics_quality {
+            GraphicsQuality::HighDesktop => 34.0_f32,
+            GraphicsQuality::Medium => 24.0_f32,
+            GraphicsQuality::LowMobile => 15.0_f32,
+        };
 
         for item in &items {
             let is_skinned = self.skinned_meshes.contains_key(item.mesh_uri.as_str());
@@ -2178,8 +2198,20 @@ impl WgpuSceneRenderer {
             }
 
             rendered_entities += 1;
+            let cam_dist = (item.world_pos - camera.position).length();
+            let final_mesh_key = if world.mode == SceneMode::D3 && cam_dist > lod_threshold {
+                let candidate = format!("{resolved_mesh_key}_lod");
+                if self.meshes.contains_key(candidate.as_str()) {
+                    lod_swaps += 1;
+                    candidate
+                } else {
+                    resolved_mesh_key.to_string()
+                }
+            } else {
+                resolved_mesh_key.to_string()
+            };
             main_groups
-                .entry((item.is_water, resolved_mesh_key.to_string(), item.mat_key.clone()))
+                .entry((item.is_water, final_mesh_key, item.mat_key.clone()))
                 .or_default()
                 .push(item.instance);
         }
@@ -2626,6 +2658,7 @@ impl WgpuSceneRenderer {
             instanced_batches: main_batches.len() + skinned_main_batches.len(),
             draw_calls,
             triangles,
+            lod_swaps,
         }
     }
 }

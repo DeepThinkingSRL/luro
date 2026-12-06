@@ -30,12 +30,12 @@ impl UiPreviewDevice {
 
     pub fn label(&self) -> &'static str {
         match self {
-            UiPreviewDevice::Pc16x9 => "🖥 PC 16:9 (1280×720)",
-            UiPreviewDevice::SteamDeck16x10 => "🎮 Steam Deck 16:10 (1280×800)",
-            UiPreviewDevice::AndroidPortrait => "📱 Android Vertical (1080×1920)",
-            UiPreviewDevice::AndroidLandscape => "📱 Android Horizontal (1920×1080)",
-            UiPreviewDevice::IosPortrait => "🍎 iOS Vertical (1170×2532)",
-            UiPreviewDevice::IosLandscape => "🍎 iOS Horizontal (2532×1170)",
+            UiPreviewDevice::Pc16x9 => "PC 16:9 (1280x720)",
+            UiPreviewDevice::SteamDeck16x10 => "Steam Deck 16:10 (1280x800)",
+            UiPreviewDevice::AndroidPortrait => "Android Vertical (1080x1920)",
+            UiPreviewDevice::AndroidLandscape => "Android Horizontal (1920x1080)",
+            UiPreviewDevice::IosPortrait => "iOS Vertical (1170x2532)",
+            UiPreviewDevice::IosLandscape => "iOS Horizontal (2532x1170)",
         }
     }
 

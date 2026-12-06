@@ -1,8 +1,8 @@
 # Luro Engine — Session Handoff (Checkpoint de Progreso)
 
-> **Última actualización:** 2026-12-05  
+> **Última actualización:** 2026-12-06  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `44/44` tests en verde (`cargo test --workspace`) incluyendo test offscreen real en GPU (`wgpu` Cook-Torrance GGX PBR + Skybox HDRI `Rgba16Float` + 128 luces SSBO + GPU Skinning 64 huesos + Hardware MSAA 4x con Depth Resolve + CSM 2048px + FXAA + SSAO), fuentes nativas OS (`Segoe UI`/`Consolas`) sin glifos rotos, Content Browser con miniaturas 3D GPU, Audio Espacial 3D y Steam SDK Runtime.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `46/46` tests en verde (`cargo test --workspace`) incluyendo test offscreen real en GPU (`wgpu` Cook-Torrance GGX PBR + Skybox HDRI `Rgba16Float` + 128 luces SSBO + GPU Skinning 64 huesos + Hardware MSAA 4x con Depth Resolve + CSM 2048px + FXAA + SSAO + Viento en Vertex Shader para follaje + Splatting procedural de terreno + Auto-LOD por distancia), materiales PBR reutilizables `.lmat`, colisionador físico Rapier 3D `HeightField` sincronizado con terreno esculpido, fuentes nativas OS (`Segoe UI`/`Consolas`) sin glifos rotos, Content Browser con miniaturas 3D GPU, Audio Espacial 3D conectado a Play Mode y Steam SDK Runtime.
 
 ---
 
@@ -25,7 +25,7 @@
 - **Arquitectura base (12 crates Rust):** `luro-core`, `luro-render`, `luro-editor`, `luro-physics`, `luro-audio`, `luro-input`, `luro-scripting`, `luro-stdlib`, `luro-vault`, `luro-ai`, `luro-runtime`, `luro-cli`.
 - **Renderer 2D/3D PBR + Escalabilidad (`crates/luro-render/src/wgpu_renderer.rs`, `shaders.wgsl`, `lib.rs`):**
   - **GPU Instancing automático** por `(Mesh, Material)` (instancing vertex buffer en sombra y pase principal) + **Frustum Culling** de 6 planos por esfera envolvente + métricas en vivo en Profiler (`Instanced Batches`, `Culled`, `Triángulos`).
-  - **Cascaded Shadow Maps (CSM 3 cascadas de 2048×2048)** con filtro **12-tap Poisson PCF rotado** + **Cook-Torrance GGX PBR real** (`GGX + Smith-GGX + Schlick Fresnel + Roughness IBL`) + **Skybox 3D físico con nubes volumétricas FBM + Skybox HDRI equirectangular `.hdr`/`.png` (`Rgba16Float` + 3 presets de estudio HDR)** + **GPU Hardware Skeletal Skinning (64 huesos en vertex shader + sombras)** + **hasta 128 Point Lights dinámicas vía GPU Storage Buffer** + **Hardware MSAA 4x toggleable (con Depth Resolve para SSAO + Bloom simultáneos)** + **niveles `GraphicsQuality` (`HighDesktop`/`Medium`/`LowMobile`)** + **FXAA 3.11** + **texturas procedurales PBR 256×256** + **terreno suavizado 64×64** + agua animada + partículas 3D + anillo de colocación estilo *The Sims*.
+  - **Cascaded Shadow Maps (CSM 3 cascadas de 2048×2048)** con filtro **12-tap Poisson PCF rotado** + **Cook-Torrance GGX PBR real** (`GGX + Smith-GGX + Schlick Fresnel + Roughness IBL`) + **Skybox 3D físico con nubes volumétricas FBM + Skybox HDRI equirectangular `.hdr`/`.png` (`Rgba16Float` + 3 presets de estudio HDR)** + **GPU Hardware Skeletal Skinning (64 huesos en vertex shader + sombras)** + **hasta 128 Point Lights dinámicas vía GPU Storage Buffer** + **Hardware MSAA 4x toggleable (con Depth Resolve para SSAO + Bloom simultáneos)** + **Viento en Vertex Shader para árboles (`pine_tree` + sombras CSM animadas)** + **Splatting procedural multi-capa del terreno (pradera + estratos de roca en pendientes + nieve alpina)** + **Auto-LOD por distancia según `GraphicsQuality` (`lod_swaps` en Profiler)** + **FXAA 3.11** + **texturas procedurales PBR 256×256** + **terreno suavizado 64×64** + agua animada + partículas 3D + anillo de colocación estilo *The Sims*.
   - Gizmos XYZ arrastrables, **arrastre libre en el suelo estilo *The Sims*** (`ray_terrain_hit`, *grab offset*, conformado al terreno, snap `Shift`/`Alt`, rotación 45° `Q`/`E`/`,`/`.`), cámara Unreal Fly (`RMB + WASD/QE`) y escultor de terreno en vivo (`terrain.rs`).
 - **Motor de AI Tool-Calling JSON + World Dressing Determinista (`crates/luro-ai/src/agent.rs`, `crates/luro-ai/src/lib.rs`):**
   - Protocolo tipado `AiToolCall` / `ToolCallPlan` con 9 herramientas atómicas (`spawn_entity`, `sculpt_terrain`, `dress_biome`, `set_atmosphere`, `spawn_water`, `spawn_light`, `tune_player`, `attach_script`, `delete_entities`) conectado a `OllamaProvider` y `OpenAiCompatibleProvider`.
@@ -33,10 +33,11 @@
   - Conectado al Copiloto en vivo (`LiveAiSession`) con **Terminar Ya / Aceptar / Revertir** y fallback automático a 0 tokens si el LLM no responde.
 - **Pathfinding A\* (`NavGrid`) + Física Rapier con Wall Sliding (`crates/luro-physics/src/lib.rs`, `crates/luro-stdlib/src/lib.rs`):**
   - `NavGrid` dinámico 8-direccional A\* con prevención de corner-cutting, marcado de obstáculos estáticos y filtrado por pendiente del terreno.
-  - `PhysicsWorld::move_character_3d` con `rapier3d::control::KinematicCharacterController` (`slide = true`, `autostep`) + `resolve_horizontal_collision_3d` para colisiones reales y deslizamiento en paredes.
+  - `PhysicsWorld::move_character_3d` con `rapier3d::control::KinematicCharacterController` (`slide = true`, `autostep`) + `sync_terrain_heightfield` (colisionador real `ColliderBuilder::heightfield` sincronizado con `EditableTerrain` al entrar en Play Mode para que cajas y cuerpos dinámicos rueden y reposen sobre montañas esculpidas) + `resolve_horizontal_collision_3d` para colisiones reales y deslizamiento en paredes.
   - Enemigos (`luro.ai.patrol_enemy`) siguiendo rutas A\* alrededor de muros y obstáculos en Play Mode (`tick_with_physics`).
-- **Prefabs (`.lprefab`) y UI Canvas (`crates/luro-core/src/scene.rs`, `crates/luro-core/src/world.rs`):**
+- **Prefabs (`.lprefab`), Materiales PBR (`.lmat`) y UI Canvas (`crates/luro-core/src/scene.rs`, `crates/luro-core/src/world.rs`):**
   - Formato serializable `.lprefab` (RON) con `PrefabDocument`, herencia de hijos anidados y `PrefabOverride` por instancia (`extract_prefab`, `instantiate_prefab`, `instantiate_prefab_with_undo`).
+  - Formato serializable `.lmat` (RON) con `MaterialDocument` (guardar desde el Inspector, tarjetas con muestra de color en Content Browser, drag & drop directo desde Windows y aplicación con Undo).
   - Esquema completo de `UiCanvas`, `UiWidget`, `UiWidgetKind` (`Panel`, `Label`, `Button`, `ProgressBar`, `TouchJoystick`, `TouchButton`) y `UiAnchor` dentro de `SceneDocument` con `#[serde(default)]` (100% retrocompatible con `.lscene` previos).
 - **Editor Visual Pro (`crates/luro-editor/src/main.rs`, `crates/luro-editor/src/lib.rs`):**
   - **UI & UX estilo Unreal Engine 5 / Unity 3D + Tipografía Nativa OS**: carga automática de fuentes del sistema (`Segoe UI`, `Segoe UI Symbol`, `Segoe UI Emoji`, `Consolas` en Windows con fallbacks macOS/Linux) + interfaz limpia sin emojis rotos (`□`) con indicadores vectoriales de color en la Jerarquía, panel derecho amplio (`37%` en Default / `46%` en `AI Studio`) para Copiloto IA e Inspector, menú **`+ Crear`** y **menú contextual clic derecho** en Jerarquía, **`+ Añadir Componente`** (Mesh/Luz/Física/Scripts/Tag) y **Física editable** en Inspector, **Gizmos 3D diferenciados** (flechas+planos / anillos 3D / cubos), **Post-Procesado & Color Grading en vivo** (4 presets + 7 sliders en `Sky/AA`), **Brocha Tilemap 2D**, **Snippets Luau 1-clic** y **Consola filtrable**.
@@ -72,6 +73,6 @@
 
 ## 3. Siguiente Fase (Pulido v1.0 & Ecosistema)
 
-Todos los pilares técnicos del plan maestro `v0.3 → v1.0` están implementados, compilando con 0 warnings y verificados en GPU/workspace (`44/44` tests). El siguiente paso ya es publicación nativa con SDKs externos del usuario:
+Todos los pilares técnicos del plan maestro `v0.3 → v1.0` están implementados, compilando con 0 warnings y verificados en GPU/workspace (`46/46` tests). El siguiente paso ya es publicación nativa con SDKs externos del usuario:
 - Instalar `cargo-ndk` + Android NDK para compilar `.apk`/`.aab` firmados desde `dist/android/`.
 - Activar la dependencia nativa `steamworks-rs` con tu AppID comercial en Steamworks Partner sobre `luro-runtime::SteamPlatform`.

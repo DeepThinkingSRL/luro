@@ -308,6 +308,95 @@ impl PrefabDocument {
 }
 
 // ============================================================================
+// Reusable PBR Materials (`.lmat`, Git-friendly RON)
+// ============================================================================
+
+/// Standalone reusable GGX PBR material asset saved as `.lmat` (RON).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MaterialDocument {
+    pub name: String,
+    #[serde(default = "default_material_version")]
+    pub version: String,
+    #[serde(default)]
+    pub albedo_texture: Option<String>,
+    #[serde(default = "default_base_color")]
+    pub base_color: [f32; 4],
+    #[serde(default)]
+    pub metallic: f32,
+    #[serde(default = "default_roughness")]
+    pub roughness: f32,
+    #[serde(default)]
+    pub emissive_color: [f32; 3],
+    #[serde(default)]
+    pub emissive_strength: f32,
+    #[serde(default = "default_true")]
+    pub cast_shadows: bool,
+}
+
+fn default_material_version() -> String {
+    "1.0".into()
+}
+
+fn default_base_color() -> [f32; 4] {
+    [1.0, 1.0, 1.0, 1.0]
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl MaterialDocument {
+    pub fn from_mesh_component(name: impl Into<String>, mesh: &MeshComponent) -> Self {
+        Self {
+            name: name.into(),
+            version: default_material_version(),
+            albedo_texture: None,
+            base_color: mesh.base_color,
+            metallic: mesh.metallic,
+            roughness: mesh.roughness,
+            emissive_color: [0.0, 0.0, 0.0],
+            emissive_strength: 0.0,
+            cast_shadows: mesh.cast_shadows,
+        }
+    }
+
+    pub fn apply_to_mesh(&self, mesh: &mut MeshComponent, material_uri: Option<String>) {
+        mesh.material_uri = material_uri;
+        mesh.base_color = self.base_color;
+        mesh.metallic = self.metallic.clamp(0.0, 1.0);
+        mesh.roughness = self.roughness.clamp(0.04, 1.0);
+        mesh.cast_shadows = self.cast_shadows;
+    }
+
+    pub fn to_ron_pretty(&self) -> Result<String, SceneError> {
+        Ok(ron::ser::to_string_pretty(
+            self,
+            ron::ser::PrettyConfig::default(),
+        )?)
+    }
+
+    pub fn from_ron_str(input: &str) -> Result<Self, SceneError> {
+        Ok(ron::from_str(input)?)
+    }
+
+    pub fn save_to_file(&self, path: impl AsRef<Path>) -> Result<(), SceneError> {
+        if let Some(parent) = path.as_ref().parent() {
+            if !parent.as_os_str().is_empty() {
+                std::fs::create_dir_all(parent)?;
+            }
+        }
+        let data = self.to_ron_pretty()?;
+        std::fs::write(path, data)?;
+        Ok(())
+    }
+
+    pub fn load_from_file(path: impl AsRef<Path>) -> Result<Self, SceneError> {
+        let data = std::fs::read_to_string(path)?;
+        Self::from_ron_str(&data)
+    }
+}
+
+// ============================================================================
 // UI Canvas Schema (WYSIWYG HUD, Menus & Mobile Touch Controls)
 // ============================================================================
 
@@ -709,5 +798,39 @@ impl SceneDocument {
     pub fn load_from_file(path: impl AsRef<Path>) -> Result<Self, SceneError> {
         let data = std::fs::read_to_string(path)?;
         Self::from_ron_str(&data)
+    }
+}
+
+#[cfg(test)]
+mod material_tests {
+    use super::*;
+
+    #[test]
+    fn material_document_ron_roundtrip_and_apply() {
+        let src_mesh = MeshComponent {
+            mesh_uri: "builtin://sphere".into(),
+            material_uri: None,
+            base_color: [0.95, 0.72, 0.25, 1.0],
+            metallic: 0.92,
+            roughness: 0.18,
+            cast_shadows: true,
+        };
+        let mut mat = MaterialDocument::from_mesh_component("OroPulido", &src_mesh);
+        mat.emissive_color = [1.0, 0.6, 0.1];
+        mat.emissive_strength = 0.25;
+
+        let ron_text = mat.to_ron_pretty().expect("serialize .lmat");
+        let parsed = MaterialDocument::from_ron_str(&ron_text).expect("parse .lmat");
+        assert_eq!(mat, parsed);
+
+        let mut dst = MeshComponent::primitive("builtin://cube", [1.0, 1.0, 1.0, 1.0]);
+        parsed.apply_to_mesh(&mut dst, Some("assets/materials/OroPulido.lmat".into()));
+        assert_eq!(dst.base_color, [0.95, 0.72, 0.25, 1.0]);
+        assert!((dst.metallic - 0.92).abs() < 1e-5);
+        assert!((dst.roughness - 0.18).abs() < 1e-5);
+        assert_eq!(
+            dst.material_uri.as_deref(),
+            Some("assets/materials/OroPulido.lmat")
+        );
     }
 }

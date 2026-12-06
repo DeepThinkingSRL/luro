@@ -34,6 +34,7 @@ struct FrameUniforms {
 
 struct ShadowCascadeUniform {
     light_view_proj: mat4x4<f32>,
+    time_params: vec4<f32>,
 };
 
 struct SkinUniforms {
@@ -76,7 +77,7 @@ struct InstanceIn {
     @location(6) model_c2: vec4<f32>,
     @location(7) model_c3: vec4<f32>,
     @location(8) base_color: vec4<f32>,
-    // x = metallic, y = roughness, z = selected (0/1), w = surface_mode (0=Lit PBR, 1=Unlit 2D, 2=Emissive HDR, 3=Animated Water)
+    // x = metallic, y = roughness, z = selected (0/1), w = surface_mode (0=Lit PBR, 1=Unlit 2D, 2=Emissive HDR, 3=Water, 4=Foliage Wind, 5=Terrain Splat)
     @location(9) material_flags: vec4<f32>,
 };
 
@@ -84,6 +85,15 @@ const PI: f32 = 3.14159265359;
 
 fn build_model_matrix(inst: InstanceIn) -> mat4x4<f32> {
     return mat4x4<f32>(inst.model_c0, inst.model_c1, inst.model_c2, inst.model_c3);
+}
+
+fn apply_foliage_wind(world: vec4<f32>, local_y: f32, origin_xz: vec2<f32>, t: f32) -> vec4<f32> {
+    let h_mask = clamp((local_y - 0.35) / 2.2, 0.0, 1.0);
+    let bend = h_mask * h_mask;
+    let sway_x = sin(t * 1.85 + origin_xz.x * 0.45 + origin_xz.y * 0.38) * 0.14
+        + sin(t * 3.9 + local_y * 1.4 + origin_xz.x * 0.9) * 0.045;
+    let sway_z = cos(t * 1.55 + origin_xz.y * 0.52 - origin_xz.x * 0.25) * 0.095;
+    return vec4<f32>(world.x + sway_x * bend, world.y, world.z + sway_z * bend, world.w);
 }
 
 fn compute_skin_matrix(joints: vec4<u32>, weights: vec4<f32>) -> mat4x4<f32> {
@@ -168,7 +178,12 @@ struct SkinnedShadowIn {
 @vertex
 fn vs_shadow(in: ShadowIn, inst: InstanceIn) -> @builtin(position) vec4<f32> {
     let model = build_model_matrix(inst);
-    let world = model * vec4<f32>(in.position, 1.0);
+    var world = model * vec4<f32>(in.position, 1.0);
+    let surface_mode = inst.material_flags.w;
+    if (surface_mode > 3.5 && surface_mode < 4.5) {
+        let origin_xz = vec2<f32>(model[3][0], model[3][2]);
+        world = apply_foliage_wind(world, in.position.y, origin_xz, shadow_cascade.time_params.x);
+    }
     return shadow_cascade.light_view_proj * world;
 }
 
@@ -337,11 +352,15 @@ fn vs_mesh(in: MeshVertexIn, inst: InstanceIn) -> MeshVertexOut {
     let model = build_model_matrix(inst);
     var local_pos = in.position;
     let surface_mode = inst.material_flags.w;
-    if (surface_mode > 2.5) {
+    if (surface_mode > 2.5 && surface_mode < 3.5) {
         let t = frame.sky_params.w;
         local_pos.y += sin(local_pos.x * 16.0 + t * 2.1) * 0.014 + cos(local_pos.z * 14.0 - t * 1.7) * 0.014;
     }
-    let world = model * vec4<f32>(local_pos, 1.0);
+    var world = model * vec4<f32>(local_pos, 1.0);
+    if (surface_mode > 3.5 && surface_mode < 4.5) {
+        let origin_xz = vec2<f32>(model[3][0], model[3][2]);
+        world = apply_foliage_wind(world, in.position.y, origin_xz, frame.sky_params.w);
+    }
     out.clip_position = frame.view_proj * world;
     out.world_pos = world.xyz;
     out.world_normal = (model * vec4<f32>(in.normal, 0.0)).xyz;
@@ -538,7 +557,7 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
 
     if (surface_mode > 0.5 && surface_mode < 1.5) {
         final_rgb = albedo.rgb;
-    } else if (surface_mode > 2.5) {
+    } else if (surface_mode > 2.5 && surface_mode < 3.5) {
         let t = frame.sky_params.w;
         let wx = cos(in.world_pos.x * 1.9 + t * 2.1) * 0.065 + sin(in.world_pos.z * 2.7 - t * 1.6) * 0.045;
         let wz = sin(in.world_pos.z * 2.1 + t * 1.8) * 0.065 + cos(in.world_pos.x * 3.1 + t * 1.3) * 0.035;
@@ -572,13 +591,28 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
         }
 
         let metallic = clamp(in.material_flags.x, 0.0, 1.0);
-        let roughness = clamp(in.material_flags.y, 0.05, 1.0);
-        let f0 = mix(vec3<f32>(0.04), albedo.rgb, metallic);
+        var surf_albedo = albedo.rgb;
+        var roughness = clamp(in.material_flags.y, 0.05, 1.0);
+        if (surface_mode > 4.5) {
+            // World-space procedural terrain splatting (macro grass variation + rock strata + alpine snow)
+            let macro_n = noise2d(in.world_pos.xz * 0.16);
+            let detail_n = noise2d(in.world_pos.xz * 0.78);
+            let meadow = surf_albedo * mix(0.84, 1.15, macro_n * 0.65 + detail_n * 0.35);
+            let slope = smoothstep(0.14, 0.42, 1.0 - clamp(geom_n.y, 0.0, 1.0));
+            let strata = 0.76 + 0.24 * sin(in.world_pos.y * 6.2 + detail_n * 3.8);
+            let cliff_rock = vec3<f32>(0.36, 0.35, 0.34) * strata * (0.85 + 0.30 * macro_n);
+            let snow = smoothstep(2.45, 3.35, in.world_pos.y + macro_n * 0.45) * (1.0 - slope * 0.65);
+            let snow_col = vec3<f32>(0.91, 0.94, 0.99);
+            surf_albedo = mix(meadow, cliff_rock, slope);
+            surf_albedo = mix(surf_albedo, snow_col, snow);
+            roughness = mix(mix(roughness, 0.90, slope), 0.38, snow);
+        }
+        let f0 = mix(vec3<f32>(0.04), surf_albedo, metallic);
         let ndotv = max(dot(n, v), 0.001);
 
         // 1. Directional Sun (Cook-Torrance GGX + CSM Soft Shadows)
         let sun_radiance = frame.light_color.rgb * frame.light_color.w * 1.45;
-        let sun_direct = evaluate_pbr_light(albedo.rgb, n, v, l, sun_radiance, metallic, roughness, f0) * shadow;
+        let sun_direct = evaluate_pbr_light(surf_albedo, n, v, l, sun_radiance, metallic, roughness, f0) * shadow;
 
         // 2. Up to 128 Dynamic Point Lights via GPU Storage Buffer (fast distance culling!)
         var point_contrib = vec3<f32>(0.0);
@@ -594,7 +628,7 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
                 let atten = (norm_d * norm_d) / (1.0 + dist_sq * 0.18);
                 let pl_dir = to_light / max(dist, 1e-4);
                 let pl_rad = pl.color_intensity.rgb * pl.color_intensity.w * 2.2 * atten;
-                point_contrib += evaluate_pbr_light(albedo.rgb, n, v, pl_dir, pl_rad, metallic, roughness, f0);
+                point_contrib += evaluate_pbr_light(surf_albedo, n, v, pl_dir, pl_rad, metallic, roughness, f0);
             }
         }
 
@@ -607,7 +641,7 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
         let proc_irrad = mix(ground_gi, sky_gi, hemi);
         let hdri_irrad = sample_sky_ibl(n, 0.88);
         let irradiance = mix(proc_irrad, hdri_irrad, clamp(frame.hdri_params.x * 0.85, 0.0, 0.85));
-        let diffuse_ibl = kd_ibl * albedo.rgb * irradiance * 1.15;
+        let diffuse_ibl = kd_ibl * surf_albedo * irradiance * 1.15;
 
         let refl_dir = reflect(-v, n);
         let prefiltered = sample_sky_ibl(refl_dir, roughness);
