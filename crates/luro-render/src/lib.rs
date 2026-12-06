@@ -22,7 +22,10 @@ pub use mesh::{load_gltf_mesh, LineVertex, MeshData, Vertex3D};
 pub use shader_graph::{validate_wgsl_with_naga, ShaderGraph, ShaderLink, ShaderNode, ShaderNodeKind};
 pub use skeleton::{AnimationClip, Bone, SkinnedAsset};
 pub use terrain::{EditableTerrain, TerrainBrush};
-pub use wgpu_renderer::{GizmoAxis, RenderDebugMode, RenderOverlayOptions, WgpuSceneRenderer};
+pub use wgpu_renderer::{
+    GizmoAxis, GizmoVisualMode, PostProcessSettings, RenderDebugMode, RenderOverlayOptions,
+    WgpuSceneRenderer,
+};
 
 /// Six-plane view frustum extracted from a `view_proj` matrix (wgpu `[0, 1]` Z depth range).
 #[derive(Debug, Clone, Copy)]

@@ -152,6 +152,87 @@ pub enum RenderDebugMode {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GizmoVisualMode {
+    Translate,
+    Rotate,
+    Scale,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PostProcessSettings {
+    pub exposure: f32,
+    pub bloom_intensity: f32,
+    pub ssao_strength: f32,
+    pub saturation: f32,
+    pub contrast: f32,
+    pub vignette: f32,
+    pub fog_scale: f32,
+}
+
+impl Default for PostProcessSettings {
+    fn default() -> Self {
+        Self::cinematic_ue5()
+    }
+}
+
+impl PostProcessSettings {
+    pub fn cinematic_ue5() -> Self {
+        Self {
+            exposure: 1.05,
+            bloom_intensity: 0.52,
+            ssao_strength: 1.0,
+            saturation: 1.07,
+            contrast: 1.02,
+            vignette: 0.24,
+            fog_scale: 1.0,
+        }
+    }
+
+    pub fn vibrant_fantasy() -> Self {
+        Self {
+            exposure: 1.15,
+            bloom_intensity: 0.68,
+            ssao_strength: 0.85,
+            saturation: 1.28,
+            contrast: 1.06,
+            vignette: 0.16,
+            fog_scale: 0.75,
+        }
+    }
+
+    pub fn noir_moody() -> Self {
+        Self {
+            exposure: 0.88,
+            bloom_intensity: 0.32,
+            ssao_strength: 1.30,
+            saturation: 0.35,
+            contrast: 1.24,
+            vignette: 0.58,
+            fog_scale: 1.45,
+        }
+    }
+
+    pub fn cyber_neon() -> Self {
+        Self {
+            exposure: 1.12,
+            bloom_intensity: 1.05,
+            ssao_strength: 1.05,
+            saturation: 1.36,
+            contrast: 1.15,
+            vignette: 0.38,
+            fog_scale: 1.15,
+        }
+    }
+}
+
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Pod, Zeroable)]
+struct PostParamsGpu {
+    tone: [f32; 4],
+    fx: [f32; 4],
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GizmoAxis {
     None,
     X,
@@ -217,6 +298,7 @@ pub struct RenderOverlayOptions {
     pub enable_particles: bool,
     pub debug_mode: RenderDebugMode,
     pub active_gizmo_axis: GizmoAxis,
+    pub gizmo_visual_mode: GizmoVisualMode,
     pub selected_entity: Option<Uuid>,
     /// Additional entities highlighted during multi-selection (`Shift+Click` / Marquee Box).
     pub multi_selected: Vec<Uuid>,
@@ -228,6 +310,8 @@ pub struct RenderOverlayOptions {
     pub msaa_4x: bool,
     /// Platform graphics quality tier (`HighDesktop`, `Medium`, `LowMobile`).
     pub graphics_quality: GraphicsQuality,
+    /// Real-time Post-Processing & Color Grading volume parameters.
+    pub post_process: PostProcessSettings,
     pub clear_color: [f64; 4],
 }
 
@@ -241,12 +325,14 @@ impl Default for RenderOverlayOptions {
             enable_particles: true,
             debug_mode: RenderDebugMode::LitPbr,
             active_gizmo_axis: GizmoAxis::None,
+            gizmo_visual_mode: GizmoVisualMode::Translate,
             selected_entity: None,
             multi_selected: Vec::new(),
             free_drag_ring: None,
             brush_ring: None,
             msaa_4x: false,
             graphics_quality: GraphicsQuality::HighDesktop,
+            post_process: PostProcessSettings::default(),
             clear_color: [0.08, 0.10, 0.14, 1.0],
         }
     }
@@ -278,6 +364,7 @@ pub struct WgpuSceneRenderer {
     depth_resolve_bgl: wgpu::BindGroupLayout,
     empty_bg: wgpu::BindGroup,
     frame_buffer: wgpu::Buffer,
+    post_params_buffer: wgpu::Buffer,
     lights_buffer: wgpu::Buffer,
     frame_bind_group: wgpu::BindGroup,
     shadow_cascade_buffers: [wgpu::Buffer; 3],
@@ -523,6 +610,16 @@ impl WgpuSceneRenderer {
                         multisampled: false,
                         view_dimension: wgpu::TextureViewDimension::D2,
                         sample_type: wgpu::TextureSampleType::Depth,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
                     },
                     count: None,
                 },
@@ -921,6 +1018,15 @@ impl WgpuSceneRenderer {
             contents: bytemuck::bytes_of(&init_uniform),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        let init_post = PostParamsGpu {
+            tone: [1.05, 0.52, 1.0, 1.07],
+            fx: [0.24, 1.02, 0.0, 0.0],
+        };
+        let post_params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("luro_post_params_u"),
+            contents: bytemuck::bytes_of(&init_post),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
         let init_lights = vec![PointLightGpu::default(); MAX_POINT_LIGHTS];
         let lights_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("luro_128_point_lights_ssbo"),
@@ -1021,6 +1127,7 @@ impl WgpuSceneRenderer {
             depth_resolve_bgl,
             empty_bg,
             frame_buffer,
+            post_params_buffer,
             lights_buffer,
             frame_bind_group,
             shadow_cascade_buffers,
@@ -1734,6 +1841,7 @@ impl WgpuSceneRenderer {
                         wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(b) },
                         wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.clamp_sampler) },
                         wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(depth_view) },
+                        wgpu::BindGroupEntry { binding: 4, resource: self.post_params_buffer.as_entire_binding() },
                     ],
                 })
             };
@@ -1944,7 +2052,7 @@ impl WgpuSceneRenderer {
         }
 
         let amb = world.ambient_color;
-        let (fog_params, sky_params) = if world.mode == SceneMode::D2 {
+        let (mut fog_params, sky_params) = if world.mode == SceneMode::D2 {
             ([0.11, 0.13, 0.18, 0.0], [0.07, 0.09, 0.13, elapsed])
         } else if amb[2] > amb[0] + 0.06 {
             ([0.15, 0.13, 0.34, 0.015], [0.04, 0.05, 0.15, elapsed])
@@ -1953,6 +2061,24 @@ impl WgpuSceneRenderer {
         } else {
             ([0.52, 0.72, 0.88, 0.010], [0.14, 0.34, 0.64, elapsed])
         };
+        fog_params[3] *= overlay.post_process.fog_scale.clamp(0.0, 3.0);
+
+        let pp = overlay.post_process;
+        let ssao_eff = if overlay.graphics_quality == GraphicsQuality::LowMobile {
+            0.0
+        } else {
+            pp.ssao_strength
+        };
+        let post_gpu = PostParamsGpu {
+            tone: [
+                pp.exposure,
+                if effective_bloom { pp.bloom_intensity } else { 0.0 },
+                ssao_eff,
+                pp.saturation,
+            ],
+            fx: [pp.vignette, pp.contrast, 0.0, 0.0],
+        };
+        queue.write_buffer(&self.post_params_buffer, 0, bytemuck::bytes_of(&post_gpu));
 
         let frame_uniforms = FrameUniforms {
             view_proj: view_proj.to_cols_array_2d(),
@@ -2196,7 +2322,7 @@ impl WgpuSceneRenderer {
             }
         }
         if let Some(pos) = selected_pos {
-            push_axis_gizmo(&mut line_verts, pos, 2.0, overlay.active_gizmo_axis);
+            push_axis_gizmo(&mut line_verts, pos, 2.0, overlay.active_gizmo_axis, overlay.gizmo_visual_mode);
         }
         if overlay.show_colliders {
             push_collider_wireframes(&mut line_verts, world);
@@ -2576,25 +2702,109 @@ fn push_grid_lines(out: &mut Vec<LineVertex>, mode: SceneMode) {
     }
 }
 
-fn push_axis_gizmo(out: &mut Vec<LineVertex>, origin: Vec3, len: f32, active: GizmoAxis) {
+fn push_axis_gizmo(
+    out: &mut Vec<LineVertex>,
+    origin: Vec3,
+    len: f32,
+    active: GizmoAxis,
+    mode: GizmoVisualMode,
+) {
     let yellow = [1.0, 0.95, 0.25, 1.0];
-    let col_x = if active == GizmoAxis::X { yellow } else { [1.0, 0.24, 0.24, 1.0] };
-    let col_y = if active == GizmoAxis::Y { yellow } else { [0.24, 1.0, 0.36, 1.0] };
-    let col_z = if active == GizmoAxis::Z { yellow } else { [0.28, 0.62, 1.0, 1.0] };
+    let col_x = if active == GizmoAxis::X { yellow } else { [0.98, 0.24, 0.26, 1.0] };
+    let col_y = if active == GizmoAxis::Y { yellow } else { [0.22, 0.94, 0.38, 1.0] };
+    let col_z = if active == GizmoAxis::Z { yellow } else { [0.26, 0.60, 1.0, 1.0] };
 
-    // Draw thick-feel dual offset lines + arrowhead chevrons for crisp draggable gizmo handles
-    for off in [Vec3::ZERO, Vec3::splat(0.015)] {
-        push_line(out, origin + off, origin + off + Vec3::X * len, col_x);
-        push_line(out, origin + off, origin + off + Vec3::Y * len, col_y);
-        push_line(out, origin + off, origin + off + Vec3::Z * len, col_z);
+    match mode {
+        GizmoVisualMode::Translate => {
+            for off in [Vec3::ZERO, Vec3::splat(0.016)] {
+                push_line(out, origin + off, origin + off + Vec3::X * len, col_x);
+                push_line(out, origin + off, origin + off + Vec3::Y * len, col_y);
+                push_line(out, origin + off, origin + off + Vec3::Z * len, col_z);
+            }
+            let tip = 0.24;
+            push_line(out, origin + Vec3::X * len, origin + Vec3::new(len - tip, tip * 0.6, 0.0), col_x);
+            push_line(out, origin + Vec3::X * len, origin + Vec3::new(len - tip, -tip * 0.6, 0.0), col_x);
+            push_line(out, origin + Vec3::X * len, origin + Vec3::new(len - tip, 0.0, tip * 0.6), col_x);
+            push_line(out, origin + Vec3::X * len, origin + Vec3::new(len - tip, 0.0, -tip * 0.6), col_x);
+
+            push_line(out, origin + Vec3::Y * len, origin + Vec3::new(tip * 0.6, len - tip, 0.0), col_y);
+            push_line(out, origin + Vec3::Y * len, origin + Vec3::new(-tip * 0.6, len - tip, 0.0), col_y);
+            push_line(out, origin + Vec3::Y * len, origin + Vec3::new(0.0, len - tip, tip * 0.6), col_y);
+            push_line(out, origin + Vec3::Y * len, origin + Vec3::new(0.0, len - tip, -tip * 0.6), col_y);
+
+            push_line(out, origin + Vec3::Z * len, origin + Vec3::new(0.0, tip * 0.6, len - tip), col_z);
+            push_line(out, origin + Vec3::Z * len, origin + Vec3::new(0.0, -tip * 0.6, len - tip), col_z);
+            push_line(out, origin + Vec3::Z * len, origin + Vec3::new(tip * 0.6, 0.0, len - tip), col_z);
+            push_line(out, origin + Vec3::Z * len, origin + Vec3::new(-tip * 0.6, 0.0, len - tip), col_z);
+
+            // Unreal/Unity corner plane handles (XY, XZ, YZ)
+            let p = len * 0.24;
+            push_line(out, origin + Vec3::new(p, 0.0, 0.0), origin + Vec3::new(p, p, 0.0), [0.95, 0.90, 0.25, 0.72]);
+            push_line(out, origin + Vec3::new(0.0, p, 0.0), origin + Vec3::new(p, p, 0.0), [0.95, 0.90, 0.25, 0.72]);
+            push_line(out, origin + Vec3::new(p, 0.0, 0.0), origin + Vec3::new(p, 0.0, p), [0.35, 0.92, 0.92, 0.72]);
+            push_line(out, origin + Vec3::new(0.0, 0.0, p), origin + Vec3::new(p, 0.0, p), [0.35, 0.92, 0.92, 0.72]);
+        }
+        GizmoVisualMode::Rotate => {
+            // 3 crisp RGB 3D rotation rings (Unity / Unreal Engine style)
+            let r = len * 0.85;
+            let segs = 36;
+            for i in 0..segs {
+                let a0 = (i as f32 / segs as f32) * std::f32::consts::TAU;
+                let a1 = ((i + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+                // X-axis ring (YZ plane)
+                push_line(
+                    out,
+                    origin + Vec3::new(0.0, a0.cos() * r, a0.sin() * r),
+                    origin + Vec3::new(0.0, a1.cos() * r, a1.sin() * r),
+                    col_x,
+                );
+                // Y-axis ring (XZ plane)
+                push_line(
+                    out,
+                    origin + Vec3::new(a0.cos() * r, 0.0, a0.sin() * r),
+                    origin + Vec3::new(a1.cos() * r, 0.0, a1.sin() * r),
+                    col_y,
+                );
+                // Z-axis ring (XY plane)
+                push_line(
+                    out,
+                    origin + Vec3::new(a0.cos() * r, a0.sin() * r, 0.0),
+                    origin + Vec3::new(a1.cos() * r, a1.sin() * r, 0.0),
+                    col_z,
+                );
+            }
+        }
+        GizmoVisualMode::Scale => {
+            // 3 axes ending in 3D wireframe cubes (Unity / Unreal Engine style)
+            for off in [Vec3::ZERO, Vec3::splat(0.016)] {
+                push_line(out, origin + off, origin + off + Vec3::X * len, col_x);
+                push_line(out, origin + off, origin + off + Vec3::Y * len, col_y);
+                push_line(out, origin + off, origin + off + Vec3::Z * len, col_z);
+            }
+            let draw_tip_cube = |out: &mut Vec<LineVertex>, c: Vec3, h: f32, col: [f32; 4]| {
+                let pts = [
+                    c + Vec3::new(-h, -h, -h),
+                    c + Vec3::new(h, -h, -h),
+                    c + Vec3::new(h, h, -h),
+                    c + Vec3::new(-h, h, -h),
+                    c + Vec3::new(-h, -h, h),
+                    c + Vec3::new(h, -h, h),
+                    c + Vec3::new(h, h, h),
+                    c + Vec3::new(-h, h, h),
+                ];
+                for (a, b) in [
+                    (0, 1), (1, 2), (2, 3), (3, 0),
+                    (4, 5), (5, 6), (6, 7), (7, 4),
+                    (0, 4), (1, 5), (2, 6), (3, 7),
+                ] {
+                    push_line(out, pts[a], pts[b], col);
+                }
+            };
+            draw_tip_cube(out, origin + Vec3::X * len, 0.13, col_x);
+            draw_tip_cube(out, origin + Vec3::Y * len, 0.13, col_y);
+            draw_tip_cube(out, origin + Vec3::Z * len, 0.13, col_z);
+        }
     }
-    let tip = 0.22;
-    push_line(out, origin + Vec3::X * len, origin + Vec3::new(len - tip, tip * 0.6, 0.0), col_x);
-    push_line(out, origin + Vec3::X * len, origin + Vec3::new(len - tip, -tip * 0.6, 0.0), col_x);
-    push_line(out, origin + Vec3::Y * len, origin + Vec3::new(tip * 0.6, len - tip, 0.0), col_y);
-    push_line(out, origin + Vec3::Y * len, origin + Vec3::new(-tip * 0.6, len - tip, 0.0), col_y);
-    push_line(out, origin + Vec3::Z * len, origin + Vec3::new(0.0, tip * 0.6, len - tip), col_z);
-    push_line(out, origin + Vec3::Z * len, origin + Vec3::new(0.0, -tip * 0.6, len - tip), col_z);
 }
 
 /// Draws a glowing Sims-style ground placement footprint ring & forward facing arrow under

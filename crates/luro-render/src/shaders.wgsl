@@ -721,6 +721,13 @@ fn fs_depth_resolve(in: PostOut) -> @builtin(frag_depth) f32 {
 // PASS 2 & 3: HDR Post-Processing (Bloom + Rotated SSAO + FXAA + ACES Filmic)
 // ============================================================================
 
+struct PostParams {
+    // x = exposure, y = bloom_intensity, z = ssao_strength, w = saturation
+    tone: vec4<f32>,
+    // x = vignette_strength, y = contrast, z = unused, w = unused
+    fx: vec4<f32>,
+};
+
 @group(0) @binding(0)
 var post_tex_a: texture_2d<f32>;
 
@@ -732,6 +739,9 @@ var post_sampler: sampler;
 
 @group(0) @binding(3)
 var post_depth: texture_depth_2d;
+
+@group(0) @binding(4)
+var<uniform> post_params: PostParams;
 
 struct PostOut {
     @builtin(position) clip_position: vec4<f32>,
@@ -876,19 +886,24 @@ fn sample_fxaa_hdr(uv: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
-    let ssao = compute_ssao(in.uv, in.clip_position.xy);
+    let ssao_raw = compute_ssao(in.uv, in.clip_position.xy);
+    let ssao = mix(1.0, ssao_raw, clamp(post_params.tone.z, 0.0, 1.5));
     let scene = sample_fxaa_hdr(in.uv) * ssao;
     let bloom = textureSample(post_tex_b, post_sampler, in.uv).rgb;
-    var hdr = scene + bloom * 0.52;
+    var hdr = scene + bloom * max(post_params.tone.y, 0.0);
 
-    hdr = hdr * 1.05;
+    // Live Exposure + ACES Filmic Tone Mapping
+    hdr = hdr * max(post_params.tone.x, 0.1);
     hdr = (hdr * (2.51 * hdr + 0.03)) / (hdr * (2.43 * hdr + 0.59) + 0.14);
     hdr = clamp(hdr, vec3<f32>(0.0), vec3<f32>(1.0));
 
+    // Live Color Grading: Contrast + Saturation + Cinematic Vignette
+    let contrast = clamp(post_params.fx.y, 0.6, 1.6);
+    hdr = clamp((hdr - vec3<f32>(0.5)) * contrast + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
     let luma = dot(hdr, vec3<f32>(0.2126, 0.7152, 0.0722));
-    hdr = clamp(mix(vec3<f32>(luma), hdr, 1.07), vec3<f32>(0.0), vec3<f32>(1.0));
+    hdr = clamp(mix(vec3<f32>(luma), hdr, clamp(post_params.tone.w, 0.0, 2.0)), vec3<f32>(0.0), vec3<f32>(1.0));
 
     let centered = in.uv - vec2<f32>(0.5);
-    let vig = 1.0 - dot(centered, centered) * 0.24;
+    let vig = 1.0 - dot(centered, centered) * clamp(post_params.fx.x, 0.0, 1.2);
     return vec4<f32>(hdr * vig, 1.0);
 }

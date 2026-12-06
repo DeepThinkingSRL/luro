@@ -31,8 +31,9 @@ use luro_input::{InputMap, InputSource, InputState};
 use luro_physics::PhysicsWorld;
 use luro_render::{
     validate_wgsl_with_naga, CameraViewPreset, EditableTerrain, FrameStats, GizmoAxis,
-    GraphicsQuality, HdriPreset, RenderDebugMode, RenderOverlayOptions, ShaderGraph,
-    ShaderNodeKind, SkinnedAsset, TerrainBrush, ViewportCamera, WgpuSceneRenderer,
+    GizmoVisualMode, GraphicsQuality, HdriPreset, PostProcessSettings, RenderDebugMode,
+    RenderOverlayOptions, ShaderGraph, ShaderNodeKind, SkinnedAsset, TerrainBrush, ViewportCamera,
+    WgpuSceneRenderer,
 };
 use luro_runtime::{cook_and_export, CookReport, ExportTarget, LuroRuntime};
 use luro_scripting::{SandboxPolicy, ScriptHost};
@@ -187,11 +188,11 @@ fn default_dock_state() -> DockState<EditorTab> {
             EditorTab::AiSettings,
         ],
     );
-    let [_left, center_right] = surface.split_left(_center, 0.15, vec![EditorTab::Hierarchy]);
-    // Give the right side panel a generous ~29% of window width (~440px at 1520px) so AI Copilot & Inspector breathe cleanly
+    let [_left, center_right] = surface.split_left(_center, 0.14, vec![EditorTab::Hierarchy]);
+    // Generous ~37% total window width (~560px at 1520px) for AI Copilot & Inspector right out of the box
     let [_vp, _right] = surface.split_right(
         center_right,
-        0.66,
+        0.57,
         vec![EditorTab::AiCopilot, EditorTab::Inspector],
     );
     state
@@ -200,10 +201,10 @@ fn default_dock_state() -> DockState<EditorTab> {
 fn ai_studio_dock_state() -> DockState<EditorTab> {
     let mut state = DockState::new(vec![EditorTab::Viewport]);
     let surface = state.main_surface_mut();
-    // Wide 40% (~610px) dedicated AI Copilot workspace on the right with spacious 3D Viewport on the left
+    // Wide 46% (~700px) dedicated AI Copilot & Inspector workspace on the right
     let [left_col, _ai_side] = surface.split_right(
         NodeIndex::root(),
-        0.60,
+        0.54,
         vec![
             EditorTab::AiCopilot,
             EditorTab::Inspector,
@@ -233,7 +234,7 @@ fn shader_studio_dock_state() -> DockState<EditorTab> {
         0.54,
         vec![EditorTab::ShaderGraph, EditorTab::MultimodalAi, EditorTab::Animator],
     );
-    let [_vp, _right] = surface.split_right(_top, 0.68, vec![EditorTab::Inspector, EditorTab::AiCopilot]);
+    let [_vp, _right] = surface.split_right(_top, 0.62, vec![EditorTab::Inspector, EditorTab::AiCopilot]);
     state
 }
 
@@ -285,6 +286,7 @@ struct LuroEditorApp {
     enable_particles: bool,
     msaa_4x: bool,
     graphics_quality: GraphicsQuality,
+    post_process: PostProcessSettings,
     hdri_preset: HdriPreset,
     pending_hdri_preset: Option<HdriPreset>,
     pending_hdri_file: Option<PathBuf>,
@@ -314,6 +316,11 @@ struct LuroEditorApp {
     foliage_stroke_before: Option<SceneDocument>,
     foliage_paint_seed: u64,
     hover_terrain_hit: Option<Vec3>,
+    // 2D Tilemap Paint Tool (active in SceneMode::D2)
+    tilemap_mode: bool,
+    tilemap_brush: usize,
+    tilemap_stroke_before: Option<SceneDocument>,
+    console_filter: usize,
 
     // Collapsible Hierarchy Tree & Reparenting state
     collapsed_entities: HashSet<uuid::Uuid>,
@@ -615,6 +622,7 @@ impl LuroEditorApp {
             enable_particles: true,
             msaa_4x: false,
             graphics_quality: GraphicsQuality::HighDesktop,
+            post_process: PostProcessSettings::default(),
             hdri_preset: HdriPreset::ProceduralSky,
             pending_hdri_preset: None,
             pending_hdri_file: None,
@@ -640,6 +648,10 @@ impl LuroEditorApp {
             foliage_stroke_before: None,
             foliage_paint_seed: 1337,
             hover_terrain_hit: None,
+            tilemap_mode: false,
+            tilemap_brush: 0,
+            tilemap_stroke_before: None,
+            console_filter: 0,
             collapsed_entities: HashSet::new(),
             collapsed_categories: HashSet::new(),
             hierarchy_group_by_category: true,
@@ -1821,8 +1833,85 @@ impl LuroEditorApp {
                             self.foliage_mode = false;
                         }
                     });
+                } else if self.tilemap_mode && self.world.mode == SceneMode::D2 {
+                    ui.add_space(3.0);
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.strong(egui::RichText::new("Tilemap 2D (Grid 1x1):").color(egui::Color32::from_rgb(56, 189, 248)));
+                        ui.selectable_value(&mut self.tilemap_brush, 0, "Bloque Solido");
+                        ui.selectable_value(&mut self.tilemap_brush, 1, "Plataforma Cesped");
+                        ui.selectable_value(&mut self.tilemap_brush, 2, "Moneda");
+                        ui.selectable_value(&mut self.tilemap_brush, 3, "Enemigo");
+                        ui.label(egui::RichText::new("Clic Izq: Pintar | Shift+Clic: Borrar").size(11.0).color(egui::Color32::from_rgb(148, 163, 184)));
+                        if ui.small_button("Salir").clicked() {
+                            self.tilemap_mode = false;
+                        }
+                    });
                 }
             });
+    }
+
+    fn paint_tile_2d_at(&mut self, world_x: f32, world_y: f32, erase: bool) {
+        let gx = world_x.round();
+        let gy = world_y.round();
+
+        // Find existing tile at this grid cell (excluding Player)
+        let mut existing: Option<uuid::Uuid> = None;
+        for (entity, (stable, t)) in self.world.ecs.query::<(&luro_core::StableId, &Transform3D)>().iter() {
+            if let Ok(tag) = self.world.ecs.get::<&Tag>(entity) {
+                if tag.0 == "Player" {
+                    continue;
+                }
+            }
+            if (t.position.x - gx).abs() < 0.45 && (t.position.y - gy).abs() < 0.45 {
+                existing = Some(stable.0);
+                break;
+            }
+        }
+
+        if erase {
+            if let Some(id) = existing {
+                self.world.despawn_by_uuid(id);
+                self.world.propagate_transforms();
+            }
+            return;
+        }
+        if existing.is_some() {
+            return;
+        }
+
+        let (name, color, scale, is_solid, tag, script) = match self.tilemap_brush {
+            0 => ("TileStone", [0.42, 0.48, 0.58, 1.0], Vec3::new(1.0, 1.0, 1.0), true, None, None),
+            1 => ("TileGrass", [0.24, 0.72, 0.36, 1.0], Vec3::new(1.0, 0.45, 1.0), true, None, None),
+            2 => ("TileCoin", [1.0, 0.85, 0.20, 1.0], Vec3::new(0.55, 0.55, 1.0), false, Some("Collectible"), Some("luro.gameplay.collectible")),
+            _ => ("TileEnemy", [0.95, 0.28, 0.35, 1.0], Vec3::new(0.85, 0.85, 1.0), false, Some("Enemy"), Some("luro.ai.patrol_enemy")),
+        };
+
+        let mut bp = EntityBlueprint::new(format!("{name}_{}_{}", gx as i32, gy as i32));
+        bp.tag = tag.map(ToString::to_string);
+        bp.transform.position = Vec3::new(gx, gy, 0.05);
+        bp.transform.scale = scale;
+        bp.sprite = Some(SpriteComponent {
+            texture_path: String::new(),
+            color,
+            sorting_layer: 1,
+            flip_x: false,
+            flip_y: false,
+        });
+        if is_solid {
+            bp.rigid_body = Some(RigidBodyKind::Static);
+            bp.collider = Some(ColliderShape::Box {
+                half_extents: [scale.x * 0.5, scale.y * 0.5, 0.5],
+            });
+        }
+        if let Some(s_uri) = script {
+            bp.scripts.push(ScriptAttachment {
+                script_uri: s_uri.into(),
+                params: BTreeMap::from([("points".into(), "25".into()), ("patrol_radius".into(), "2.0".into())]),
+            });
+        }
+        self.world.spawn_blueprint(&bp);
+        self.world.propagate_transforms();
     }
 
     fn ensure_asset_thumbnail(
@@ -1999,12 +2088,17 @@ impl LuroEditorApp {
                     enable_particles: self.enable_particles,
                     debug_mode: self.debug_mode,
                     active_gizmo_axis: self.active_gizmo_axis,
-                    selected_entity: if self.session.play_state == EditorPlayState::Editing && !self.sculpt_mode && !self.foliage_mode {
+                    gizmo_visual_mode: match self.session.gizmo_mode {
+                        GizmoMode::Translate => GizmoVisualMode::Translate,
+                        GizmoMode::Rotate => GizmoVisualMode::Rotate,
+                        GizmoMode::Scale => GizmoVisualMode::Scale,
+                    },
+                    selected_entity: if self.session.play_state == EditorPlayState::Editing && !self.sculpt_mode && !self.foliage_mode && !self.tilemap_mode {
                         self.session.selected_entity
                     } else {
                         None
                     },
-                    multi_selected: if self.session.play_state == EditorPlayState::Editing && !self.sculpt_mode && !self.foliage_mode {
+                    multi_selected: if self.session.play_state == EditorPlayState::Editing && !self.sculpt_mode && !self.foliage_mode && !self.tilemap_mode {
                         self.session.all_selected()
                     } else {
                         Vec::new()
@@ -2013,6 +2107,7 @@ impl LuroEditorApp {
                     brush_ring,
                     msaa_4x: self.msaa_4x,
                     graphics_quality: self.graphics_quality,
+                    post_process: self.post_process,
                     clear_color: [0.08, 0.10, 0.15, 1.0],
                 },
             );
@@ -2130,7 +2225,34 @@ impl LuroEditorApp {
                                     before,
                                     after,
                                 });
-                                self.toast(format!("🌲 Follaje pintado (+{added} props · Ctrl+Z disponible)"));
+                                self.toast(format!("Follaje pintado (+{added} props | Ctrl+Z disponible)"));
+                            }
+                        }
+                    }
+                } else if self.tilemap_mode && self.world.mode == SceneMode::D2 {
+                    if !pointer_in_hud && (response.drag_started_by(egui::PointerButton::Primary) || response.clicked_by(egui::PointerButton::Primary)) {
+                        if self.tilemap_stroke_before.is_none() {
+                            self.tilemap_stroke_before = Some(self.world.to_scene_document());
+                        }
+                    }
+                    if !pointer_in_hud && (response.dragged_by(egui::PointerButton::Primary) || response.clicked_by(egui::PointerButton::Primary)) {
+                        if let Some(pos) = response.interact_pointer_pos() {
+                            let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
+                            let ny = (pos.y - rect.min.y) / rect.height().max(1.0);
+                            let (ro, _) = self.camera.screen_to_ray(nx, ny, SceneMode::D2);
+                            let erase = ui.input(|i| i.modifiers.shift);
+                            self.paint_tile_2d_at(ro.x, ro.y, erase);
+                        }
+                    }
+                    if response.drag_stopped_by(egui::PointerButton::Primary) || response.clicked_by(egui::PointerButton::Primary) {
+                        if let Some(before) = self.tilemap_stroke_before.take() {
+                            let after = self.world.to_scene_document();
+                            if after.entities.len() != before.entities.len() {
+                                self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+                                    label: "Tilemap 2D Paint".into(),
+                                    before,
+                                    after,
+                                });
                             }
                         }
                     }
@@ -2608,6 +2730,29 @@ impl LuroEditorApp {
                             ui.selectable_value(&mut self.graphics_quality, GraphicsQuality::Medium, "Med");
                             ui.selectable_value(&mut self.graphics_quality, GraphicsQuality::LowMobile, "Mobile");
                         });
+                        ui.separator();
+                        ui.label(egui::RichText::new("POST-PROCESADO & COLOR GRADING").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
+                        ui.horizontal(|ui| {
+                            if ui.small_button("UE5 Cine").clicked() {
+                                self.post_process = PostProcessSettings::cinematic_ue5();
+                            }
+                            if ui.small_button("Fantasia").clicked() {
+                                self.post_process = PostProcessSettings::vibrant_fantasy();
+                            }
+                            if ui.small_button("Noir").clicked() {
+                                self.post_process = PostProcessSettings::noir_moody();
+                            }
+                            if ui.small_button("Neon").clicked() {
+                                self.post_process = PostProcessSettings::cyber_neon();
+                            }
+                        });
+                        ui.add(egui::Slider::new(&mut self.post_process.exposure, 0.4..=2.2).text("Exposición"));
+                        ui.add(egui::Slider::new(&mut self.post_process.bloom_intensity, 0.0..=1.8).text("Bloom"));
+                        ui.add(egui::Slider::new(&mut self.post_process.ssao_strength, 0.0..=1.5).text("SSAO"));
+                        ui.add(egui::Slider::new(&mut self.post_process.saturation, 0.0..=1.8).text("Saturación"));
+                        ui.add(egui::Slider::new(&mut self.post_process.contrast, 0.7..=1.5).text("Contraste"));
+                        ui.add(egui::Slider::new(&mut self.post_process.vignette, 0.0..=0.9).text("Viñeta"));
+                        ui.add(egui::Slider::new(&mut self.post_process.fog_scale, 0.0..=2.5).text("Niebla"));
                     });
                 });
 
@@ -2637,29 +2782,42 @@ impl LuroEditorApp {
                         self.sims_grid_snap = !self.sims_grid_snap;
                     }
 
-                    let foliage_btn = egui::Button::new(egui::RichText::new("Follaje").size(10.5).color(egui::Color32::WHITE))
-                        .fill(if self.foliage_mode {
-                            egui::Color32::from_rgb(16, 145, 92)
-                        } else {
-                            egui::Color32::from_rgb(26, 32, 44)
-                        });
-                    if ui.add(foliage_btn).on_hover_text("Brocha de Follaje 3D (pinta árboles, rocas y cristales)").clicked() {
-                        self.foliage_mode = !self.foliage_mode;
-                        if self.foliage_mode {
-                            self.sculpt_mode = false;
+                    if self.world.mode == SceneMode::D2 {
+                        let tile_btn = egui::Button::new(egui::RichText::new("Tilemap").size(10.5).color(egui::Color32::WHITE))
+                            .fill(if self.tilemap_mode {
+                                egui::Color32::from_rgb(14, 132, 196)
+                            } else {
+                                egui::Color32::from_rgb(26, 32, 44)
+                            });
+                        if ui.add(tile_btn).on_hover_text("Pintar/Borrar tiles 2D en cuadrícula 1x1").clicked() {
+                            self.tilemap_mode = !self.tilemap_mode;
+                            self.show_grid = self.tilemap_mode || self.show_grid;
                         }
-                    }
+                    } else {
+                        let foliage_btn = egui::Button::new(egui::RichText::new("Follaje").size(10.5).color(egui::Color32::WHITE))
+                            .fill(if self.foliage_mode {
+                                egui::Color32::from_rgb(16, 145, 92)
+                            } else {
+                                egui::Color32::from_rgb(26, 32, 44)
+                            });
+                        if ui.add(foliage_btn).on_hover_text("Brocha de Follaje 3D (pinta árboles, rocas y cristales)").clicked() {
+                            self.foliage_mode = !self.foliage_mode;
+                            if self.foliage_mode {
+                                self.sculpt_mode = false;
+                            }
+                        }
 
-                    let sculpt_btn = egui::Button::new(egui::RichText::new("Terreno").size(10.5).color(egui::Color32::WHITE))
-                        .fill(if self.sculpt_mode {
-                            egui::Color32::from_rgb(180, 100, 22)
-                        } else {
-                            egui::Color32::from_rgb(26, 32, 44)
-                        });
-                    if ui.add(sculpt_btn).on_hover_text("Esculpir Terreno 3D").clicked() {
-                        self.sculpt_mode = !self.sculpt_mode;
-                        if self.sculpt_mode {
-                            self.foliage_mode = false;
+                        let sculpt_btn = egui::Button::new(egui::RichText::new("Terreno").size(10.5).color(egui::Color32::WHITE))
+                            .fill(if self.sculpt_mode {
+                                egui::Color32::from_rgb(180, 100, 22)
+                            } else {
+                                egui::Color32::from_rgb(26, 32, 44)
+                            });
+                        if ui.add(sculpt_btn).on_hover_text("Esculpir Terreno 3D").clicked() {
+                            self.sculpt_mode = !self.sculpt_mode;
+                            if self.sculpt_mode {
+                                self.foliage_mode = false;
+                            }
                         }
                     }
 
@@ -3081,6 +3239,30 @@ impl LuroEditorApp {
                 if resp.drag_started() {
                     self.dragging_hierarchy_entity = Some(uuid);
                 }
+                resp.context_menu(|ui| {
+                    self.session.select_single(Some(uuid));
+                    if ui.button("Enfocar Cámara (F)").clicked() {
+                        self.focus_selected_entity();
+                        ui.close_menu();
+                    }
+                    if ui.button("Duplicar (Ctrl+D)").clicked() {
+                        self.duplicate_selected();
+                        ui.close_menu();
+                    }
+                    if ui.button("Guardar como Prefab (.lprefab)").clicked() {
+                        self.save_selected_as_prefab();
+                        ui.close_menu();
+                    }
+                    if ui.button("Mover a Raíz").clicked() {
+                        *pending_reparent = Some((uuid, None));
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Eliminar (Del)").clicked() {
+                        self.delete_selected_entities();
+                        ui.close_menu();
+                    }
+                });
                 resp
             })
             .inner;
@@ -3131,9 +3313,46 @@ impl LuroEditorApp {
         }
 
         ui.horizontal(|ui| {
+            ui.menu_button("+ Crear", |ui| {
+                if ui.button("Entidad Vacía").clicked() {
+                    let before = self.world.to_scene_document();
+                    let bp = EntityBlueprint::new(format!("Entity_{}", self.world.entity_count() + 1));
+                    self.world.spawn_blueprint(&bp);
+                    self.world.propagate_transforms();
+                    let after = self.world.to_scene_document();
+                    self.session.select_single(Some(bp.uuid));
+                    self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+                        label: "Create Empty Entity".into(),
+                        before,
+                        after,
+                    });
+                    ui.close_menu();
+                }
+                ui.separator();
+                for &(lbl, name, uri, y, dyn_rb, tag) in &[
+                    ("Cubo 3D", "Cube", "builtin://cube", 0.5, false, None),
+                    ("Esfera 3D", "Sphere", "builtin://sphere", 0.5, false, None),
+                    ("Luz Puntual", "PointLight", "point_light", 2.8, false, None),
+                    ("Casa", "Cottage", "builtin://house", 0.0, false, None),
+                    ("Torre", "WatchTower", "builtin://tower", 0.0, false, None),
+                    ("Árbol Pino", "PineTree", "builtin://pine_tree", 0.0, false, None),
+                    ("Cristal", "Crystal", "builtin://crystal", 0.45, false, Some("Collectible")),
+                    ("Centinela", "Sentinel", "builtin://sentinel", 1.25, false, Some("Enemy")),
+                ] {
+                    if ui.button(lbl).clicked() {
+                        let col = if uri == "point_light" {
+                            [1.0, 0.80, 0.35, 1.0]
+                        } else {
+                            [1.0, 1.0, 1.0, 1.0]
+                        };
+                        self.spawn_asset(name, uri, col, y, dyn_rb, tag);
+                        ui.close_menu();
+                    }
+                }
+            });
             ui.label(
-                egui::RichText::new(format!("{:?} | {} obj", self.world.mode, self.world.entity_count()))
-                    .size(11.5)
+                egui::RichText::new(format!("{:?} | {}", self.world.mode, self.world.entity_count()))
+                    .size(11.0)
                     .color(egui::Color32::from_rgb(56, 189, 248)),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3780,9 +3999,153 @@ impl LuroEditorApp {
                 });
             }
 
+            // --- Physics & Collider Component Card ---
+            let has_rb = self.world.ecs.get::<&RigidBodyKind>(entity).is_ok();
+            let has_col = self.world.ecs.get::<&ColliderShape>(entity).is_ok();
+            if has_rb || has_col {
+                ui.add_space(6.0);
+                card_frame.show(ui, |ui| {
+                    egui::CollapsingHeader::new(egui::RichText::new("Física & Colisionador (Rapier)").strong()).default_open(true).show(ui, |ui| {
+                        if let Ok(mut rb) = self.world.ecs.get::<&mut RigidBodyKind>(entity) {
+                            ui.horizontal(|ui| {
+                                ui.label("Cuerpo:");
+                                ui.selectable_value(&mut *rb, RigidBodyKind::Static, "Estático");
+                                ui.selectable_value(&mut *rb, RigidBodyKind::Dynamic, "Dinámico");
+                                ui.selectable_value(&mut *rb, RigidBodyKind::Kinematic, "Cinemático");
+                            });
+                        }
+                        if let Ok(mut col) = self.world.ecs.get::<&mut ColliderShape>(entity) {
+                            match &mut *col {
+                                ColliderShape::Box { half_extents } => {
+                                    ui.horizontal(|ui| {
+                                        ui.label("Box:");
+                                        ui.add(egui::DragValue::new(&mut half_extents[0]).speed(0.05).range(0.05..=50.0).prefix("X:"));
+                                        ui.add(egui::DragValue::new(&mut half_extents[1]).speed(0.05).range(0.05..=50.0).prefix("Y:"));
+                                        ui.add(egui::DragValue::new(&mut half_extents[2]).speed(0.05).range(0.05..=50.0).prefix("Z:"));
+                                    });
+                                }
+                                ColliderShape::Sphere { radius } => {
+                                    ui.add(egui::Slider::new(radius, 0.1..=20.0).text("Radio Esfera"));
+                                }
+                                ColliderShape::Capsule { half_height, radius } => {
+                                    ui.add(egui::Slider::new(half_height, 0.1..=5.0).text("Altura Cápsula"));
+                                    ui.add(egui::Slider::new(radius, 0.1..=3.0).text("Radio Cápsula"));
+                                }
+                            }
+                        }
+                    });
+                });
+            }
+
+            // --- Unity / Unreal Engine "+ Add Component" Menu ---
             ui.add_space(8.0);
-            if ui.add(egui::Button::new("Promover al Luro Vault").min_size(egui::vec2(ui.available_width(), 26.0))).clicked() {
-                self.promote_selected_to_vault();
+            let mut add_action: Option<u8> = None;
+            ui.horizontal(|ui| {
+                ui.menu_button("+ Añadir Componente", |ui| {
+                    if self.world.ecs.get::<&MeshComponent>(entity).is_err() && ui.button("Mesh 3D (PBR)").clicked() {
+                        add_action = Some(1);
+                        ui.close_menu();
+                    }
+                    if self.world.ecs.get::<&LightComponent>(entity).is_err() && ui.button("Luz Puntual").clicked() {
+                        add_action = Some(2);
+                        ui.close_menu();
+                    }
+                    if !has_rb && ui.button("Física Estática (Collider Box)").clicked() {
+                        add_action = Some(3);
+                        ui.close_menu();
+                    }
+                    if !has_rb && ui.button("Física Dinámica (Gravedad + Box)").clicked() {
+                        add_action = Some(4);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Script: Controlador 3D (WASD)").clicked() {
+                        add_action = Some(10);
+                        ui.close_menu();
+                    }
+                    if ui.button("Script: Enemigo Patrulla A*").clicked() {
+                        add_action = Some(11);
+                        ui.close_menu();
+                    }
+                    if ui.button("Script: Coleccionable (+25 pts)").clicked() {
+                        add_action = Some(12);
+                        ui.close_menu();
+                    }
+                    ui.separator();
+                    if ui.button("Tag: Player").clicked() {
+                        add_action = Some(20);
+                        ui.close_menu();
+                    }
+                    if ui.button("Tag: Enemy").clicked() {
+                        add_action = Some(21);
+                        ui.close_menu();
+                    }
+                    if ui.button("Tag: Collectible").clicked() {
+                        add_action = Some(22);
+                        ui.close_menu();
+                    }
+                });
+                if ui.button("Promover al Vault").clicked() {
+                    self.promote_selected_to_vault();
+                }
+            });
+
+            if let Some(act) = add_action {
+                let before = self.world.to_scene_document();
+                match act {
+                    1 => {
+                        let _ = self.world.ecs.insert_one(entity, MeshComponent::primitive("builtin://cube", [0.82, 0.86, 0.92, 1.0]));
+                    }
+                    2 => {
+                        let _ = self.world.ecs.insert_one(
+                            entity,
+                            LightComponent {
+                                kind: LightKind::Point,
+                                color: [1.0, 0.85, 0.55],
+                                intensity: 3.0,
+                                shadows: false,
+                            },
+                        );
+                    }
+                    3 => {
+                        let _ = self.world.ecs.insert(
+                            entity,
+                            (
+                                RigidBodyKind::Static,
+                                ColliderShape::Box { half_extents: [0.5, 0.5, 0.5] },
+                            ),
+                        );
+                    }
+                    4 => {
+                        let _ = self.world.ecs.insert(
+                            entity,
+                            (
+                                RigidBodyKind::Dynamic,
+                                ColliderShape::Box { half_extents: [0.5, 0.5, 0.5] },
+                            ),
+                        );
+                    }
+                    10 => self.attach_script_to_selected("luro.movement.tps_3d"),
+                    11 => self.attach_script_to_selected("luro.ai.patrol_enemy"),
+                    12 => self.attach_script_to_selected("luro.gameplay.collectible"),
+                    20 => {
+                        let _ = self.world.ecs.insert_one(entity, Tag("Player".into()));
+                    }
+                    21 => {
+                        let _ = self.world.ecs.insert_one(entity, Tag("Enemy".into()));
+                    }
+                    22 => {
+                        let _ = self.world.ecs.insert_one(entity, Tag("Collectible".into()));
+                    }
+                    _ => {}
+                }
+                let after = self.world.to_scene_document();
+                self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+                    label: "Add Component".into(),
+                    before,
+                    after,
+                });
+                self.toast("Componente añadido a la entidad (Ctrl+Z disponible)");
             }
         });
     }
@@ -4740,23 +5103,37 @@ impl LuroEditorApp {
     }
 
     fn ui_luau_editor(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label("Script:");
-            ui.text_edit_singleline(&mut self.luau_script_name);
-            if ui.button("✅ Validar y Adjuntar").clicked() {
+            ui.add(egui::TextEdit::singleline(&mut self.luau_script_name).desired_width(180.0));
+            if ui.button("Validar y Adjuntar").clicked() {
                 match self.scripts.register_script(&self.luau_script_name, &self.luau_code) {
                     Ok(()) => {
                         let name = self.luau_script_name.clone();
                         self.attach_script_to_selected(&name);
-                        self.luau_status = format!("✅ '{}' válido (--!strict)", name);
+                        self.luau_status = format!("[OK] '{}' válido (--!strict)", name);
                     }
-                    Err(e) => self.luau_status = format!("❌ {e}"),
+                    Err(e) => self.luau_status = format!("[Error] {e}"),
                 }
             }
-            ui.label(&self.luau_status);
+            ui.separator();
+            ui.label(egui::RichText::new("Snippets:").size(11.0).color(egui::Color32::from_rgb(148, 163, 184)));
+            if ui.small_button("Orbiter").clicked() {
+                self.luau_script_name = "scripts/orbiter.luau".into();
+                self.luau_code = "--!strict\n-- Movimiento orbital suave\nfunction on_update(dt: number)\n    move(math.cos(pos_x + dt) * 0.8 * dt, 0.0, math.sin(pos_z + dt) * 0.8 * dt)\nend\n".into();
+            }
+            if ui.small_button("Flotar").clicked() {
+                self.luau_script_name = "scripts/hover_bob.luau".into();
+                self.luau_code = "--!strict\n-- Levitacion vertical sinusoidal\nlocal t = 0.0\nfunction on_update(dt: number)\n    t = t + dt * 2.5\n    move(0.0, math.sin(t) * 0.6 * dt, 0.0)\nend\n".into();
+            }
+            if ui.small_button("Plataforma").clicked() {
+                self.luau_script_name = "scripts/moving_platform.luau".into();
+                self.luau_code = "--!strict\n-- Plataforma movil lateral\nlocal t = 0.0\nfunction on_update(dt: number)\n    t = t + dt\n    move(math.cos(t * 1.4) * 2.2 * dt, 0.0, 0.0)\nend\n".into();
+            }
+            ui.colored_label(egui::Color32::from_rgb(110, 231, 183), &self.luau_status);
         });
         egui::ScrollArea::vertical().show(ui, |ui| {
-            ui.add(egui::TextEdit::multiline(&mut self.luau_code).code_editor().desired_width(f32::INFINITY).desired_rows(5));
+            ui.add(egui::TextEdit::multiline(&mut self.luau_code).code_editor().desired_width(f32::INFINITY).desired_rows(6));
         });
     }
 
@@ -4912,10 +5289,48 @@ impl LuroEditorApp {
         }
     }
 
-    fn ui_console(&self, ui: &mut egui::Ui) {
+    fn ui_console(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.console_filter, 0, "Todo");
+            ui.selectable_value(&mut self.console_filter, 1, "AI");
+            ui.selectable_value(&mut self.console_filter, 2, "Cooker");
+            ui.selectable_value(&mut self.console_filter, 3, "Errores");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Limpiar").clicked() {
+                    self.console_logs.clear();
+                }
+                ui.label(
+                    egui::RichText::new(format!("{} eventos", self.console_logs.len()))
+                        .size(10.5)
+                        .color(egui::Color32::from_rgb(138, 152, 176)),
+                );
+            });
+        });
+        ui.separator();
         egui::ScrollArea::vertical().stick_to_bottom(true).show(ui, |ui| {
             for line in &self.console_logs {
-                ui.label(egui::RichText::new(line).monospace().size(11.5));
+                let low = line.to_lowercase();
+                let show = match self.console_filter {
+                    1 => low.contains("[ai]") || low.contains("ia"),
+                    2 => low.contains("[cooker]") || low.contains("export"),
+                    3 => low.contains("error") || low.contains("warn") || low.contains("panic"),
+                    _ => true,
+                };
+                if !show {
+                    continue;
+                }
+                let col = if low.contains("error") || low.contains("panic") {
+                    egui::Color32::from_rgb(248, 113, 113)
+                } else if low.contains("warn") {
+                    egui::Color32::from_rgb(251, 191, 36)
+                } else if low.contains("[cooker]") {
+                    egui::Color32::from_rgb(110, 231, 183)
+                } else if low.contains("[ai]") {
+                    egui::Color32::from_rgb(125, 211, 252)
+                } else {
+                    egui::Color32::from_rgb(203, 213, 225)
+                };
+                ui.label(egui::RichText::new(line).monospace().size(11.5).color(col));
             }
         });
     }
