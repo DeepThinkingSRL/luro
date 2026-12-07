@@ -1,6 +1,6 @@
 //! Luro Engine Model Context Protocol (MCP) Server (`luro-mcp`).
 //!
-//! Exposes 16 atomic game-creation tools, 4 live engine resources, real GPU offscreen
+//! Exposes 22 atomic game-creation, rules, balance-simulation, and UI tools, 4 live engine resources, real GPU offscreen
 //! PNG screenshots (`luro_render_screenshot`), and automatic Editor Live-Link sync (`127.0.0.1:7799`).
 
 use glam::{EulerRot, Quat, Vec3};
@@ -27,6 +27,7 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub mod rules_ui_tools;
 pub mod sprites2d;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
@@ -175,6 +176,11 @@ impl McpServer {
             "luro_generate_2d_sprite" => self.tool_generate_2d_sprite(args),
             "luro_run_qa_and_smoke" => self.tool_run_qa_and_smoke(args),
             "luro_export_game" => self.tool_export_game(args),
+            "luro_rules_define_card" => rules_ui_tools::tool_rules_define_card(args),
+            "luro_rules_validate_catalog" => rules_ui_tools::tool_rules_validate_catalog(args),
+            "luro_rules_simulate_matches" => rules_ui_tools::tool_rules_simulate_matches(args),
+            "luro_rules_inspect_replay" => rules_ui_tools::tool_rules_inspect_replay(args),
+            "luro_ui_generate_screen" => rules_ui_tools::tool_ui_generate_screen(args),
             _ => Err(format!("Unknown MCP tool '{name}'")),
         };
 
@@ -1208,7 +1214,7 @@ pub fn resource_definitions() -> Vec<Value> {
 }
 
 pub fn tool_definitions() -> Vec<Value> {
-    vec![
+    let mut tools = vec![
         json!({
             "name": "luro_new_project",
             "description": "Creates a new Luro Engine game project with luro.toml, starter playable scenes/main.lscene, and asset folders.",
@@ -1479,7 +1485,9 @@ pub fn tool_definitions() -> Vec<Value> {
                 "required": ["scene_path", "target"]
             }
         }),
-    ]
+    ];
+    tools.extend(rules_ui_tools::rules_ui_tool_definitions());
+    tools
 }
 
 #[cfg(test)]
@@ -1487,7 +1495,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mcp_initialize_lists_all_16_tools_and_4_resources() {
+    fn mcp_initialize_lists_all_22_tools_and_4_resources() {
         let mut srv = McpServer::new();
         let init_resp: Value = serde_json::from_str(
             &srv.handle_json_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
@@ -1501,7 +1509,7 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        assert_eq!(tools_resp["result"]["tools"].as_array().unwrap().len(), 17);
+        assert_eq!(tools_resp["result"]["tools"].as_array().unwrap().len(), 22);
 
         let res_resp: Value = serde_json::from_str(
             &srv.handle_json_line(r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#)
@@ -1645,6 +1653,162 @@ mod tests {
         );
         assert_eq!(r9["isError"], false, "export failed: {r9}");
         assert!(tmp.join("dist/web-wasm/index.html").exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn mcp_rules_and_ui_workflow_defines_validates_simulates_and_replays() {
+        let mut srv = McpServer::new();
+        let tmp = std::env::temp_dir().join(format!("luro_mcp_rules_{}", uuid::Uuid::new_v4()));
+        let catalog_path = tmp.join("rules/catalog.json");
+        let replay_path = tmp.join("replays/sample_match.json");
+        let screen_path = tmp.join("ui/deck_builder.json");
+        let i18n_path = tmp.join("ui/i18n.json");
+
+        // 1. Define 2 Sovereigns & core cards across two factions via luro_rules_define_card
+        let def_specs = vec![
+            json!({
+                "catalog_path": catalog_path.to_string_lossy(),
+                "sovereign": {
+                    "id": "sov_solaris",
+                    "name_key": "sov.solaris.name",
+                    "faction": "Celestial",
+                    "power_cost": 2,
+                    "power_target": "OwnSovereign",
+                    "power_op": { "Heal": { "amount": 2 } }
+                },
+                "id": "cel_paladin",
+                "faction": "Celestial",
+                "card_type": "Creature",
+                "rarity": "Common",
+                "cost": 2,
+                "attack": 2,
+                "health": 3,
+                "keywords": ["Guard"]
+            }),
+            json!({
+                "catalog_path": catalog_path.to_string_lossy(),
+                "id": "cel_vanguard",
+                "faction": "Celestial",
+                "card_type": "Creature",
+                "rarity": "Common",
+                "cost": 1,
+                "attack": 2,
+                "health": 1,
+                "keywords": ["Shield"]
+            }),
+            json!({
+                "catalog_path": catalog_path.to_string_lossy(),
+                "id": "cel_seraph",
+                "faction": "Celestial",
+                "card_type": "Creature",
+                "rarity": "Rare",
+                "cost": 4,
+                "attack": 4,
+                "health": 4,
+                "keywords": ["Assault"]
+            }),
+            json!({
+                "catalog_path": catalog_path.to_string_lossy(),
+                "sovereign": {
+                    "id": "sov_malachar",
+                    "name_key": "sov.malachar.name",
+                    "faction": "Legion",
+                    "power_cost": 2,
+                    "power_target": "EnemySovereign",
+                    "power_op": { "DealDamage": { "amount": 1, "pierce_armor": false } }
+                },
+                "id": "leg_ghoul",
+                "faction": "Legion",
+                "card_type": "Creature",
+                "rarity": "Common",
+                "cost": 1,
+                "attack": 2,
+                "health": 1,
+                "keywords": ["Charge"]
+            }),
+            json!({
+                "catalog_path": catalog_path.to_string_lossy(),
+                "id": "leg_reaper",
+                "faction": "Legion",
+                "card_type": "Creature",
+                "rarity": "Common",
+                "cost": 3,
+                "attack": 3,
+                "health": 3,
+                "keywords": ["Drain"]
+            }),
+            json!({
+                "catalog_path": catalog_path.to_string_lossy(),
+                "id": "leg_colossus",
+                "faction": "Legion",
+                "card_type": "Creature",
+                "rarity": "Epic",
+                "cost": 5,
+                "attack": 5,
+                "health": 5
+            }),
+        ];
+        for spec in def_specs {
+            let r = srv.call_tool("luro_rules_define_card", &spec);
+            assert_eq!(r["isError"], false, "define_card failed: {r}");
+        }
+
+        // 2. Validate catalog
+        let val = srv.call_tool(
+            "luro_rules_validate_catalog",
+            &json!({ "catalog_path": catalog_path.to_string_lossy() }),
+        );
+        assert_eq!(val["isError"], false, "validate_catalog failed: {val}");
+        let val_json: Value = serde_json::from_str(val["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(val_json["valid"], true);
+        assert_eq!(val_json["stats"]["total_cards"], 6);
+        assert_eq!(val_json["stats"]["total_sovereigns"], 2);
+
+        // 3. Run parallel balance simulation & save sample replay
+        let sim = srv.call_tool(
+            "luro_rules_simulate_matches",
+            &json!({
+                "catalog_path": catalog_path.to_string_lossy(),
+                "difficulty": "standard",
+                "matches_per_pair": 6,
+                "seed": 777,
+                "save_sample_replay": replay_path.to_string_lossy()
+            }),
+        );
+        assert_eq!(sim["isError"], false, "simulate_matches failed: {sim}");
+        assert!(replay_path.exists());
+
+        // 4. Inspect replay + verify bit-for-bit determinism + snapshot at command 4
+        let rep = srv.call_tool(
+            "luro_rules_inspect_replay",
+            &json!({
+                "replay_path": replay_path.to_string_lossy(),
+                "catalog_path": catalog_path.to_string_lossy(),
+                "verify_determinism": true,
+                "inspect_at_command": 4,
+                "step_start": 0,
+                "step_count": 10
+            }),
+        );
+        assert_eq!(rep["isError"], false, "inspect_replay failed: {rep}");
+        let rep_json: Value = serde_json::from_str(rep["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(rep_json["determinism_verified"], true);
+        assert!(rep_json["state_snapshot"]["players"].as_array().unwrap().len() == 2);
+
+        // 5. Generate declarative UI screen + i18n catalog via luro_ui_generate_screen
+        let ui_res = srv.call_tool(
+            "luro_ui_generate_screen",
+            &json!({
+                "output_path": screen_path.to_string_lossy(),
+                "preset": "deck_builder",
+                "i18n_output_path": i18n_path.to_string_lossy()
+            }),
+        );
+        assert_eq!(ui_res["isError"], false, "ui_generate_screen failed: {ui_res}");
+        assert!(screen_path.exists());
+        assert!(i18n_path.exists());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `108/108` tests en verde (`cargo test --workspace`), **16 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprints v5.1–v5.6 COMPLETADOS ✅ (6/8)**: `luro-rules`, `luro-ui`, `luro-stdlib::tabletop`, shaders de cartas, `luro-audio` v2, `luro-net` v2, y nuevo **`.lpak` v3 + CDN streaming** (`CdnPackCache`, `ContentManifestV3`, SHA-256 y `pin_active_match` en `luro-runtime::cdn_packs`).
+> **Estado del workspace:** Limpio, compila con 0 warnings, `109/109` tests en verde (`cargo test --workspace`), **16 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprints v5.1–v5.7 COMPLETADOS ✅ (7/8)**: `luro-rules`, `luro-ui`, `luro-stdlib::tabletop`, shaders de cartas, `luro-audio` v2, `luro-net` v2, `.lpak` v3 CDN streaming, **`Rules & Cards Studio`** en `luro-editor` (editor visual + simulador de balance + replay viewer) y **`luro-mcp` con 22 tools** (+5 tools de reglas/balance/replays/UI).
 
 ---
 

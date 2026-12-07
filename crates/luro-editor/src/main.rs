@@ -50,6 +50,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 mod live_link;
+mod rules_studio;
 
 const REBIND_KEYS: &[(egui::Key, &str)] = &[
     (egui::Key::W, "W"),
@@ -87,6 +88,7 @@ enum EditorTab {
     Inspector,
     Assets,
     UiDesigner,
+    RulesStudio,
     ShaderGraph,
     BehaviorGraph,
     Animator,
@@ -108,6 +110,7 @@ impl EditorTab {
             EditorTab::Inspector => "Inspector",
             EditorTab::Assets => "Assets",
             EditorTab::UiDesigner => "UI Canvas",
+            EditorTab::RulesStudio => "Rules & Cards Studio",
             EditorTab::ShaderGraph => "Shader Graph",
             EditorTab::BehaviorGraph => "Blueprints",
             EditorTab::Animator => "Animador",
@@ -214,6 +217,7 @@ fn default_dock_state() -> DockState<EditorTab> {
         vec![
             EditorTab::Assets,
             EditorTab::UiDesigner,
+            EditorTab::RulesStudio,
             EditorTab::ShaderGraph,
             EditorTab::BehaviorGraph,
             EditorTab::Animator,
@@ -259,6 +263,7 @@ fn ai_studio_dock_state() -> DockState<EditorTab> {
             EditorTab::ShaderGraph,
             EditorTab::Animator,
             EditorTab::UiDesigner,
+            EditorTab::RulesStudio,
             EditorTab::LuauEditor,
             EditorTab::MultimodalAi,
             EditorTab::Vault,
@@ -289,6 +294,7 @@ fn ai_studio_2d_dock_state() -> DockState<EditorTab> {
         vec![
             EditorTab::Assets,
             EditorTab::UiDesigner,
+            EditorTab::RulesStudio,
             EditorTab::BehaviorGraph,
             EditorTab::LuauEditor,
             EditorTab::Vault,
@@ -425,6 +431,7 @@ struct LuroEditorApp {
     lan_browser: Option<LanBrowser>,
     lan_hosts: Vec<LanDiscoveredHost>,
     live_link: live_link::EditorLiveLink,
+    rules_studio: rules_studio::RulesStudioState,
     show_project_hub: bool,
     recent_projects: Vec<(String, String)>,
     hub_new_project_name: String,
@@ -686,6 +693,7 @@ impl LuroEditorApp {
             lan_browser: LanBrowser::new().ok(),
             lan_hosts: Vec::new(),
             live_link: live_link::EditorLiveLink::start(),
+            rules_studio: rules_studio::RulesStudioState::default(),
             show_project_hub: false,
             recent_projects: load_recent_projects(),
             hub_new_project_name: "MyLuroGame".into(),
@@ -2087,6 +2095,7 @@ impl TabViewer for LuroTabViewer<'_> {
             EditorTab::Inspector => self.app.ui_inspector(ui),
             EditorTab::Assets => self.app.ui_assets(ui, self.render_state),
             EditorTab::UiDesigner => self.app.ui_designer(ui),
+            EditorTab::RulesStudio => self.app.rules_studio.ui(ui),
             EditorTab::ShaderGraph => self.app.ui_shader_graph(ui),
             EditorTab::BehaviorGraph => self.app.ui_behavior_graph(ui),
             EditorTab::Animator => self.app.ui_animator(ui),

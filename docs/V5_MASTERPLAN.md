@@ -2,7 +2,7 @@
 ## Arquitectura Comercial para Juegos de Cartas (CCG), Estrategia por Turnos y Live-Ops Autoritativo
 
 > **Creado:** 2026-12-07  
-> **Estado verificado:** `16 crates Rust` · `108/108 tests en verde` · `0 warnings` · **Sprints v5.1–v5.6 COMPLETADOS ✅ (6/8 Sprints v5.0)**.  
+> **Estado verificado:** `16 crates Rust` · `109/109 tests en verde` · `0 warnings` · **Sprints v5.1–v5.7 COMPLETADOS ✅ (7/8 Sprints v5.0)**.  
 > **Proyecto ancla de validación:** *Eternum: The War of Realms* ([Eternum_Game_Design_Document.docx](../Eternum_Game_Design_Document.docx)), diseñado como caso de prueba real para elevar **Luro Engine** a un motor capaz de construir **cualquier CCG, Roguelike de mazos, Auto Battler o juego táctico por turnos con UI compleja y multijugador autoritativo**.
 
 ---
@@ -122,18 +122,18 @@ En lugar de programar *Eternum* a medida dentro del motor, cada capacidad nueva 
 
 ---
 
-### Sprint v5.7 — Editor Visual de Cartas/Reglas + Nuevas Herramientas en `luro-mcp` (`luro-editor` + `luro-mcp`)
+### Sprint v5.7 — Editor Visual de Cartas/Reglas + Nuevas Herramientas en `luro-mcp` (`luro-editor` + `luro-mcp`) ✅ COMPLETADO
 *Productividad x10 para diseñar, probar y balancear cientos de cartas.*
-- [ ] **Pestaña `Rules & Cards Studio` en `luro-editor`:**
-  - Editor visual del catálogo de cartas (coste, ataque, salud, facción, rareza, palabras clave, triggers y lista de operaciones atómicas) con vista previa 2.5D en vivo de la carta.
-  - **Botón "Simular 500 Partidas"** dentro del Editor con tabla visual de matriz de winrates por arquetipo y alertas de cartas rotas o bucles.
-  - **Visor de Replays (`Replay Viewer`)** con línea de tiempo paso a paso para depurar interacciones complejas.
-- [ ] **+5 Tools MCP en `luro-mcp` (de 17 → 22 tools):**
-  - `luro_rules_define_card` — crea/actualiza y valida una carta declarativa en el catálogo del proyecto.
-  - `luro_rules_validate_catalog` — audita consistencia, referencias de assets, costes y combos prohibidos de todo el set.
-  - `luro_rules_simulate_matches` — corre simulaciones deterministas bot vs. bot y devuelve métricas JSON de balance.
-  - `luro_rules_inspect_replay` — inspecciona un replay determinista paso a paso.
-  - `luro_ui_generate_screen` — genera/edita pantallas declarativas de `luro-ui` y renderiza su captura PNG con `luro_render_screenshot`.
+- [x] **Pestaña `Rules & Cards Studio` en `luro-editor` (`crates/luro-editor/src/rules_studio.rs`):**
+  - Editor visual del catálogo de cartas (coste, ataque, salud, facción, rareza, palabras clave, triggers y operaciones atómicas) con vista previa 2.5D en vivo (`luro-ui`) y curva de energía.
+  - **Botón "Simular Partidas" (20 / 100 / 500)** dentro del Editor con tabla visual de matriz de *winrates* por arquetipo, winrate de jugador inicial y alertas automáticas de balance.
+  - **Visor de Replays (`Replay Viewer`)** con línea de tiempo paso a paso, reconstrucción de tablero/soberanos y verificación 100% de determinismo (`RuleEngine::replay_from_scratch`).
+- [x] **+5 Tools MCP en `luro-mcp` (de 17 → 22 tools en `crates/luro-mcp/src/rules_ui_tools.rs`):**
+  - `luro_rules_define_card` — crea/actualiza y valida una carta (y Soberano opcional) declarativa en el catálogo `.json`/`.ron` del proyecto.
+  - `luro_rules_validate_catalog` — audita consistencia, referencias de assets, curva de energía, anomalías de balance y legalidad de mazos.
+  - `luro_rules_simulate_matches` — corre simulaciones paralelas deterministas bot vs. bot, devuelve `MatchupMatrix` JSON y guarda un `MatchReplay` de muestra opcional.
+  - `luro_rules_inspect_replay` — inspecciona un replay determinista paso a paso, verifica determinismo bit a bit y devuelve snapshot exacto del tablero en cualquier comando.
+  - `luro_ui_generate_screen` — genera/edita pantallas declarativas `UiScreenDocument` (`.json`/`.ron`) de `luro-ui` con 8 presets comerciales y catálogo `I18nCatalog` opcional.
 
 ---
 
