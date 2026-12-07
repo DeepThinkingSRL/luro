@@ -456,7 +456,7 @@ impl LuroEditorApp {
                         .collect();
                     for (id, name, vis) in widget_names {
                         let sel = self.selected_ui_widget == Some(id);
-                        let prefix = if vis { "👁" } else { "🚫" };
+                        let prefix = if vis { "[ON]" } else { "[OFF]" };
                         if ui.selectable_label(sel, format!("{prefix} {name}")).clicked() {
                             self.selected_ui_widget = Some(id);
                         }
@@ -535,7 +535,7 @@ impl LuroEditorApp {
                                     });
                                 }
                             }
-                            if ui.small_button("🗑 Eliminar Widget").clicked() {
+                            if ui.small_button("Eliminar Widget").clicked() {
                                 remove_sel = true;
                             }
                         }
@@ -815,7 +815,7 @@ impl LuroEditorApp {
                     match cook_and_export(&doc, target, "dist", cwd.as_deref()) {
                         Ok(report) => {
                             self.export_status = format!(
-                                "✅ {} -> {} ({} KB · {} chunks · {} · SHA {})",
+                                "[OK] {} -> {} ({} KB | {} chunks | {} | SHA {})",
                                 target.folder_name(),
                                 report.output_dir.display(),
                                 (report.lpak_bytes / 1024).max(1),
@@ -824,11 +824,11 @@ impl LuroEditorApp {
                                 &report.bundle_sha256[..12],
                             );
                             self.log(format!("[Cooker] {}", self.export_status));
-                            self.toast(format!("🚀 Exportado {}", target.display_name()));
+                            self.toast(format!("Exportado {}", target.display_name()));
                             self.last_cook_report = Some(report);
                         }
                         Err(e) => {
-                            self.export_status = format!("❌ Error al exportar: {e}");
+                            self.export_status = format!("[Error] Error al exportar: {e}");
                             self.toast(format!("Error exportando: {e}"));
                         }
                     }
@@ -861,7 +861,7 @@ impl LuroEditorApp {
                 );
             });
             for w in &rep.budget_warnings {
-                ui.colored_label(egui::Color32::from_rgb(251, 191, 36), format!("⚠ {w}"));
+                ui.colored_label(egui::Color32::from_rgb(251, 191, 36), format!("[WARN] {w}"));
             }
         }
     }

@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `75/75` tests en verde (`cargo test --workspace`), **13 crates Rust**, **Plan Maestro v1.0 y Plan Maestro v2.0 (`docs/V2_MASTERPLAN.md`) COMPLETADOS AL 100% (6/6 Sprints ✅)**: **v2.1** (GPU HUD nativo `wgpu` sin `egui`, Gamepad analógico + deadzone, `.lpkg` Mod Loader SHA-256), **v2.2** (Refactor Modular Pro de `luro-editor` y `luro-stdlib`, compilación incremental <2s), **v2.3** (Live Custom `ShaderGraph` → GPU `wgpu` 1x/4x MSAA, Spot Lights en SSBO, `emissive://glow`, Aberración Cromática), **v2.4** (`luro-net` Multiplayer Co-Op UDP 30 Hz + Host/Join en Editor y CLI), **v2.5** (Cross-Fade SLERP + Foot IK en pendientes + Secuenciador Cinemático `CinematicTrack` con intro `BossTitanReveal`) y **v2.6** (Exportador WebGPU/WASM `luro build --target web` para itch.io + PWA + Luro Project Hub visual).
+> **Estado del workspace:** Limpio, compila con 0 warnings, `76/76` tests en verde (`cargo test --workspace`), **13 crates Rust**, **Planes v1.0 y v2.0 al 100% + Sprint v3.1 (`docs/V3_MASTERPLAN.md`) completado**: 0 emojis sueltos en el Editor, Brocha Splatmap de 4 capas en Terreno (`Pasto/Camino/Piedra/Nieve`) persistente en `.lscene`, Depth of Field (DOF) cinematográfico por Depth Buffer y Shader de Agua 3D mejorado con cáusticas y niebla de horizonte.
 
 ---
 
@@ -91,14 +91,10 @@
 
 ---
 
-## 4. Siguiente Plan Activo: Luro Engine v2.0 (`docs/V2_MASTERPLAN.md`)
+## 4. Plan Activo: Luro Engine v3.0 (`docs/V3_MASTERPLAN.md`)
 
-Plan v1.0 completado al 100% (`66/66` tests, 0 warnings). Nuevo roadmap v2.0 en [`docs/V2_MASTERPLAN.md`](./V2_MASTERPLAN.md):
-- **Sprint v2.1:** HUD GPU nativo en `luro-runtime` (`luro play`) + Gamepad + Mod Loader `.lpkg`.
-- **Sprint v2.2:** Refactor modular (`luro-editor/src/panels/*`, `luro-stdlib/src/*`).
-- **Sprint v2.3:** Shaders custom (`ShaderGraph` WGSL) en vivo sobre entidades 3D + Spot Lights + Emissive/PostFX.
-- **Sprint v2.4:** Multiplayer Co-Op nativo (`luro-net`, Host/Join LAN & Direct-IP).
-- **Sprint v2.5:** Cross-Fade Skeletal Blending + Secuenciador Cinemático de cámaras y diálogos.
-- **Sprint v2.6:** Exportador WebGPU/WASM (`luro build --target web` para itch.io) + Project Hub.
-- Instalar `cargo-ndk` + Android NDK para compilar `.apk`/`.aab` firmados desde `dist/android/`.
-- Activar la dependencia nativa `steamworks-rs` con tu AppID comercial en Steamworks Partner sobre `luro-runtime::SteamPlatform`.
+Planes v1.0 y v2.0 completados al 100%; **Sprint v3.1 completado** (`76/76` tests, 0 warnings):
+- [x] **Sprint v3.1:** Limpieza total de 45 emojis en Editor + Brocha Splatmap 4 capas en Terreno (`splat_weights` en `.lscene`) + Depth of Field (DOF) Bokeh + Agua 3D con cáusticas y niebla de horizonte.
+- [ ] **Sprint v3.2:** Combate & Física Next-Gen (Combo melee 3 golpes, Escudo/Parry, Lock-On de cámara `Tab`, destrucción física por fragmentos).
+- [ ] **Sprint v3.3:** Multiplayer Co-Op v2 (LAN Auto-Discovery UDP Broadcast + sincronización autoritativa de enemigos/proyectiles/cofres).
+- [ ] **Sprint v3.4:** Polling de Gamepads físicos USB/Bluetooth (`luro-input`), Luau/Blueprints Live Debugger en Play Mode y compilación real `wasm32` WebGPU.

@@ -171,6 +171,9 @@ pub struct PostProcessSettings {
     pub vignette: f32,
     pub chromatic_aberration: f32,
     pub fog_scale: f32,
+    pub dof_strength: f32,
+    pub dof_focus_distance: f32,
+    pub dof_focus_range: f32,
 }
 
 impl Default for PostProcessSettings {
@@ -190,6 +193,9 @@ impl PostProcessSettings {
             vignette: 0.24,
             chromatic_aberration: 0.0,
             fog_scale: 1.0,
+            dof_strength: 0.0,
+            dof_focus_distance: 14.0,
+            dof_focus_range: 10.0,
         }
     }
 
@@ -203,6 +209,9 @@ impl PostProcessSettings {
             vignette: 0.16,
             chromatic_aberration: 0.0,
             fog_scale: 0.75,
+            dof_strength: 0.25,
+            dof_focus_distance: 16.0,
+            dof_focus_range: 12.0,
         }
     }
 
@@ -216,6 +225,9 @@ impl PostProcessSettings {
             vignette: 0.58,
             chromatic_aberration: 0.0025,
             fog_scale: 1.45,
+            dof_strength: 0.45,
+            dof_focus_distance: 12.0,
+            dof_focus_range: 8.0,
         }
     }
 
@@ -229,6 +241,9 @@ impl PostProcessSettings {
             vignette: 0.38,
             chromatic_aberration: 0.0045,
             fog_scale: 1.15,
+            dof_strength: 0.35,
+            dof_focus_distance: 14.0,
+            dof_focus_range: 9.0,
         }
     }
 }
@@ -238,6 +253,7 @@ impl PostProcessSettings {
 struct PostParamsGpu {
     tone: [f32; 4],
     fx: [f32; 4],
+    dof: [f32; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1031,6 +1047,7 @@ impl WgpuSceneRenderer {
         let init_post = PostParamsGpu {
             tone: [1.05, 0.52, 1.0, 1.07],
             fx: [0.24, 1.02, 0.0, 0.0],
+            dof: [0.0, 14.0, 10.0, 0.0],
         };
         let post_params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("luro_post_params_u"),
@@ -2268,6 +2285,11 @@ impl WgpuSceneRenderer {
         } else {
             pp.ssao_strength
         };
+        let dof_eff = if overlay.graphics_quality == GraphicsQuality::LowMobile {
+            0.0
+        } else {
+            pp.dof_strength
+        };
         let post_gpu = PostParamsGpu {
             tone: [
                 pp.exposure,
@@ -2276,6 +2298,7 @@ impl WgpuSceneRenderer {
                 pp.saturation,
             ],
             fx: [pp.vignette, pp.contrast, pp.chromatic_aberration, 0.0],
+            dof: [dof_eff, pp.dof_focus_distance, pp.dof_focus_range, 0.0],
         };
         queue.write_buffer(&self.post_params_buffer, 0, bytemuck::bytes_of(&post_gpu));
 

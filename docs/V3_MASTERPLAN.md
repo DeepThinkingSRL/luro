@@ -1,0 +1,38 @@
+# Luro Engine — Plan Maestro v3.0
+## De Motor v2.0 Completo a Estudio AAA de Producción, Terreno Pintable, Combate Next-Gen & Hardware Real
+
+> **Creado:** 2026-12-07  
+> **Base verificada:** `13 crates Rust` · `75/75 tests en verde` · `0 warnings` · Planes v1.0 y v2.0 completados al 100%.
+
+---
+
+## 1. Visión v3.0: De "Funciona Todo" a "Calidad Visual, Tacto y Producción AAA"
+
+Con v1.0 y v2.0 ya tenemos los 13 pilares arquitectónicos funcionando (`wgpu` GGX PBR + CSM + HDRI + Live ShaderGraph + GPU HUD, Rapier 2D/3D + HeightField, Blueprints → Luau, `luro-net` Co-Op UDP, Cross-Fade + Foot IK + Cinemáticas, WebGPU/WASM + Steam/Android/iOS).  
+El salto **v3.0** se enfoca en **calidad de acabados, herramientas de artista y profundidad de juego/hardware real**:
+
+---
+
+## 2. Roadmap Ejecutable v3.0 (4 Sprints)
+
+### Sprint v3.1 — Calidad Visual UE5, Terreno Splatmap Pintable, Depth of Field & Cero Glifos Rotos ✅ COMPLETADO
+- [x] **Limpieza Total de Tipografía UE5 (0 emojis sueltos):** eliminados los 45 emojis residuales en `crates/luro-editor/src/` y `panels/*.rs` (verificado `Count = 0`).
+- [x] **Brocha Splatmap de 4 Capas en Terreno (`Pasto` / `Camino de Tierra` / `Piedra` / `Nieve`):**
+  - Persistencia en `.lscene` mediante `TerrainHeightData.splat_weights` (`#[serde(default)]`, 100% retrocompatible) restaurada en `luro-editor` y `luro-runtime`.
+  - Pintura interactiva en tiempo real sobre el Viewport 3D (`TerrainBrush::PaintGrass/PaintDirt/PaintStone/PaintSnow` + anillo de brocha coloreado por capa + botón `Limpiar Pintura`).
+- [x] **Depth of Field (DOF) Cinematográfico en Post-Procesado:** bokeh rotado 8-tap guiado por Depth Buffer (`dof_strength`, `dof_focus_distance`, `dof_focus_range` en `PostProcessSettings` y `fs_composite`) con sliders en vivo en `Sky/AA`, desactivado automáticamente en `LowMobile`.
+- [x] **Shader de Agua 3D Mejorado:** olas multi-direccionales con micro-ondas de ruido, cáusticas submarinas animadas, absorción por ángulo/profundidad, reflejo Fresnel del cielo/HDRI, espuma orgánica e integración con niebla de horizonte.
+
+### Sprint v3.2 — Combate & Física Next-Gen ("AAA Game Feel")
+- [ ] **Combo Melee de 3 Golpes + Escudo / Parry (`RMB` / `Shift+F`)** con ventana de parry perfecto, destello dorado y aturdimiento del enemigo.
+- [ ] **Target Lock-On de Cámara (`Tab`)** hacia el enemigo o Jefe más cercano con retícula 3D proyectada.
+- [ ] **Destrucción Física por Fragmentos + Empuje de Cajas Dinámicas** (cajas/barriles que estallan en astillas físicas temporales).
+
+### Sprint v3.3 — Multiplayer Co-Op v2 (Descubrimiento LAN + Enemigos & Proyectiles Sincronizados)
+- [ ] **LAN Discovery automático (`UDP Broadcast`)** para ver partidas locales en 1 clic desde el menú **Co-Op** sin escribir IPs.
+- [ ] **Sincronización autoritativa de Enemigos, Proyectiles y Cofres/Loot** en `luro-net` para jugar campañas completas en equipo.
+
+### Sprint v3.4 — Hardware Real, Compilación WASM Real & Luau Live Debugger
+- [ ] **Polling de Gamepads Físicos USB/Bluetooth** (Xbox / PS5 / Switch / Steam Deck) con detección en caliente en `luro-input`.
+- [ ] **Inspector/Debugger Luau & Blueprints en Vivo** en Play Mode (ver y modificar variables de `get_state`/`set_state` por entidad en tiempo real).
+- [ ] **Compilación real `wasm32-unknown-unknown` + WebGPU** verificada en CI junto al scaffold de itch.io.

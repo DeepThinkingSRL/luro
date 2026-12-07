@@ -1011,12 +1011,15 @@ impl CinematicTrack {
     }
 }
 
-/// Optional persisted sculpted terrain heightmap saved inside `.lscene` and `.lpak`.
+/// Optional persisted sculpted terrain heightmap & 4-layer splatmap weights saved inside `.lscene` and `.lpak`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TerrainHeightData {
     pub grid_size: u32,
     pub world_size: f32,
     pub heights: Vec<f32>,
+    /// Optional per-vertex 4-layer paint weights `[grass, dirt_path, stone, snow]`.
+    #[serde(default)]
+    pub splat_weights: Vec<[f32; 4]>,
 }
 
 /// Root `.lscene` file format (Git-friendly RON).

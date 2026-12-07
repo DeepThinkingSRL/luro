@@ -388,7 +388,7 @@ impl LuroEditorApp {
             ui.painter().text(
                 root_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "🔼 Soltar aquí para mover a Raíz",
+                "Soltar aquí para mover a Raíz",
                 egui::FontId::proportional(11.0),
                 egui::Color32::WHITE,
             );

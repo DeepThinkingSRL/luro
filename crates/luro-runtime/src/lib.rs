@@ -109,6 +109,11 @@ impl LuroRuntime {
                 terrain.grid_size = gs;
                 terrain.world_size = td.world_size;
                 terrain.heights = td.heights.clone();
+                terrain.splat_weights = if td.splat_weights.len() == gs * gs {
+                    td.splat_weights.clone()
+                } else {
+                    vec![[0.0; 4]; gs * gs]
+                };
             }
         }
         if doc.mode == SceneMode::D3 {

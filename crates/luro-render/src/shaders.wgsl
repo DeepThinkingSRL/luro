@@ -560,21 +560,51 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
     if (surface_mode > 0.5 && surface_mode < 1.5) {
         final_rgb = albedo.rgb;
     } else if (surface_mode > 2.5 && surface_mode < 3.5) {
+        // Upgraded AAA Stylized/Realistic Water: multi-directional waves + animated caustics + Fresnel sky reflection + fog
         let t = frame.sky_params.w;
-        let wx = cos(in.world_pos.x * 1.9 + t * 2.1) * 0.065 + sin(in.world_pos.z * 2.7 - t * 1.6) * 0.045;
-        let wz = sin(in.world_pos.z * 2.1 + t * 1.8) * 0.065 + cos(in.world_pos.x * 3.1 + t * 1.3) * 0.035;
+        let wp = in.world_pos.xz;
+        let ripple = noise2d(wp * 1.35 + vec2<f32>(t * 0.45, -t * 0.32)) - 0.5;
+        let wx = cos(wp.x * 1.9 + t * 2.1) * 0.062
+            + sin(wp.y * 2.7 - t * 1.65) * 0.044
+            + cos((wp.x + wp.y) * 3.4 + t * 2.6) * 0.025
+            + ripple * 0.04;
+        let wz = sin(wp.y * 2.1 + t * 1.8) * 0.062
+            + cos(wp.x * 3.1 + t * 1.35) * 0.036
+            + sin((wp.x - wp.y) * 3.2 - t * 2.3) * 0.025
+            - ripple * 0.04;
         let wn = normalize(vec3<f32>(wx, 1.0, wz));
-        let fresnel = 0.04 + 0.96 * pow(1.0 - clamp(dot(wn, v), 0.0, 1.0), 4.0);
+        let ndotv_w = clamp(dot(wn, v), 0.0, 1.0);
+        let fresnel = 0.04 + 0.96 * pow(1.0 - ndotv_w, 4.2);
         let refl_col = evaluate_sky_radiance(reflect(-v, wn), true);
         let h = normalize(l + v);
-        let glint = pow(max(dot(wn, h), 0.0), 180.0) * 3.4;
-        let deep = vec3<f32>(0.025, 0.16, 0.28);
-        let shallow = vec3<f32>(0.06, 0.44, 0.56);
-        let foam = smoothstep(0.68, 0.94, sin(in.world_pos.x * 2.8 + t) * cos(in.world_pos.z * 2.8 - t * 0.8) * 0.5 + 0.5) * 0.16;
-        final_rgb = mix(mix(deep, shallow, 0.45), refl_col * 1.06, clamp(fresnel * 0.88, 0.08, 0.92))
+        let glint = pow(max(dot(wn, h), 0.0), 210.0) * 3.8 + pow(max(dot(wn, h), 0.0), 36.0) * 0.32;
+
+        // Animated underwater caustics shimmering in shallow turquoise water
+        let c1 = noise2d(wp * 2.2 + vec2<f32>(t * 0.65, t * 0.42));
+        let c2 = noise2d(wp * 2.8 - vec2<f32>(t * 0.52, -t * 0.61));
+        let caustics = pow(clamp(1.0 - abs(c1 - c2) * 2.4, 0.0, 1.0), 4.0) * 0.32;
+
+        let deep = vec3<f32>(0.018, 0.13, 0.25);
+        let shallow = vec3<f32>(0.05, 0.44, 0.56);
+        let water_body = mix(deep, shallow, clamp(0.32 + (1.0 - fresnel) * 0.42, 0.0, 1.0))
+            + frame.light_color.rgb * caustics * (1.0 - fresnel * 0.7);
+
+        let foam_noise = noise2d(wp * 1.85 + vec2<f32>(t * 0.35, -t * 0.28));
+        let crest = smoothstep(0.66, 0.92, foam_noise * 0.72 + (sin(wp.x * 2.4 + t) * cos(wp.y * 2.4 - t * 0.8) * 0.5 + 0.5) * 0.28);
+        let foam = crest * 0.20;
+
+        final_rgb = mix(water_body, refl_col * 1.08, clamp(fresnel * 0.90, 0.08, 0.94))
             + frame.light_color.rgb * glint
             + vec3<f32>(foam);
-        out_alpha = 0.88;
+
+        // Seamless horizon fog blend on distant water
+        let fog_density = frame.fog_params.w;
+        if (fog_density > 0.0001 && frame.hdri_params.x < 0.5) {
+            let dist = length(frame.camera_pos.xyz - in.world_pos);
+            let fog_factor = 1.0 - exp(-pow(dist * fog_density * 0.85, 1.5));
+            final_rgb = mix(final_rgb, frame.fog_params.rgb, clamp(fog_factor, 0.0, 0.88));
+        }
+        out_alpha = mix(0.84, 0.96, fresnel);
     } else {
         let csm = sample_csm_shadow(in.world_pos, geom_n, in.clip_position.xy);
         let shadow = csm.x;
@@ -766,8 +796,10 @@ fn fs_depth_resolve(in: PostOut) -> @builtin(frag_depth) f32 {
 struct PostParams {
     // x = exposure, y = bloom_intensity, z = ssao_strength, w = saturation
     tone: vec4<f32>,
-    // x = vignette_strength, y = contrast, z = unused, w = unused
+    // x = vignette_strength, y = contrast, z = chromatic_aberration, w = unused
     fx: vec4<f32>,
+    // x = dof_strength, y = dof_focus_distance, z = dof_focus_range, w = unused
+    dof: vec4<f32>,
 };
 
 @group(0) @binding(0)
@@ -926,13 +958,49 @@ fn sample_fxaa_hdr(uv: vec2<f32>) -> vec3<f32> {
     return rgb_b;
 }
 
+fn apply_cinematic_dof(uv: vec2<f32>, pixel: vec2<f32>, center_rgb: vec3<f32>) -> vec3<f32> {
+    let strength = clamp(post_params.dof.x, 0.0, 1.5);
+    if (strength < 0.005) {
+        return center_rgb;
+    }
+    let dims_i = vec2<i32>(textureDimensions(post_depth));
+    let max_c = max(dims_i - vec2<i32>(1, 1), vec2<i32>(0, 0));
+    let center_px = clamp(vec2<i32>(uv * vec2<f32>(dims_i)), vec2<i32>(0, 0), max_c);
+    let center_z = linearize_depth(textureLoad(post_depth, center_px, 0));
+    let focus_dist = max(post_params.dof.y, 1.0);
+    let focus_range = max(post_params.dof.z, 1.0);
+    let coc = clamp((abs(center_z - focus_dist) - focus_range * 0.35) / focus_range, 0.0, 1.0) * strength;
+    if (coc < 0.015) {
+        return center_rgb;
+    }
+
+    let inv_res = vec2<f32>(1.0) / max(vec2<f32>(dims_i), vec2<f32>(1.0));
+    let radius = coc * 6.5;
+    let rot = ign_noise(pixel) * 6.2831853;
+    var acc = center_rgb;
+    var total_w = 1.0;
+    for (var i = 0; i < 8; i++) {
+        let fi = f32(i) + 0.5;
+        let r = sqrt(fi / 8.0) * radius;
+        let theta = fi * 2.3999632 + rot;
+        let suv = clamp(uv + vec2<f32>(cos(theta), sin(theta)) * r * inv_res, vec2<f32>(0.0), vec2<f32>(1.0));
+        let spx = clamp(vec2<i32>(suv * vec2<f32>(dims_i)), vec2<i32>(0, 0), max_c);
+        let sz = linearize_depth(textureLoad(post_depth, spx, 0));
+        // Prevent crisp in-focus foreground objects from bleeding into blurred backgrounds
+        let w = select(0.35, 1.0, sz >= center_z - 1.2);
+        acc += textureSampleLevel(post_tex_a, post_sampler, suv, 0.0).rgb * w;
+        total_w += w;
+    }
+    return acc / total_w;
+}
+
 @fragment
 fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
     let centered = in.uv - vec2<f32>(0.5);
     let ssao_raw = compute_ssao(in.uv, in.clip_position.xy);
     let ssao = mix(1.0, ssao_raw, clamp(post_params.tone.z, 0.0, 1.5));
     let ca_strength = clamp(post_params.fx.z, 0.0, 0.025);
-    var scene = sample_fxaa_hdr(in.uv) * ssao;
+    var scene = apply_cinematic_dof(in.uv, in.clip_position.xy, sample_fxaa_hdr(in.uv)) * ssao;
     if (ca_strength > 0.00005) {
         let ca_off = centered * ca_strength;
         let r_ch = textureSample(post_tex_a, post_sampler, clamp(in.uv + ca_off, vec2<f32>(0.0), vec2<f32>(1.0))).r;

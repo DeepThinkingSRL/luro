@@ -553,6 +553,7 @@ mod tests {
             grid_size: 4,
             world_size: 48.0,
             heights: vec![0.0, 1.5, 2.2, 0.4, 0.0, 3.1, 1.0, 0.2, 0.0, 0.5, 0.8, 0.0, 0.1, 0.2, 0.3, 0.4],
+            splat_weights: vec![[0.0, 1.0, 0.0, 0.0]; 16],
         });
         let ron = doc.to_ron_pretty().expect("serialize with terrain");
         let parsed = SceneDocument::from_ron_str(&ron).expect("parse with terrain");

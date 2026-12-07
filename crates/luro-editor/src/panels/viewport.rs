@@ -27,11 +27,11 @@ impl LuroEditorApp {
             match self.renderer.register_custom_shader(&rs.device, &uri, &live_wgsl) {
                 Ok(()) => {
                     self.shader_validation_status = format!("GPU Live activo: {uri}");
-                    self.toast(format!("⚡ Shader GPU compilado en vivo: {uri}"));
+                    self.toast(format!("Shader GPU compilado en vivo: {uri}"));
                 }
                 Err(e) => {
                     self.shader_validation_status = format!("Error Shader GPU ({uri}): {e}");
-                    self.toast(format!("❌ Error Shader GPU ({uri}): {e}"));
+                    self.toast(format!("Error Shader GPU ({uri}): {e}"));
                 }
             }
         }
@@ -41,8 +41,8 @@ impl LuroEditorApp {
         }
         if let Some(path) = self.pending_hdri_file.take() {
             match self.renderer.load_hdri_file(&rs.device, &rs.queue, &path) {
-                Ok(()) => self.toast(format!("🌌 Skybox HDRI cargado: {}", path.file_name().unwrap_or_default().to_string_lossy())),
-                Err(e) => self.toast(format!("❌ Error cargando HDRI: {e}")),
+                Ok(()) => self.toast(format!("Skybox HDRI cargado: {}", path.file_name().unwrap_or_default().to_string_lossy())),
+                Err(e) => self.toast(format!("Error cargando HDRI: {e}")),
             }
         }
         if self.skinned_rig_dirty {
@@ -96,7 +96,8 @@ impl LuroEditorApp {
         });
         let brush_ring = if self.session.play_state == EditorPlayState::Editing && self.world.mode == SceneMode::D3 {
             if self.sculpt_mode {
-                self.hover_terrain_hit.map(|p| (p, self.sculpt_radius, [1.0, 0.72, 0.18, 0.95]))
+                let ring_col = self.sculpt_brush.ring_color();
+                self.hover_terrain_hit.map(|p| (p, self.sculpt_radius, ring_col))
             } else if self.foliage_mode {
                 self.hover_terrain_hit.map(|p| (p, self.foliage_radius, [0.22, 0.96, 0.54, 0.95]))
             } else {
@@ -583,7 +584,7 @@ impl LuroEditorApp {
                                 let count = hits.len();
                                 self.session.set_multi_selection(hits);
                                 if count > 0 {
-                                    self.toast(format!("🟦 Seleccionadas {count} entidad(es) (arrastra cualquiera juntas o Ctrl+D)"));
+                                    self.toast(format!("Seleccionadas {count} entidad(es) (arrastra cualquiera juntas o Ctrl+D)"));
                                 }
                             }
                         }
@@ -937,6 +938,11 @@ impl LuroEditorApp {
                         ui.add(egui::Slider::new(&mut self.post_process.contrast, 0.7..=1.5).text("Contraste"));
                         ui.add(egui::Slider::new(&mut self.post_process.vignette, 0.0..=0.9).text("Viñeta"));
                         ui.add(egui::Slider::new(&mut self.post_process.chromatic_aberration, 0.0..=0.015).text("Aberración Crom."));
+                        ui.add(egui::Slider::new(&mut self.post_process.dof_strength, 0.0..=1.2).text("DOF Bokeh"));
+                        if self.post_process.dof_strength > 0.01 {
+                            ui.add(egui::Slider::new(&mut self.post_process.dof_focus_distance, 2.0..=60.0).text("DOF Foco (m)"));
+                            ui.add(egui::Slider::new(&mut self.post_process.dof_focus_range, 2.0..=30.0).text("DOF Rango (m)"));
+                        }
                         ui.add(egui::Slider::new(&mut self.post_process.fog_scale, 0.0..=2.5).text("Niebla"));
                     });
                 });
@@ -1080,7 +1086,7 @@ impl LuroEditorApp {
                     if let Some(preset) = picked_preset {
                         self.active_camera_preset = preset;
                         self.camera.apply_view_preset(preset);
-                        self.toast(format!("🎥 Vista: {}", preset.label()));
+                        self.toast(format!("Vista: {}", preset.label()));
                     }
                 }
             }
@@ -1597,9 +1603,9 @@ impl LuroEditorApp {
                 let done = live.next_index.min(total);
                 let progress = done as f32 / total as f32;
                 let current_text = if live.finished {
-                    format!("✅ IA terminó ({done}/{total} pasos) — Acepta o Revierte en el Copiloto")
+                    format!("IA terminó ({done}/{total} pasos) — Acepta o Revierte en el Copiloto")
                 } else {
-                    format!("⚡ IA construyendo en vivo ({done}/{total}): {}", live.steps[done].label)
+                    format!("IA construyendo en vivo ({done}/{total}): {}", live.steps[done].label)
                 };
                 let banner = egui::Rect::from_center_size(egui::pos2(rect.center().x, rect.min.y + 52.0), egui::vec2(470.0, 34.0));
                 ui.painter().rect_filled(banner, 8.0, egui::Color32::from_rgba_unmultiplied(16, 26, 44, 235));
@@ -1689,7 +1695,7 @@ impl LuroEditorApp {
         if let Some(mut cur) = new_parent {
             for _ in 0..64 {
                 if cur == child_uuid {
-                    self.toast("⚠ No se puede asignar un hijo como padre de sí mismo");
+                    self.toast("No se puede asignar un hijo como padre de sí mismo");
                     return;
                 }
                 let next = self
@@ -1719,9 +1725,9 @@ impl LuroEditorApp {
         });
         if let Some(pid) = new_parent {
             self.collapsed_entities.remove(&pid);
-            self.toast("🌲 Entidad anidada como hija (Ctrl+Z disponible)");
+            self.toast("Entidad anidada como hija (Ctrl+Z disponible)");
         } else {
-            self.toast("🔼 Entidad movida a la raíz");
+            self.toast("Entidad movida a la raíz");
         }
     }
 

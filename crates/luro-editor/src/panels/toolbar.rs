@@ -236,12 +236,12 @@ impl LuroEditorApp {
                     });
 
                     ui.menu_button("Layouts", |ui| {
-                        if ui.button("Unreal 5 Default").clicked() {
-                            self.dock_state = default_dock_state();
+                        if ui.button("AI Studio (Por Defecto)").clicked() {
+                            self.dock_state = ai_studio_dock_state();
                             ui.close_menu();
                         }
-                        if ui.button("AI Studio (Copiloto Amplio)").clicked() {
-                            self.dock_state = ai_studio_dock_state();
+                        if ui.button("Unreal 5 Clásico").clicked() {
+                            self.dock_state = default_dock_state();
                             ui.close_menu();
                         }
                         if ui.button("Shader & Anim Studio").clicked() {
@@ -414,14 +414,25 @@ impl LuroEditorApp {
                 if self.sculpt_mode {
                     ui.add_space(3.0);
                     ui.separator();
-                    ui.horizontal(|ui| {
-                        ui.strong(egui::RichText::new("Escultura de Terreno:").color(egui::Color32::from_rgb(251, 191, 36)));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.strong(egui::RichText::new("Terreno:").color(egui::Color32::from_rgb(251, 191, 36)));
                         ui.selectable_value(&mut self.sculpt_brush, TerrainBrush::Raise, "Elevar");
                         ui.selectable_value(&mut self.sculpt_brush, TerrainBrush::Lower, "Bajar");
                         ui.selectable_value(&mut self.sculpt_brush, TerrainBrush::Smooth, "Suavizar");
                         ui.selectable_value(&mut self.sculpt_brush, TerrainBrush::Flatten, "Aplanar");
+                        ui.separator();
+                        ui.strong(egui::RichText::new("Pintar:").color(egui::Color32::from_rgb(56, 189, 248)));
+                        ui.selectable_value(&mut self.sculpt_brush, TerrainBrush::PaintGrass, "Pasto");
+                        ui.selectable_value(&mut self.sculpt_brush, TerrainBrush::PaintDirt, "Camino");
+                        ui.selectable_value(&mut self.sculpt_brush, TerrainBrush::PaintStone, "Piedra");
+                        ui.selectable_value(&mut self.sculpt_brush, TerrainBrush::PaintSnow, "Nieve");
+                        ui.separator();
                         ui.add(egui::Slider::new(&mut self.sculpt_radius, 1.5..=14.0).text("Radio"));
                         ui.add(egui::Slider::new(&mut self.sculpt_strength, 0.03..=0.5).text("Fuerza"));
+                        if ui.small_button("Limpiar Pintura").clicked() {
+                            self.terrain.clear_splats();
+                            self.terrain_dirty = true;
+                        }
                         if ui.small_button("Reset Valle").clicked() {
                             self.terrain = EditableTerrain::default_valley(64, 48.0);
                             self.terrain_dirty = true;

@@ -379,7 +379,7 @@ impl LuroEditorApp {
                 self.shader_validation_status = validate_wgsl_with_naga(&self.shader_wgsl_preview).unwrap_or_else(|e| e);
                 self.toast(format!("Grafo '{}' generado y validado con naga", self.shader_graph.name));
             }
-            if ui.small_button("⚡ Aplicar Shader en Vivo").clicked() {
+            if ui.small_button("Aplicar Shader en Vivo").clicked() {
                 let (col, met, rough) = self.shader_graph.extract_material_preview();
                 let uri = self.shader_graph.shader_uri();
                 let live_wgsl = self.shader_graph.compile_live_scene_wgsl();
@@ -674,7 +674,7 @@ impl LuroEditorApp {
             // Right: Interactive Keyframe Timeline Scrubber per Bone
             let dur = self.skinned_rig.clips.get(self.anim_clip_idx).map(|c| c.duration).unwrap_or(1.0).max(0.05);
             cols[1].horizontal(|ui| {
-                ui.strong(format!("🎞 Timeline ({:.2}s / {:.2}s)", self.anim_time, dur));
+                ui.strong(format!("Timeline ({:.2}s / {:.2}s)", self.anim_time, dur));
                 ui.colored_label(egui::Color32::from_rgb(110, 231, 183), &self.anim_status);
             });
             let tl_size = egui::vec2(cols[1].available_width(), (cols[1].available_height() - 18.0).max(115.0));
@@ -809,9 +809,9 @@ impl LuroEditorApp {
     pub(crate) fn ui_multimodal_ai(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             ui.label("Backend Multimodal:");
-            ui.selectable_value(&mut self.mm_config.backend, MultimodalBackend::ProceduralZeroCost, "⚡ Sintetizador PBR ($0)");
-            ui.selectable_value(&mut self.mm_config.backend, MultimodalBackend::ComfyUiLocal, "🖥 ComfyUI Local");
-            ui.selectable_value(&mut self.mm_config.backend, MultimodalBackend::OpenAiImagesByok, "☁ OpenAI Images BYOK");
+            ui.selectable_value(&mut self.mm_config.backend, MultimodalBackend::ProceduralZeroCost, "Sintetizador PBR ($0)");
+            ui.selectable_value(&mut self.mm_config.backend, MultimodalBackend::ComfyUiLocal, "ComfyUI Local");
+            ui.selectable_value(&mut self.mm_config.backend, MultimodalBackend::OpenAiImagesByok, "OpenAI Images BYOK");
             if self.mm_config.backend == MultimodalBackend::ComfyUiLocal {
                 ui.add(egui::TextEdit::singleline(&mut self.mm_config.comfyui_url).desired_width(170.0));
             } else if self.mm_config.backend == MultimodalBackend::OpenAiImagesByok {
@@ -824,7 +824,7 @@ impl LuroEditorApp {
         ui.horizontal(|ui| {
             ui.strong("Textura PBR (Albedo + Normal):");
             ui.add(egui::TextEdit::singleline(&mut self.mm_pbr_prompt).desired_width(280.0));
-            if ui.button("🎨 Generar / Reutilizar PBR").clicked() {
+            if ui.button("Generar / Reutilizar PBR").clicked() {
                 match generate_or_reuse_pbr_texture(&self.mm_pbr_prompt, &self.mm_config, &mut self.vault) {
                     Ok(mat) => {
                         self.pending_pbr_uploads.push((mat.vault_id.clone(), mat.albedo_path.clone(), mat.normal_path.clone()));
@@ -836,10 +836,10 @@ impl LuroEditorApp {
                                 }
                             }
                         }
-                        self.mm_status = format!("✅ {} → {} (aplicado a entidad seleccionada)", mat.vault_id, mat.summary);
+                        self.mm_status = format!("[OK] {} -> {} (aplicado a entidad seleccionada)", mat.vault_id, mat.summary);
                         self.toast(if mat.reused_from_vault { "Textura PBR reutilizada del Vault (0 costo)" } else { "Textura PBR generada y guardada en Vault" });
                     }
-                    Err(e) => self.mm_status = format!("❌ {e}"),
+                    Err(e) => self.mm_status = format!("[Error] {e}"),
                 }
             }
         });
@@ -848,10 +848,10 @@ impl LuroEditorApp {
         ui.horizontal(|ui| {
             ui.strong("Asset 3D / Prefab por Prompt:");
             ui.add(egui::TextEdit::singleline(&mut self.mm_model_prompt).desired_width(280.0));
-            if ui.button("🧊 Generar y Colocar en Escena").clicked() {
+            if ui.button("Generar y Colocar en Escena").clicked() {
                 let (name, uri) = pick_mesh_for_3d_prompt(&self.mm_model_prompt, self.world.mode);
                 self.spawn_asset(name, uri, [1.0, 1.0, 1.0, 1.0], 0.0, false, None);
-                self.mm_status = format!("✅ Colocado '{}' ({}) reutilizando geometría estilizada + Vault", name, uri);
+                self.mm_status = format!("[OK] Colocado '{}' ({}) reutilizando geometría estilizada + Vault", name, uri);
             }
         });
 

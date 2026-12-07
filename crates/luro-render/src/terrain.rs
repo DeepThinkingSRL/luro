@@ -9,6 +9,25 @@ pub enum TerrainBrush {
     Lower,
     Smooth,
     Flatten,
+    PaintGrass,
+    PaintDirt,
+    PaintStone,
+    PaintSnow,
+}
+
+impl TerrainBrush {
+    /// Returns an RGBA ring highlight color for the 3D terrain brush overlay.
+    pub fn ring_color(self) -> [f32; 4] {
+        match self {
+            TerrainBrush::Raise | TerrainBrush::Lower | TerrainBrush::Smooth | TerrainBrush::Flatten => {
+                [1.0, 0.72, 0.18, 0.95]
+            }
+            TerrainBrush::PaintGrass => [0.24, 0.92, 0.42, 0.95],
+            TerrainBrush::PaintDirt => [0.85, 0.58, 0.32, 0.95],
+            TerrainBrush::PaintStone => [0.68, 0.74, 0.84, 0.95],
+            TerrainBrush::PaintSnow => [0.92, 0.96, 1.0, 0.95],
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -16,6 +35,8 @@ pub struct EditableTerrain {
     pub grid_size: usize,
     pub world_size: f32,
     pub heights: Vec<f32>,
+    /// Per-vertex 4-layer splatmap paint weights: `[grass, dirt_path, stone, snow]`.
+    pub splat_weights: Vec<[f32; 4]>,
 }
 
 impl EditableTerrain {
@@ -44,7 +65,12 @@ impl EditableTerrain {
             grid_size: n,
             world_size,
             heights,
+            splat_weights: vec![[0.0; 4]; n * n],
         }
+    }
+
+    pub fn clear_splats(&mut self) {
+        self.splat_weights.fill([0.0; 4]);
     }
 
     /// Bilinearly samples the exact terrain world Y height at `(world_x, world_z)`.
@@ -75,6 +101,9 @@ impl EditableTerrain {
     /// Applies an interactive sculpting brush at `(world_x, world_z)` in real time.
     pub fn sculpt(&mut self, world_x: f32, world_z: f32, radius: f32, strength: f32, brush: TerrainBrush) {
         let n = self.grid_size;
+        if self.splat_weights.len() != n * n {
+            self.splat_weights.resize(n * n, [0.0; 4]);
+        }
         let target_h = self.sample_height(world_x, world_z);
         let prev = self.heights.clone();
 
@@ -111,6 +140,24 @@ impl EditableTerrain {
                             + prev[idx])
                             / 5.0;
                         self.heights[idx] = prev[idx] + (avg - prev[idx]) * (falloff * 0.65);
+                    }
+                    TerrainBrush::PaintGrass
+                    | TerrainBrush::PaintDirt
+                    | TerrainBrush::PaintStone
+                    | TerrainBrush::PaintSnow => {
+                        let ch = match brush {
+                            TerrainBrush::PaintGrass => 0,
+                            TerrainBrush::PaintDirt => 1,
+                            TerrainBrush::PaintStone => 2,
+                            TerrainBrush::PaintSnow => 3,
+                            _ => 0,
+                        };
+                        let alpha = (falloff * (strength * 2.2).clamp(0.12, 1.0)).clamp(0.0, 0.92);
+                        let w = &mut self.splat_weights[idx];
+                        for (c, val) in w.iter_mut().enumerate() {
+                            let target = if c == ch { 1.0 } else { 0.0 };
+                            *val = (*val + (target - *val) * alpha).clamp(0.0, 1.0);
+                        }
                     }
                 }
             }
@@ -170,6 +217,24 @@ impl EditableTerrain {
                 // Highland snow on high non-vertical peaks
                 let snow_w = smooth(2.8, 4.3, py) * (1.0 - smooth(0.32, 0.55, slope));
                 rgb = lerp3(rgb, snow, snow_w);
+
+                // Artist-painted 4-layer splatmap override ([grass, dirt_path, stone, snow])
+                if let Some(&w) = self.splat_weights.get(z * n + x) {
+                    let sum = w[0] + w[1] + w[2] + w[3];
+                    if sum > 0.001 {
+                        let inv = 1.0 / sum;
+                        let g_col = [0.32 + patch, 0.68 + patch * 0.7, 0.26];
+                        let d_col = [0.60 + patch * 0.4, 0.44 + patch * 0.3, 0.27];
+                        let s_col = [0.46 + patch * 0.4, 0.48 + patch * 0.4, 0.53];
+                        let n_col = [0.94, 0.96, 1.00];
+                        let painted = [
+                            (g_col[0] * w[0] + d_col[0] * w[1] + s_col[0] * w[2] + n_col[0] * w[3]) * inv,
+                            (g_col[1] * w[0] + d_col[1] * w[1] + s_col[1] * w[2] + n_col[1] * w[3]) * inv,
+                            (g_col[2] * w[0] + d_col[2] * w[1] + s_col[2] * w[2] + n_col[2] * w[3]) * inv,
+                        ];
+                        rgb = lerp3(rgb, painted, sum.clamp(0.0, 1.0));
+                    }
+                }
                 let color = [rgb[0], rgb[1], rgb[2], 1.0];
 
                 vertices.push(Vertex3D {
@@ -206,5 +271,24 @@ mod tests {
         t.sculpt(0.0, 0.0, 6.0, 3.0, TerrainBrush::Raise);
         let after = t.sample_height(0.0, 0.0);
         assert!(after > before + 2.0, "Expected sculpted hill > {}, got {}", before + 2.0, after);
+    }
+
+    #[test]
+    fn terrain_splat_paint_modifies_weights_and_mesh_colors() {
+        let mut t = EditableTerrain::default_valley(32, 48.0);
+        let mesh_before = t.build_mesh();
+        t.sculpt(0.0, 0.0, 5.0, 0.4, TerrainBrush::PaintDirt);
+        let center_idx = 16 * 32 + 16;
+        assert!(
+            t.splat_weights[center_idx][1] > 0.35,
+            "Dirt splat channel should increase at brush center, got {:?}",
+            t.splat_weights[center_idx]
+        );
+        let mesh_after = t.build_mesh();
+        assert_ne!(
+            mesh_before.vertices[center_idx].color,
+            mesh_after.vertices[center_idx].color,
+            "Painted dirt path must update terrain vertex color"
+        );
     }
 }

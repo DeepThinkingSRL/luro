@@ -250,7 +250,13 @@ fn ai_studio_dock_state() -> DockState<EditorTab> {
         0.76,
         vec![
             EditorTab::Assets,
+            EditorTab::BehaviorGraph,
+            EditorTab::ShaderGraph,
+            EditorTab::Animator,
             EditorTab::UiDesigner,
+            EditorTab::LuauEditor,
+            EditorTab::MultimodalAi,
+            EditorTab::Vault,
             EditorTab::Console,
             EditorTab::ProfilerQa,
             EditorTab::Export,
@@ -500,8 +506,8 @@ impl LuroEditorApp {
 
         let welcome_chat = vec![ChatEntry {
             is_user: false,
-            text: "¡Hola! Estás en **Luro Pro** con docking libre estilo Unreal 5.\nPídeme editar el mundo en vivo (con Ctrl+Z atómico y 0 tokens por el Vault):\n• \"crea 3 montañas y un lago de agua\"\n• \"agrega un bosque de 8 árboles y una aldea de 3 casas\"\n• \"pon noche neon y agrega una luz dorada\"\n• También prueba las pestañas **🔮 Shader Graph**, **🦴 Animador .glb** y **🧬 Gen IA (PBR/3D)** abajo!".into(),
-            badge: Some("⚡ Unreal-5 Tier · 0 Tokens Base".into()),
+            text: "¡Hola! Estás en **Luro Pro** con docking libre estilo Unreal 5.\nPídeme editar el mundo en vivo (con Ctrl+Z atómico y 0 tokens por el Vault):\n- \"crea 3 montañas y un lago de agua\"\n- \"agrega un bosque de 8 árboles y una aldea de 3 casas\"\n- \"pon noche neon y agrega una luz dorada\"\n- También prueba las pestañas **Shader Graph**, **Animador .glb** y **Gen IA (PBR/3D)** abajo!".into(),
+            badge: Some("Unreal-5 Tier | 0 Tokens Base".into()),
         }];
 
         let default_luau = "--!strict\n-- Script Luau sandboxed en vivo\nfunction on_update(dt: number)\n    move(math.cos(pos_x + dt) * 0.5 * dt, 0.0, 0.0)\nend\n".to_string();
@@ -510,7 +516,7 @@ impl LuroEditorApp {
         let behavior_status = "OK · Blueprint compilado a Luau --!strict (0 tokens)".to_string();
 
         Self {
-            dock_state: default_dock_state(),
+            dock_state: ai_studio_dock_state(),
             world: active_world,
             session: EditorSession::default(),
             camera: active_camera,
@@ -677,6 +683,11 @@ impl LuroEditorApp {
                 self.terrain.grid_size = gs;
                 self.terrain.world_size = td.world_size;
                 self.terrain.heights = td.heights.clone();
+                self.terrain.splat_weights = if td.splat_weights.len() == gs * gs {
+                    td.splat_weights.clone()
+                } else {
+                    vec![[0.0; 4]; gs * gs]
+                };
             }
         }
         self.terrain_dirty = true;
@@ -1144,7 +1155,7 @@ impl LuroEditorApp {
                 TerrainAiOp::RaiseHill { x, z, radius, strength } => {
                     for sub in 1..=3 {
                         steps.push(LiveAiStep {
-                            label: format!("🏔 Esculpiendo montaña {} (etapa {sub}/3)...", idx + 1),
+                            label: format!("Esculpiendo montaña {} (etapa {sub}/3)...", idx + 1),
                             action: LiveAiAction::SculptTerrain(TerrainAiOp::RaiseHill {
                                 x,
                                 z,
@@ -1156,7 +1167,7 @@ impl LuroEditorApp {
                 }
                 TerrainAiOp::CarveValley { x, z, radius, strength } => {
                     steps.push(LiveAiStep {
-                        label: format!("🏞 Tallando valle {}...", idx + 1),
+                        label: format!("Tallando valle {}...", idx + 1),
                         action: LiveAiAction::SculptTerrain(TerrainAiOp::CarveValley { x, z, radius, strength }),
                     });
                 }
@@ -1177,12 +1188,12 @@ impl LuroEditorApp {
             let mut empty_base = SceneDocument::new(&new_scene.name, new_scene.mode);
             empty_base.ambient_color = new_scene.ambient_color;
             steps.push(LiveAiStep {
-                label: format!("🌍 Preparando mundo '{}' ({:?})...", new_scene.name, new_scene.mode),
+                label: format!("Preparando mundo '{}' ({:?})...", new_scene.name, new_scene.mode),
                 action: LiveAiAction::ApplyFinalScene(empty_base),
             });
             for bp in new_scene.entities {
                 steps.push(LiveAiStep {
-                    label: format!("✨ Colocando {}...", bp.name),
+                    label: format!("Colocando {}...", bp.name),
                     action: LiveAiAction::SpawnEntity(bp),
                 });
             }
@@ -1195,7 +1206,7 @@ impl LuroEditorApp {
             for bp in &after_doc.entities {
                 if !existing_ids.contains(&bp.uuid) {
                     steps.push(LiveAiStep {
-                        label: format!("✨ Construyendo {}...", bp.name),
+                        label: format!("Construyendo {}...", bp.name),
                         action: LiveAiAction::SpawnEntity(bp.clone()),
                     });
                 }
@@ -1203,7 +1214,7 @@ impl LuroEditorApp {
 
             if after_doc.ambient_color != before_scene.ambient_color {
                 steps.push(LiveAiStep {
-                    label: "🎨 Ajustando atmósfera e iluminación...".into(),
+                    label: "Ajustando atmósfera e iluminación...".into(),
                     action: LiveAiAction::SetAmbient(after_doc.ambient_color),
                 });
             }
@@ -1211,7 +1222,7 @@ impl LuroEditorApp {
             // Final sync ensures deletes/parameter/color updates are 100% exact
             if !reply.actions_taken.is_empty() {
                 steps.push(LiveAiStep {
-                    label: "✅ Aplicando ajustes finales de escena...".into(),
+                    label: "Aplicando ajustes finales de escena...".into(),
                     action: LiveAiAction::ApplyFinalScene(after_doc),
                 });
             }
@@ -1221,7 +1232,7 @@ impl LuroEditorApp {
             self.chat_history.push(ChatEntry {
                 is_user: false,
                 text: reply.message,
-                badge: Some("⚡ 0 tokens".into()),
+                badge: Some("0 tokens".into()),
             });
             return;
         }
@@ -1244,9 +1255,9 @@ impl LuroEditorApp {
             final_message: reply.message,
         });
         let src_tag = if reply.used_llm_tool_calling {
-            format!("🤖 LLM Tool-Calling ({} herramientas)", reply.tool_calls_executed)
+            format!("LLM Tool-Calling ({} herramientas)", reply.tool_calls_executed)
         } else {
-            "⚡ Local 0-tokens".into()
+            "Local 0-tokens".into()
         };
         self.toast(format!("{src_tag} · Previsualizando {total} paso(s) en vivo..."));
     }
@@ -1304,13 +1315,13 @@ impl LuroEditorApp {
             session.finished = true;
             let badge = if session.used_llm_tool_calling {
                 format!(
-                    "🤖 LLM Tool-Calling ({} tools · {} tokens · ~{} ahorrados)",
+                    "LLM Tool-Calling ({} tools | {} tokens | ~{} ahorrados)",
                     session.tool_calls_executed, session.tokens_used, session.tokens_saved
                 )
             } else if session.tokens_used == 0 {
-                format!("⚡ 0 tokens · ~{} ahorrados · Aceptar o Revertir", session.tokens_saved)
+                format!("0 tokens | ~{} ahorrados | Aceptar o Revertir", session.tokens_saved)
             } else {
-                format!("🤖 {} tokens · Aceptar o Revertir", session.tokens_used)
+                format!("{} tokens | Aceptar o Revertir", session.tokens_used)
             };
             let msg = session.final_message.clone();
             self.log(format!("[AI Copilot Live] {msg}"));
@@ -1351,7 +1362,7 @@ impl LuroEditorApp {
                 before: session.before_scene,
                 after: after_scene,
             });
-            self.toast("✅ Cambios de la IA confirmados (Ctrl+Z disponible)");
+            self.toast("Cambios de la IA confirmados (Ctrl+Z disponible)");
         }
     }
 
@@ -1760,6 +1771,7 @@ impl LuroEditorApp {
                 grid_size: self.terrain.grid_size as u32,
                 world_size: self.terrain.world_size,
                 heights: self.terrain.heights.clone(),
+                splat_weights: self.terrain.splat_weights.clone(),
             });
         }
         let doc = self.world.to_scene_document();
@@ -1781,7 +1793,7 @@ impl LuroEditorApp {
                 let r = self.estimate_entity_footprint(sel).max(1.2);
                 self.camera.focus_on(pos, r);
                 self.active_camera_preset = CameraViewPreset::Perspective;
-                self.toast("🎯 Cámara enfocada en la selección");
+                self.toast("Cámara enfocada en la selección");
             }
         }
     }
