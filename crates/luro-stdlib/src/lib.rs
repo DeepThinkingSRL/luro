@@ -246,6 +246,9 @@ pub struct StdlibRuntimeState {
     pub player_melee_damage: f32,
     pub player_invuln_timer: f32,
     pub player_attack_cooldown: f32,
+    pub player_dodge_cooldown: f32,
+    pub player_dodge_timer: f32,
+    pub player_dodge_dir: Vec3,
     pub player_ammo: u32,
     pub player_max_ammo: u32,
     pub ammo_regen_timer: f32,
@@ -289,6 +292,9 @@ impl Default for StdlibRuntimeState {
             player_melee_damage: 35.0,
             player_invuln_timer: 0.0,
             player_attack_cooldown: 0.0,
+            player_dodge_cooldown: 0.0,
+            player_dodge_timer: 0.0,
+            player_dodge_dir: Vec3::NEG_Z,
             player_ammo: 30,
             player_max_ammo: 30,
             ammo_regen_timer: 0.0,
@@ -332,6 +338,8 @@ impl StdlibRuntimeState {
         self.player_melee_damage = 35.0;
         self.player_invuln_timer = 0.0;
         self.player_attack_cooldown = 0.0;
+        self.player_dodge_cooldown = 0.0;
+        self.player_dodge_timer = 0.0;
         self.player_ammo = self.player_max_ammo;
         self.ammo_regen_timer = 0.0;
         self.enemy_hp.clear();
@@ -622,6 +630,15 @@ impl StdlibRuntimeState {
         self.nav_repath_timer += dt;
         self.player_invuln_timer = (self.player_invuln_timer - dt).max(0.0);
         self.player_attack_cooldown = (self.player_attack_cooldown - dt).max(0.0);
+        self.player_dodge_cooldown = (self.player_dodge_cooldown - dt).max(0.0);
+        self.player_dodge_timer = (self.player_dodge_timer - dt).max(0.0);
+
+        // Real-time Day-Night Cycle (advances sun/moon & ambient sky smoothly when cycle_speed > 0)
+        if world.environment.cycle_speed > 0.001 {
+            world.environment.time_of_day =
+                (world.environment.time_of_day + dt * world.environment.cycle_speed * 0.4) % 24.0;
+            apply_day_night_lighting(world, world.environment.time_of_day);
+        }
         if self.player_ammo < self.player_max_ammo {
             self.ammo_regen_timer += dt;
             if self.ammo_regen_timer >= 0.9 {
@@ -774,7 +791,26 @@ impl StdlibRuntimeState {
                     let Some(cur_pos) = cur_pos else { continue };
 
                     let dir = Vec3::new(move_x, 0.0, -move_y).normalize_or_zero();
-                    let desired_delta = Vec3::new(dir.x * speed * dt, 0.0, dir.z * speed * dt);
+                    // Trigger Dodge Dash [C] with 0.22s burst + 0.32s invulnerability frames
+                    if input.is_action_just_pressed("dodge") && self.player_dodge_cooldown <= 0.0 {
+                        let facing = world
+                            .ecs
+                            .get::<&Transform3D>(entity)
+                            .ok()
+                            .map(|t| (t.rotation * Vec3::Z).normalize_or_zero())
+                            .unwrap_or(Vec3::NEG_Z);
+                        self.player_dodge_dir = if dir.length_squared() > 0.01 { dir } else { facing };
+                        self.player_dodge_timer = 0.22;
+                        self.player_dodge_cooldown = 1.05;
+                        self.player_invuln_timer = self.player_invuln_timer.max(0.32);
+                        self.events_emitted.push("sfx:slash".into());
+                        self.spawn_popup(cur_pos, "DASH!", [125, 211, 252]);
+                    }
+                    let desired_delta = if self.player_dodge_timer > 0.0 {
+                        self.player_dodge_dir * (speed * 2.45 * dt)
+                    } else {
+                        Vec3::new(dir.x * speed * dt, 0.0, dir.z * speed * dt)
+                    };
 
                     // 1. Rapier KinematicCharacterController wall-sliding (when PhysicsWorld is attached)
                     let mut next_pos = if let Some(phys) = physics.as_deref_mut() {
@@ -1348,6 +1384,40 @@ impl StdlibRuntimeState {
                             }
                         }
                     }
+
+                    // Destructible Crates & Breakables ("builtin://crate_wood" or Tag("Destructible"))
+                    let mut broken_crates: Vec<(Uuid, Vec3)> = Vec::new();
+                    for (_e, (stable, t, mesh_opt, tag_opt)) in world
+                        .ecs
+                        .query::<(&StableId, &Transform3D, Option<&MeshComponent>, Option<&Tag>)>()
+                        .iter()
+                    {
+                        let is_breakable = tag_opt.map(|tg| tg.0 == "Destructible").unwrap_or(false)
+                            || mesh_opt.map(|m| m.mesh_uri == "builtin://crate_wood").unwrap_or(false);
+                        if is_breakable && (t.position - p_pos).length() <= 3.1 {
+                            broken_crates.push((stable.0, t.position));
+                        }
+                    }
+                    for (crate_id, c_pos) in broken_crates {
+                        world.despawn_by_uuid(crate_id);
+                        self.add_camera_shake(0.22);
+                        self.events_emitted.push("sfx:enemy_hit".into());
+                        // Spawn brief spark debris burst
+                        let mut burst = EntityBlueprint::new("CrateDebris");
+                        burst.transform = Transform3D::from_xyz(c_pos.x, c_pos.y + 0.3, c_pos.z);
+                        burst.particle_emitter = Some(ParticleEmitterComponent::sparks());
+                        let bid = burst.uuid;
+                        world.spawn_blueprint(&burst);
+                        self.transient_vfx.push((bid, 0.0, 0.45));
+                        // Drop loot: Potion or +20 gold points!
+                        if ((self.score + self.collected_count) % 2) == 0 {
+                            *self.inventory.entry("HealthPotion".into()).or_insert(0) += 1;
+                            self.spawn_popup(c_pos, "+1 POCIÓN!", [52, 211, 153]);
+                        } else {
+                            self.score += 20;
+                            self.spawn_popup(c_pos, "+20 ORO!", [250, 204, 21]);
+                        }
+                    }
                 }
             }
 
@@ -1483,6 +1553,41 @@ impl StdlibRuntimeState {
         self.update_quest_progress();
         self.sync_ui_canvas(world);
     }
+}
+
+/// Updates the world's directional Sun/Moon light and ambient sky color from a 0..24 hour clock.
+pub fn apply_day_night_lighting(world: &mut LuroWorld, hour: f32) {
+    let h = hour.rem_euclid(24.0);
+    let sun_angle = ((h - 6.0) / 12.0) * std::f32::consts::PI; // 6:00 sunrise -> 12:00 zenith -> 18:00 sunset
+    let elev = sun_angle.sin();
+    let day_t = elev.clamp(0.0, 1.0);
+    let dusk_t = (1.0 - (elev.abs() * 3.2).min(1.0)).max(0.0);
+
+    let sun_pos = Vec3::new(sun_angle.cos() * 24.0, elev.max(0.18) * 26.0, 12.0);
+    let sun_col = [
+        0.55 + 0.45 * day_t + 0.18 * dusk_t,
+        0.60 + 0.34 * day_t - 0.12 * dusk_t,
+        0.92 - 0.06 * day_t - 0.35 * dusk_t,
+    ];
+    let intensity = 0.85 + 1.55 * day_t;
+
+    for (_e, (t, light)) in world.ecs.query_mut::<(&mut Transform3D, &mut LightComponent)>() {
+        if light.kind == LightKind::Directional {
+            t.position = sun_pos;
+            light.color = [
+                sun_col[0].clamp(0.2, 1.2),
+                sun_col[1].clamp(0.2, 1.2),
+                sun_col[2].clamp(0.2, 1.2),
+            ];
+            light.intensity = intensity;
+        }
+    }
+    world.ambient_color = [
+        (0.07 + 0.16 * day_t + 0.14 * dusk_t).clamp(0.05, 0.45),
+        (0.08 + 0.18 * day_t + 0.05 * dusk_t).clamp(0.05, 0.45),
+        (0.18 + 0.12 * day_t - 0.04 * dusk_t).clamp(0.08, 0.45),
+        1.0,
+    ];
 }
 
 fn parse_f32(params: &BTreeMap<String, String>, key: &str, default: f32) -> f32 {
@@ -2998,5 +3103,50 @@ mod tests {
             .unwrap()
             .base_color;
         assert_eq!(restored_col, orig_col);
+    }
+
+    #[test]
+    fn dodge_dash_grants_iframes_and_melee_breaks_wooden_crates_for_loot() {
+        let mut scene = SceneDocument::new("DodgeAndCrates", SceneMode::D3);
+        scene.environment.cycle_speed = 2.0;
+
+        let mut player = EntityBlueprint::new("HeroPlayer");
+        player.tag = Some("Player".into());
+        player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+        player.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.tps_3d".into(),
+            params: BTreeMap::new(),
+        });
+        scene.entities.push(player);
+
+        let mut crate_bp = EntityBlueprint::new("SupplyCrate_1");
+        crate_bp.transform = Transform3D::from_xyz(0.0, 0.5, 1.5);
+        crate_bp.mesh = Some(MeshComponent::primitive("builtin://crate_wood", [1.0; 4]));
+        let crate_id = crate_bp.uuid;
+        scene.entities.push(crate_bp);
+
+        let mut world = LuroWorld::from_scene(&scene);
+        let mut stdlib = StdlibRuntimeState::default();
+        let mut input = InputState::new(InputMap::default_action_map());
+
+        // 1. Dodge Dash on [C] grants i-frames & bursts forward
+        input.set_source(InputSource::Key("C".into()), true);
+        stdlib.tick(&mut world, &input, 0.05);
+        assert!(stdlib.player_invuln_timer > 0.2);
+        assert!(stdlib.player_dodge_timer > 0.1);
+        assert!(world.environment.time_of_day > 11.5);
+
+        // 2. Melee slash [F] breaks the wooden crate and awards loot (potion or score)
+        let pots_before = *stdlib.inventory.get("HealthPotion").unwrap_or(&0);
+        let score_before = stdlib.score;
+        input.begin_frame();
+        input.set_source(InputSource::Key("C".into()), false);
+        input.set_source(InputSource::Key("F".into()), true);
+        stdlib.tick(&mut world, &input, 0.05);
+        assert!(world.entity_by_uuid(crate_id).is_none(), "Crate should be shattered");
+        assert!(
+            *stdlib.inventory.get("HealthPotion").unwrap_or(&0) > pots_before || stdlib.score > score_before,
+            "Shattering crate should grant potion or gold loot"
+        );
     }
 }

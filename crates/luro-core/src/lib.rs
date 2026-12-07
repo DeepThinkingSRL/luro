@@ -11,10 +11,11 @@ pub mod world;
 pub use events::{EventBus, GameEvent};
 pub use project::{AiBudgetMode, ExportConfig, ProjectManifest};
 pub use scene::{
-    CameraComponent, CameraProjection, ColliderShape, EntityBlueprint, LightComponent, LightKind,
-    MaterialDocument, MeshComponent, ParticleEmitterComponent, ParticlePreset, PrefabDocument,
-    PrefabOverride, RigidBodyKind, SceneDocument, SceneError, SceneMode, ScriptAttachment,
-    SpriteComponent, TerrainHeightData, UiAnchor, UiCanvas, UiWidget, UiWidgetKind,
+    CameraComponent, CameraProjection, ColliderShape, EntityBlueprint, EnvironmentSettings,
+    LightComponent, LightKind, MaterialDocument, MeshComponent, ParticleEmitterComponent,
+    ParticlePreset, PrefabDocument, PrefabOverride, RigidBodyKind, SceneDocument, SceneError,
+    SceneMode, ScriptAttachment, SpriteComponent, TerrainHeightData, UiAnchor, UiCanvas, UiWidget,
+    UiWidgetKind, WeatherKind,
 };
 pub use time::GameClock;
 pub use transform::{GlobalTransform, Hierarchy, Transform2D, Transform3D};

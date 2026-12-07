@@ -94,7 +94,7 @@ cargo run -p luro-cli -- build --target steam-windows --scene examples/luro_chro
 cargo run -p luro-cli -- build --target android --scene examples/luro_chronicles/scenes/level1_valley.lscene
 cargo run -p luro-cli -- build --target ios --scene examples/luro_chronicles/scenes/level1_valley.lscene
 
-# 7. Ejecutar toda la suite de pruebas del workspace (63 tests, incluye test GPU wgpu)
+# 7. Ejecutar toda la suite de pruebas del workspace (64 tests, incluye test GPU wgpu)
 cargo test --workspace
 ```
 

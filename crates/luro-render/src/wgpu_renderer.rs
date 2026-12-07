@@ -7,7 +7,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use luro_core::{
     ColliderShape, GlobalTransform, LightComponent, LightKind, LuroWorld, MeshComponent,
-    ParticleEmitterComponent, ParticlePreset, SceneMode, SpriteComponent, StableId,
+    ParticleEmitterComponent, ParticlePreset, SceneMode, SpriteComponent, StableId, WeatherKind,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
@@ -2439,6 +2439,62 @@ impl WgpuSceneRenderer {
                     };
                     col[3] = col[3].clamp(0.05, 1.0);
                     push_particle_quad(&mut particle_verts, origin + offset, right, up, size, col);
+                }
+            }
+
+            // Camera-centered Dynamic GPU Weather System (Rain, Snow, Volcanic Embers)
+            if world.environment.weather != WeatherKind::Clear {
+                let weather_origin = camera.target;
+                let w_count = 96u32;
+                for i in 0..w_count {
+                    let s1 = ((i as f32) * 12.9898 + 4.1414).sin() * 43_758.547;
+                    let s2 = ((i as f32) * 78.233 + 1.618).sin() * 21_345.123;
+                    let rx = (s1.fract().abs() * 2.0 - 1.0) * 16.0;
+                    let rz = (s2.fract().abs() * 2.0 - 1.0) * 16.0;
+                    let phase = (i as f32) / (w_count as f32);
+                    match world.environment.weather {
+                        WeatherKind::Rain => {
+                            let fall = (elapsed * 1.45 + phase).fract();
+                            let pos = weather_origin + Vec3::new(rx - fall * 1.8, (1.0 - fall) * 13.0, rz);
+                            push_particle_quad(
+                                &mut particle_verts,
+                                pos,
+                                right * 0.35,
+                                up * 2.6,
+                                0.08,
+                                [0.70, 0.86, 1.0, 0.62],
+                            );
+                        }
+                        WeatherKind::Snow => {
+                            let fall = (elapsed * 0.24 + phase).fract();
+                            let sway_x = (elapsed * 1.6 + i as f32).sin() * 1.1;
+                            let sway_z = (elapsed * 1.2 + i as f32 * 0.7).cos() * 1.1;
+                            let pos = weather_origin + Vec3::new(rx + sway_x, (1.0 - fall) * 11.5, rz + sway_z);
+                            push_particle_quad(
+                                &mut particle_verts,
+                                pos,
+                                right,
+                                up,
+                                0.11,
+                                [0.95, 0.98, 1.0, 0.85],
+                            );
+                        }
+                        WeatherKind::Embers => {
+                            let rise = (elapsed * 0.42 + phase).fract();
+                            let swirl = (elapsed * 2.1 + i as f32).sin() * 1.4;
+                            let pos = weather_origin + Vec3::new(rx + swirl, rise * 10.0, rz + swirl * 0.6);
+                            let alpha = (1.0 - rise) * 0.95;
+                            push_particle_quad(
+                                &mut particle_verts,
+                                pos,
+                                right,
+                                up,
+                                0.09,
+                                [1.3, 0.56 * (1.0 - rise * 0.4), 0.12, alpha],
+                            );
+                        }
+                        WeatherKind::Clear => {}
+                    }
                 }
             }
             if !particle_verts.is_empty() {

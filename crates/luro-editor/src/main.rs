@@ -23,7 +23,7 @@ use luro_core::{
     MaterialDocument, MeshComponent, Name, ParticleEmitterComponent, ParticlePreset,
     PrefabDocument, PrefabOverride, RigidBodyKind, SceneDocument, SceneMode, ScriptAttachment,
     ScriptList, SpriteComponent, Tag, TerrainHeightData, Transform3D, UiAnchor, UiCanvas, UiWidget,
-    UiWidgetKind,
+    UiWidgetKind, WeatherKind,
 };
 use luro_editor::{
     EditorCommand, EditorPlayState, EditorSession, GizmoMode, UiPreviewDevice,
@@ -39,7 +39,7 @@ use luro_render::{
 use luro_runtime::{cook_and_export, CookReport, ExportTarget, LuroRuntime, SaveGameSlot, SteamPlatform};
 use luro_scripting::{BehaviorGraph, BehaviorNodeKind, SandboxPolicy, ScriptHost};
 use luro_stdlib::procedural::{self, GameTemplateKind};
-use luro_stdlib::{CapabilityMode, GamePlayStatus, StdlibRuntimeState};
+use luro_stdlib::{apply_day_night_lighting, CapabilityMode, GamePlayStatus, StdlibRuntimeState};
 use luro_vault::{AssetKind, AssetManifest, AssetOrigin, VaultIndex, VaultQuery};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -311,6 +311,9 @@ struct LuroEditorApp {
     behavior_link_source: Option<u32>,
     behavior_file_path: String,
     rebinding_action: Option<String>,
+    camera_bookmarks: [Option<(Vec3, Vec3)>; 4],
+    camera_glide_target: Option<(Vec3, Vec3)>,
+    turntable_mode: bool,
 
     // Multimodal PBR & 3D Generator
     mm_config: MultimodalConfig,
@@ -662,6 +665,9 @@ impl LuroEditorApp {
             behavior_link_source: None,
             behavior_file_path: "assets/blueprints/patrol.lblueprint".into(),
             rebinding_action: None,
+            camera_bookmarks: [None, None, None, None],
+            camera_glide_target: None,
+            turntable_mode: false,
             mm_config: MultimodalConfig::default(),
             mm_pbr_prompt: "piedra volcanica con grietas de lava".into(),
             mm_model_prompt: "torre oscura de cristal".into(),
@@ -1931,6 +1937,25 @@ impl LuroEditorApp {
                             ui.close_menu();
                         }
                         ui.separator();
+                        ui.label(egui::RichText::new("Campaña Demo & Escenas").size(10.5).color(egui::Color32::from_rgb(56, 189, 248)));
+                        for &(lbl, path) in &[
+                            ("Chronicles: Nivel 1 (Valle)", "examples/luro_chronicles/scenes/level1_valley.lscene"),
+                            ("Chronicles: Nivel 2 (Ciudadela Boss)", "examples/luro_chronicles/scenes/level2_citadel.lscene"),
+                            ("Aventura 3D (Ejemplo)", "examples/adventure_3d/scenes/main.lscene"),
+                            ("Plataformas 2D (Ejemplo)", "examples/platformer_2d/scenes/main.lscene"),
+                        ] {
+                            if ui.button(lbl).clicked() {
+                                if let Ok(doc) = SceneDocument::load_from_file(path) {
+                                    self.scene_path = path.to_string();
+                                    self.load_scene_doc(doc, lbl);
+                                    self.toast(format!("Abierta escena: {lbl}"));
+                                } else {
+                                    self.toast(format!("No se encontró {path}"));
+                                }
+                                ui.close_menu();
+                            }
+                        }
+                        ui.separator();
                         ui.label(egui::RichText::new("Templates Jugables").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
                         for &kind in GameTemplateKind::all() {
                             if ui.button(kind.label()).clicked() {
@@ -3095,6 +3120,41 @@ impl LuroEditorApp {
                                 self.toast("Controles restaurados por defecto");
                             }
                         });
+                    });
+                    ui.menu_button(egui::RichText::new("Clima").size(10.5), |ui| {
+                        ui.label(egui::RichText::new("CLIMA GPU EN VIVO").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
+                        for &w in WeatherKind::all() {
+                            if ui.selectable_label(self.world.environment.weather == w, w.label()).clicked() {
+                                self.world.environment.weather = w;
+                                self.toast(format!("Clima GPU: {}", w.label()));
+                            }
+                        }
+                        ui.separator();
+                        ui.label(egui::RichText::new("CICLO DÍA / NOCHE").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
+                        if ui.add(egui::Slider::new(&mut self.world.environment.time_of_day, 0.0..=24.0).text("Hora")).changed() {
+                            let tod = self.world.environment.time_of_day;
+                            apply_day_night_lighting(&mut self.world, tod);
+                        }
+                        ui.add(egui::Slider::new(&mut self.world.environment.cycle_speed, 0.0..=4.0).text("Velocidad"));
+                    });
+                    ui.menu_button(egui::RichText::new("Cámara").size(10.5), |ui| {
+                        ui.label(egui::RichText::new("CÁMARA CINEMÁTICA & BOOKMARKS").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
+                        ui.checkbox(&mut self.turntable_mode, "Turntable 360° Showcase");
+                        ui.separator();
+                        for idx in 0..4 {
+                            let has_bm = self.camera_bookmarks[idx].is_some();
+                            ui.horizontal(|ui| {
+                                ui.label(format!("Vista #{}:", idx + 1));
+                                if ui.small_button("Guardar").clicked() {
+                                    self.camera_bookmarks[idx] = Some((self.camera.position, self.camera.target));
+                                    self.toast(format!("Bookmark de cámara #{} guardado (Ctrl+{})", idx + 1, idx + 1));
+                                }
+                                if ui.add_enabled(has_bm, egui::Button::new("Ir").small()).clicked() {
+                                    self.camera_glide_target = self.camera_bookmarks[idx];
+                                    self.turntable_mode = false;
+                                }
+                            });
+                        }
                     });
                     ui.menu_button(egui::RichText::new("Sky/AA").size(10.5), |ui| {
                         ui.label(egui::RichText::new("SKYBOX & HDRI IBL").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
@@ -7022,6 +7082,20 @@ impl eframe::App for LuroEditorApp {
                         self.sculpt_mode = false;
                         self.session.gizmo_mode = GizmoMode::Scale;
                     }
+                    // Camera Bookmarks hotkeys: Ctrl+1..4 to save, 1..4 to smooth glide
+                    for (idx, key) in [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4]
+                        .iter()
+                        .enumerate()
+                    {
+                        if i.key_pressed(*key) {
+                            if i.modifiers.ctrl {
+                                self.camera_bookmarks[idx] = Some((self.camera.position, self.camera.target));
+                            } else if let Some(bm) = self.camera_bookmarks[idx] {
+                                self.camera_glide_target = Some(bm);
+                                self.turntable_mode = false;
+                            }
+                        }
+                    }
                 }
             });
             if want_dup {
@@ -7032,6 +7106,27 @@ impl eframe::App for LuroEditorApp {
             }
             if want_focus {
                 self.focus_selected_entity();
+            }
+
+            // Live Day-Night Cycle in Edit Mode + Turntable 360° + Camera Bookmark Smooth Glide
+            if self.world.environment.cycle_speed > 0.001 {
+                self.world.environment.time_of_day =
+                    (self.world.environment.time_of_day + dt * self.world.environment.cycle_speed * 0.4) % 24.0;
+                let tod = self.world.environment.time_of_day;
+                apply_day_night_lighting(&mut self.world, tod);
+            }
+            if self.turntable_mode && self.world.mode == SceneMode::D3 {
+                self.camera.orbit(dt * 0.48, 0.0);
+            }
+            if let Some((goal_pos, goal_target)) = self.camera_glide_target {
+                let s = 1.0 - (-dt * 7.5).exp();
+                self.camera.position = self.camera.position.lerp(goal_pos, s);
+                self.camera.target = self.camera.target.lerp(goal_target, s);
+                if (self.camera.position - goal_pos).length() < 0.05 {
+                    self.camera.position = goal_pos;
+                    self.camera.target = goal_target;
+                    self.camera_glide_target = None;
+                }
             }
         }
 

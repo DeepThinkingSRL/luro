@@ -34,6 +34,7 @@ pub struct LuroWorld {
     pub ambient_color: [f32; 4],
     pub ui_canvas: UiCanvas,
     pub terrain_data: Option<crate::scene::TerrainHeightData>,
+    pub environment: crate::scene::EnvironmentSettings,
     uuid_to_entity: HashMap<Uuid, EntityId>,
 }
 
@@ -46,6 +47,7 @@ impl LuroWorld {
             ambient_color: [0.12, 0.13, 0.16, 1.0],
             ui_canvas: UiCanvas::default_hud(),
             terrain_data: None,
+            environment: crate::scene::EnvironmentSettings::default(),
             uuid_to_entity: HashMap::new(),
         }
     }
@@ -55,6 +57,7 @@ impl LuroWorld {
         world.ambient_color = doc.ambient_color;
         world.ui_canvas = doc.ui_canvas.clone();
         world.terrain_data = doc.terrain_data.clone();
+        world.environment = doc.environment.clone();
         for bp in &doc.entities {
             world.spawn_blueprint(bp);
         }
@@ -384,6 +387,7 @@ impl LuroWorld {
             entities,
             ui_canvas: self.ui_canvas.clone(),
             terrain_data: self.terrain_data.clone(),
+            environment: self.environment.clone(),
         }
     }
 }

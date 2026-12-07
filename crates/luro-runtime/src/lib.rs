@@ -506,6 +506,7 @@ impl ApplicationHandler for StandaloneApp {
                         KeyCode::KeyF => Some("F"),
                         KeyCode::KeyE => Some("E"),
                         KeyCode::KeyQ => Some("Q"),
+                        KeyCode::KeyC => Some("C"),
                         KeyCode::Digit1 => Some("1"),
                         KeyCode::Digit2 => Some("2"),
                         KeyCode::Digit3 => Some("3"),

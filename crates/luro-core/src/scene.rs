@@ -782,6 +782,56 @@ impl UiCanvas {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WeatherKind {
+    #[default]
+    Clear,
+    Rain,
+    Snow,
+    Embers,
+}
+
+impl WeatherKind {
+    pub fn all() -> &'static [WeatherKind] {
+        &[
+            WeatherKind::Clear,
+            WeatherKind::Rain,
+            WeatherKind::Snow,
+            WeatherKind::Embers,
+        ]
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            WeatherKind::Clear => "Despejado",
+            WeatherKind::Rain => "Lluvia",
+            WeatherKind::Snow => "Nieve",
+            WeatherKind::Embers => "Brasas / Volcán",
+        }
+    }
+}
+
+/// Persistent world atmosphere, day-night cycle, and GPU weather configuration.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EnvironmentSettings {
+    pub time_of_day: f32,
+    pub cycle_speed: f32,
+    pub weather: WeatherKind,
+    pub fog_density: f32,
+}
+
+impl Default for EnvironmentSettings {
+    fn default() -> Self {
+        Self {
+            time_of_day: 11.5,
+            cycle_speed: 0.0,
+            weather: WeatherKind::Clear,
+            fog_density: 0.25,
+        }
+    }
+}
+
 /// Optional persisted sculpted terrain heightmap saved inside `.lscene` and `.lpak`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TerrainHeightData {
@@ -801,6 +851,8 @@ pub struct SceneDocument {
     pub ui_canvas: UiCanvas,
     #[serde(default)]
     pub terrain_data: Option<TerrainHeightData>,
+    #[serde(default)]
+    pub environment: EnvironmentSettings,
 }
 
 impl SceneDocument {
@@ -812,6 +864,7 @@ impl SceneDocument {
             entities: Vec::new(),
             ui_canvas: UiCanvas::default_hud(),
             terrain_data: None,
+            environment: EnvironmentSettings::default(),
         }
     }
 
