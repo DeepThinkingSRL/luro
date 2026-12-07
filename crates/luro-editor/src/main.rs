@@ -377,6 +377,10 @@ struct LuroEditorApp {
     net_session: Option<NetSession>,
     coop_join_addr: String,
     coop_avatars: HashMap<u32, uuid::Uuid>,
+    show_project_hub: bool,
+    recent_projects: Vec<(String, String)>,
+    hub_new_project_name: String,
+    hub_new_project_template: usize,
 
     // Collapsible Hierarchy Tree & Reparenting state
     collapsed_entities: HashSet<uuid::Uuid>,
@@ -733,6 +737,10 @@ impl LuroEditorApp {
             net_session: None,
             coop_join_addr: "127.0.0.1:7777".into(),
             coop_avatars: HashMap::new(),
+            show_project_hub: false,
+            recent_projects: load_recent_projects(),
+            hub_new_project_name: "MyLuroGame".into(),
+            hub_new_project_template: 0,
             collapsed_entities: HashSet::new(),
             collapsed_categories: HashSet::new(),
             hierarchy_group_by_category: true,
@@ -2081,8 +2089,20 @@ impl LuroEditorApp {
                         });
 
                     ui.add_space(4.0);
+                    if ui
+                        .small_button(egui::RichText::new("Hub").strong().color(egui::Color32::from_rgb(125, 211, 252)))
+                        .on_hover_text("Luro Project Hub (Proyectos recientes & Crear Nuevo Proyecto)")
+                        .clicked()
+                    {
+                        self.show_project_hub = !self.show_project_hub;
+                    }
 
                     ui.menu_button("Archivo", |ui| {
+                        if ui.button("Luro Project Hub...").clicked() {
+                            self.show_project_hub = true;
+                            ui.close_menu();
+                        }
+                        ui.separator();
                         if ui.button("Nueva Escena 3D (Valle)").clicked() {
                             let doc = procedural::generate_3d_adventure_scene("LuroValley3D", 42);
                             self.load_scene_doc(doc, "Stylized 3D Valley");
@@ -7063,6 +7083,135 @@ impl LuroEditorApp {
         }
     }
 
+    fn draw_project_hub_modal(&mut self, ctx: &egui::Context) {
+        if !self.show_project_hub {
+            return;
+        }
+        let mut open = self.show_project_hub;
+        egui::Window::new("Luro Project Hub — Proyectos Recientes & Creador Visual")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(true)
+            .default_size([720.0, 400.0])
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.columns(2, |cols| {
+                    // Left column: Recent projects & playable demos
+                    cols[0].strong("Proyectos Recientes & Demos");
+                    cols[0].add_space(4.0);
+                    let mut load_path: Option<(String, String)> = None;
+                    egui::ScrollArea::vertical().max_height(310.0).show(&mut cols[0], |ui| {
+                        for (name, path) in &self.recent_projects {
+                            egui::Frame::none()
+                                .fill(egui::Color32::from_rgb(20, 26, 38))
+                                .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(42, 54, 76)))
+                                .rounding(6.0)
+                                .inner_margin(egui::Margin::symmetric(8.0, 6.0))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.vertical(|ui| {
+                                            ui.strong(name);
+                                            ui.label(
+                                                egui::RichText::new(path)
+                                                    .size(10.0)
+                                                    .color(egui::Color32::from_rgb(148, 163, 184)),
+                                            );
+                                        });
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui.small_button("Abrir").clicked() {
+                                                load_path = Some((name.clone(), path.clone()));
+                                            }
+                                        });
+                                    });
+                                });
+                            ui.add_space(4.0);
+                        }
+                    });
+                    if let Some((name, path)) = load_path {
+                        match SceneDocument::load_from_file(&path) {
+                            Ok(doc) => {
+                                self.scene_path = path.clone();
+                                self.load_scene_doc(doc, &name);
+                                record_recent_project(&mut self.recent_projects, &name, &path);
+                                self.show_project_hub = false;
+                                self.toast(format!("Proyecto abierto: {name}"));
+                            }
+                            Err(e) => self.toast(format!("No se pudo abrir '{path}': {e}")),
+                        }
+                    }
+
+                    // Right column: Visual New Project Creator
+                    cols[1].strong("Crear Nuevo Proyecto");
+                    cols[1].add_space(6.0);
+                    cols[1].horizontal(|ui| {
+                        ui.label("Nombre:");
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.hub_new_project_name)
+                                .desired_width(f32::INFINITY),
+                        );
+                    });
+                    cols[1].add_space(6.0);
+                    cols[1].label("Plantilla inicial (0 tokens):");
+                    let templates = [
+                        ("Aventura RPG 3D", "Valle 3D, NPC Tienda, Cristales, Enemigos A* y Portales"),
+                        ("Ciudadela Boss 3D", "Arena del Titán de Obsidiana + Intro Cinemática BossReveal"),
+                        ("Arena Shooter FPS 3D", "Combate de plasma iluminado, pilares neon y oleadas"),
+                        ("Plataformas 2D", "Sprite Sheet GPU animado, colisiones y monedas"),
+                        ("Dungeon Top-Down 2D", "Exploración cenital 2D con muros sólidos y combate"),
+                    ];
+                    for (idx, (title, desc)) in templates.iter().enumerate() {
+                        let sel = self.hub_new_project_template == idx;
+                        if cols[1].selectable_label(sel, format!("{title} — {desc}")).clicked() {
+                            self.hub_new_project_template = idx;
+                        }
+                    }
+                    cols[1].add_space(10.0);
+                    if cols[1]
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("Crear y Abrir Proyecto")
+                                    .strong()
+                                    .color(egui::Color32::WHITE),
+                            )
+                            .fill(egui::Color32::from_rgb(14, 116, 164)),
+                        )
+                        .clicked()
+                    {
+                        let raw_name = self.hub_new_project_name.trim().to_string();
+                        let proj_name = if raw_name.is_empty() { "MyLuroGame" } else { raw_name.as_str() };
+                        let slug: String = proj_name
+                            .chars()
+                            .map(|c| if c.is_ascii_alphanumeric() || c == '_' || c == '-' { c } else { '_' })
+                            .collect();
+                        let proj_dir = PathBuf::from("projects").join(&slug);
+                        let scenes_dir = proj_dir.join("scenes");
+                        let _ = std::fs::create_dir_all(&scenes_dir);
+                        let doc = match self.hub_new_project_template {
+                            1 => procedural::generate_boss_citadel_scene(proj_name, "template://adventure3d"),
+                            2 => procedural::generate_fps_arena_scene(proj_name, 77),
+                            3 => procedural::generate_2d_scene(proj_name, true),
+                            4 => procedural::generate_2d_scene(proj_name, false),
+                            _ => procedural::generate_3d_adventure_scene(proj_name, 42),
+                        };
+                        let manifest = luro_core::ProjectManifest::new(proj_name, doc.mode);
+                        let _ = manifest.save_to_file(proj_dir.join("luro.toml"));
+                        let scene_file = scenes_dir.join("main.lscene");
+                        if let Err(e) = doc.save_to_file(&scene_file) {
+                            self.toast(format!("Error creando proyecto: {e}"));
+                        } else {
+                            let path_str = scene_file.to_string_lossy().replace('\\', "/");
+                            self.scene_path = path_str.clone();
+                            self.load_scene_doc(doc, proj_name);
+                            record_recent_project(&mut self.recent_projects, proj_name, &path_str);
+                            self.show_project_hub = false;
+                            self.toast(format!("Proyecto '{proj_name}' creado en projects/{slug}/"));
+                        }
+                    }
+                });
+            });
+        self.show_project_hub = open;
+    }
+
     fn ui_export(&mut self, ui: &mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
             for &target in ExportTarget::all() {
@@ -7677,6 +7826,8 @@ impl eframe::App for LuroEditorApp {
 
         self.draw_command_palette(ctx);
 
+        self.draw_project_hub_modal(ctx);
+
         // OS Native File Drag & Drop (.glb / .gltf / .lprefab / .lscene directly from Windows Explorer!)
         let (has_hovered_os_files, dropped_paths): (bool, Vec<PathBuf>) = ctx.input(|i| {
             let hovered = !i.raw.hovered_files.is_empty();
@@ -7770,6 +7921,44 @@ impl eframe::App for LuroEditorApp {
         }
 
         ctx.request_repaint();
+    }
+}
+
+fn load_recent_projects() -> Vec<(String, String)> {
+    if let Ok(raw) = std::fs::read_to_string(".luro/recent_projects.json") {
+        if let Ok(list) = serde_json::from_str::<Vec<(String, String)>>(&raw) {
+            if !list.is_empty() {
+                return list;
+            }
+        }
+    }
+    vec![
+        (
+            "Luro Chronicles — Nivel 1 (Valle)".into(),
+            "examples/luro_chronicles/scenes/level1_valley.lscene".into(),
+        ),
+        (
+            "Luro Chronicles — Nivel 2 (Ciudadela Boss)".into(),
+            "examples/luro_chronicles/scenes/level2_citadel.lscene".into(),
+        ),
+        (
+            "Aventura RPG 3D (Demo)".into(),
+            "examples/adventure_3d/scenes/main.lscene".into(),
+        ),
+        (
+            "Plataformas 2D (Demo)".into(),
+            "examples/platformer_2d/scenes/main.lscene".into(),
+        ),
+    ]
+}
+
+fn record_recent_project(list: &mut Vec<(String, String)>, name: &str, path: &str) {
+    list.retain(|(_, p)| p != path);
+    list.insert(0, (name.to_string(), path.to_string()));
+    list.truncate(12);
+    let _ = std::fs::create_dir_all(".luro");
+    if let Ok(json) = serde_json::to_string_pretty(list) {
+        let _ = std::fs::write(".luro/recent_projects.json", json);
     }
 }
 

@@ -26,6 +26,7 @@ pub enum ExportTarget {
     SteamMacos,
     Android,
     Ios,
+    WebWasm,
 }
 
 impl ExportTarget {
@@ -36,6 +37,7 @@ impl ExportTarget {
             ExportTarget::SteamMacos,
             ExportTarget::Android,
             ExportTarget::Ios,
+            ExportTarget::WebWasm,
         ]
     }
 
@@ -46,6 +48,7 @@ impl ExportTarget {
             "steam-macos" | "macos" | "mac" => Some(Self::SteamMacos),
             "android" | "apk" | "aab" => Some(Self::Android),
             "ios" | "iphone" | "ipad" => Some(Self::Ios),
+            "web" | "wasm" | "webgpu" | "itch" | "html5" => Some(Self::WebWasm),
             _ => None,
         }
     }
@@ -57,6 +60,7 @@ impl ExportTarget {
             Self::SteamMacos => "steam-macos",
             Self::Android => "android",
             Self::Ios => "ios",
+            Self::WebWasm => "web-wasm",
         }
     }
 
@@ -67,6 +71,7 @@ impl ExportTarget {
             Self::SteamMacos => "Steam macOS (Metal)",
             Self::Android => "Android (APK/AAB - Vulkan/GLES3)",
             Self::Ios => "iOS (Metal - Xcode)",
+            Self::WebWasm => "Web / itch.io (WebGPU + WASM PWA)",
         }
     }
 
@@ -75,16 +80,17 @@ impl ExportTarget {
     }
 
     pub fn texture_compression(&self) -> &'static str {
-        if self.is_mobile() {
-            "ASTC_4x4 / ETC2"
-        } else {
-            "BC7 (Desktop HDR)"
+        match self {
+            Self::Android | Self::Ios => "ASTC_4x4 / ETC2",
+            Self::WebWasm => "BasisU / WebP (WebGPU)",
+            _ => "BC7 (Desktop HDR)",
         }
     }
 
     pub fn lod_distances(&self) -> [f32; 3] {
         match self {
             Self::Android | Self::Ios => [12.0, 26.0, 58.0],
+            Self::WebWasm => [16.0, 36.0, 76.0],
             Self::SteamLinuxDeck => [18.0, 40.0, 82.0],
             Self::SteamWindows | Self::SteamMacos => [24.0, 52.0, 110.0],
         }
@@ -93,6 +99,7 @@ impl ExportTarget {
     pub fn max_draw_call_budget(&self) -> usize {
         match self {
             Self::Android | Self::Ios => 90,
+            Self::WebWasm => 140,
             Self::SteamLinuxDeck => 220,
             Self::SteamWindows | Self::SteamMacos => 600,
         }
@@ -100,7 +107,7 @@ impl ExportTarget {
 
     pub fn target_fps(&self) -> u32 {
         match self {
-            Self::Android | Self::Ios | Self::SteamLinuxDeck => 60,
+            Self::Android | Self::Ios | Self::SteamLinuxDeck | Self::WebWasm => 60,
             Self::SteamWindows | Self::SteamMacos => 120,
         }
     }
@@ -317,6 +324,12 @@ pub fn cook_and_export(
     zip.finish()?;
 
     let lpak_bytes = std::fs::metadata(&lpak_path)?.len();
+    if target == ExportTarget::WebWasm && lpak_bytes > 25 * 1024 * 1024 {
+        budget_warnings.push(format!(
+            "Bundle Web/WASM ({:.1} MB) supera los 25 MB recomendados para arranque instantáneo en itch.io",
+            lpak_bytes as f64 / (1024.0 * 1024.0)
+        ));
+    }
 
     // 3. Emit Commercial Platform Export Scaffolds
     let mut generated_files = vec!["game.lpak".into()];
@@ -329,6 +342,9 @@ pub fn cook_and_export(
         }
         ExportTarget::Ios => {
             write_ios_project(&target_dir, &scene.name, &mut generated_files)?;
+        }
+        ExportTarget::WebWasm => {
+            write_web_wasm_project(&target_dir, &scene.name, &bundle_sha256, lpak_bytes, &mut generated_files)?;
         }
     }
 
@@ -469,6 +485,49 @@ fn write_ios_project(
     Ok(())
 }
 
+fn write_web_wasm_project(
+    dir: &Path,
+    title: &str,
+    lpak_sha: &str,
+    lpak_bytes: u64,
+    files: &mut Vec<String>,
+) -> Result<(), RuntimeError> {
+    let index_html = format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n  <meta charset=\"utf-8\" />\n  <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n  <title>{title} — Luro Engine WebGPU</title>\n  <link rel=\"manifest\" href=\"manifest.json\" />\n  <style>\n    html, body {{ margin: 0; padding: 0; width: 100%; height: 100%; background: #0b0f18; color: #e2e8f0; font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }}\n    #luro-canvas {{ width: 100vw; height: 100vh; display: block; }}\n    #hud-boot {{ position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; background: rgba(11, 15, 24, 0.92); gap: 12px; }}\n    .btn {{ background: #0ea5e9; color: #fff; border: 0; border-radius: 6px; padding: 8px 16px; cursor: pointer; font-weight: 600; }}\n  </style>\n</head>\n<body>\n  <canvas id=\"luro-canvas\"></canvas>\n  <div id=\"hud-boot\">\n    <h2>{title}</h2>\n    <p id=\"boot-status\">Initializing WebGPU + Luro WASM Runtime ({:.1} KB bundle)...</p>\n    <button class=\"btn\" onclick=\"document.documentElement.requestFullscreen?.()\">Fullscreen</button>\n  </div>\n  <script type=\"module\" src=\"./luro_web.js\"></script>\n</body>\n</html>\n",
+        lpak_bytes as f64 / 1024.0
+    );
+    std::fs::write(dir.join("index.html"), index_html)?;
+    files.push("index.html".into());
+
+    let luro_web_js = format!(
+        "// Luro Engine WebGPU / WASM Runtime Loader (itch.io & PWA ready)\nexport const LURO_BUNDLE = {{ url: './game.lpak', sha256: '{lpak_sha}' }};\n\nasync function bootLuroWeb() {{\n  const status = document.getElementById('boot-status');\n  if (!navigator.gpu) {{\n    if (status) status.textContent = 'WebGPU not detected — enable WebGPU in Chrome/Edge/Firefox or play Desktop build.';\n    return;\n  }}\n  try {{\n    const resp = await fetch(LURO_BUNDLE.url);\n    const buf = await resp.arrayBuffer();\n    if (status) status.textContent = `Loaded game.lpak (${{(buf.byteLength / 1024).toFixed(1)}} KB). Starting WASM module...`;\n    const mod = await import('./pkg/luro_runtime.js');\n    await mod.default();\n    document.getElementById('hud-boot')?.remove();\n  }} catch (err) {{\n    if (status) status.textContent = 'Run build_wasm.ps1 / build_wasm.sh to compile ./pkg/luro_runtime.js (' + err + ')';\n  }}\n}}\n\nbootLuroWeb();\n"
+    );
+    std::fs::write(dir.join("luro_web.js"), luro_web_js)?;
+    files.push("luro_web.js".into());
+
+    let pwa_manifest = format!(
+        "{{\n  \"name\": \"{title}\",\n  \"short_name\": \"{title}\",\n  \"start_url\": \"./index.html\",\n  \"display\": \"fullscreen\",\n  \"orientation\": \"landscape\",\n  \"background_color\": \"#0b0f18\",\n  \"theme_color\": \"#0ea5e9\"\n}}\n"
+    );
+    std::fs::write(dir.join("manifest.json"), pwa_manifest)?;
+    files.push("manifest.json".into());
+
+    let build_sh = "#!/usr/bin/env bash\nset -e\nrustup target add wasm32-unknown-unknown\ncargo build --release --target wasm32-unknown-unknown -p luro-runtime\nwasm-bindgen --out-dir ./pkg --target web ../../../target/wasm32-unknown-unknown/release/luro_runtime.wasm\nif command -v wasm-opt >/dev/null 2>&1; then wasm-opt -Oz ./pkg/luro_runtime_bg.wasm -o ./pkg/luro_runtime_bg.wasm; fi\nzip -r itch_upload.zip index.html luro_web.js manifest.json game.lpak pkg/\n";
+    std::fs::write(dir.join("build_wasm.sh"), build_sh)?;
+    files.push("build_wasm.sh".into());
+
+    let build_ps1 = "rustup target add wasm32-unknown-unknown\ncargo build --release --target wasm32-unknown-unknown -p luro-runtime\nwasm-bindgen --out-dir ./pkg --target web ../../../target/wasm32-unknown-unknown/release/luro_runtime.wasm\nCompress-Archive -Force -Path index.html,luro_web.js,manifest.json,game.lpak,pkg -DestinationPath itch_upload.zip\n";
+    std::fs::write(dir.join("build_wasm.ps1"), build_ps1)?;
+    files.push("build_wasm.ps1".into());
+
+    let readme = format!(
+        "# WebGPU / WASM Export (itch.io & Browser PWA)\n\n- Game: {title}\n- Bundle: `game.lpak` v2 ({:.1} KB, SHA-256: `{lpak_sha}`)\n- Upload `itch_upload.zip` directly to itch.io with **This file will be played in the browser** checked.\n- Local test server: `python -m http.server 8080`\n",
+        lpak_bytes as f64 / 1024.0
+    );
+    std::fs::write(dir.join("BUILD_WEB_ITCH.md"), readme)?;
+    files.push("BUILD_WEB_ITCH.md".into());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -512,6 +571,29 @@ mod tests {
             .expect("cook ios");
         assert!(ios.output_dir.join("project.yml").exists());
         assert!(ios.output_dir.join("Info.plist").exists());
+
+        let _ = std::fs::remove_dir_all(&tmp_out);
+    }
+
+    #[test]
+    fn cooker_exports_webgpu_wasm_itchio_pwa_scaffold() {
+        let doc = SceneDocument::default_starter(SceneMode::D3);
+        let tmp_out = std::env::temp_dir().join("luro_cooker_web_wasm");
+        let _ = std::fs::remove_dir_all(&tmp_out);
+
+        let web = cook_and_export(&doc, ExportTarget::WebWasm, &tmp_out, None)
+            .expect("cook webgpu wasm");
+        assert!(web.budget_passed, "Starter scene should pass WebGPU budget: {:?}", web.budget_warnings);
+        assert!(web.output_dir.join("index.html").exists());
+        assert!(web.output_dir.join("luro_web.js").exists());
+        assert!(web.output_dir.join("manifest.json").exists());
+        assert!(web.output_dir.join("build_wasm.ps1").exists());
+        assert!(web.output_dir.join("build_wasm.sh").exists());
+        assert_eq!(ExportTarget::from_cli_name("web"), Some(ExportTarget::WebWasm));
+
+        let index = inspect_lpak_index(&web.lpak_path).expect("inspect web lpak index");
+        assert_eq!(index.target, ExportTarget::WebWasm);
+        assert_eq!(index.texture_compression, "BasisU / WebP (WebGPU)");
 
         let _ = std::fs::remove_dir_all(&tmp_out);
     }

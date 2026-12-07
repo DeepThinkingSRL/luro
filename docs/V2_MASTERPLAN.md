@@ -2,7 +2,7 @@
 ## De Motor Completo Single-Player a Plataforma Comercial Multiplayer, Cinemática & Web/Steam/Mobile
 
 > **Auditoría realizada:** 2026-12-07  
-> **Estado base verificado:** `13 crates Rust` · `74/74 tests en verde` · `0 warnings` · CI/CD multiplataforma + Release Pipeline · Campaña demo jugable de 2 niveles (`examples/luro_chronicles`) · **Sprints v2.1, v2.3, v2.4 y v2.5 completados ✅**.
+> **Estado base verificado:** `13 crates Rust` · `75/75 tests en verde` · `0 warnings` · CI/CD multiplataforma + Release Pipeline · Campaña demo jugable de 2 niveles (`examples/luro_chronicles`) · **Sprints v2.1, v2.3, v2.4, v2.5 y v2.6 completados ✅**.
 
 ---
 
@@ -57,10 +57,9 @@
 - [x] **Secuenciador Cinemático (`CinematicTrack` / `CinematicKeyframe` en `luro-core` + reproductor en `luro-runtime` y `luro-editor`):** keyframes con interpolación smoothstep de cámara, target, FOV, clima y subtítulos + barras widescreen letterbox + salto instantáneo con `Espacio` + captura de keyframes de cámara con 1 clic.
 - [x] **Intro cinemática automática `BossTitanReveal`** integrada en `generate_boss_citadel_scene` y `examples/luro_chronicles/scenes/level2_citadel.lscene`, verificada con `luro smoke` y tests automatizados.
 
-### Sprint v2.6 — Exportador WebGPU / WASM (`luro build --target web`) & Luro Hub CLI
-- [ ] Añadir `ExportTarget::WebWasm` en `crates/luro-runtime/src/cooker.rs` y `luro-cli`: genera `index.html`, `luro_web.js`, `manifest.json` PWA y script de compilación `wasm32-unknown-unknown` listo para **itch.io**.
-- [ ] **Luro Project Hub** en el Editor (pantalla de bienvenida opcional o panel de proyectos recientes + creación visual de proyectos).
-- **Hito verificable:** `luro build --target web` empaqueta un juego listo para subir a itch.io + auditoría automática de tamaño WASM.
+### Sprint v2.6 — Exportador WebGPU / WASM (`luro build --target web`) & Luro Hub CLI ✅ COMPLETADO
+- [x] Añadir `ExportTarget::WebWasm` en `crates/luro-runtime/src/cooker.rs` y `luro-cli` (`luro build --target web`): genera `index.html`, `luro_web.js`, `manifest.json` PWA, `build_wasm.sh`/`build_wasm.ps1`, `BUILD_WEB_ITCH.md` y auditoría automática de tamaño Web/WASM (<25 MB) + presupuesto draw-calls, verificado con `cooker_exports_webgpu_wasm_itchio_pwa_scaffold` y prueba E2E.
+- [x] **Luro Project Hub** en el Editor (`Hub` en la barra superior + `Archivo -> Luro Project Hub...`): lista persistente de proyectos recientes (`.luro/recent_projects.json`), acceso 1-clic a `Luro Chronicles` y creador visual de proyectos nuevos con 5 plantillas jugables.
 
 ---
 

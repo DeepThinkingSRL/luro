@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `74/74` tests en verde (`cargo test --workspace`), **13 crates Rust**, Plan Maestro v1.0 completado al 100%, **Sprints v2.1 ✅** (GPU HUD nativo `wgpu`, Gamepad analógico, `.lpkg` Mod Loader), **v2.3 ✅** (Live Custom `ShaderGraph` → GPU, Spot Lights, `emissive://glow`, Aberración Cromática), **v2.4 ✅** (`luro-net` Multiplayer Co-Op UDP + Host/Join) y **v2.5 ✅** (Cross-Fade SLERP + Foot IK en pendientes + Secuenciador Cinemático `CinematicTrack` con intro automática `BossTitanReveal` en `level2_citadel.lscene`). Siguiente: **Sprint v2.6 (Exportador WebGPU/WASM + Luro Project Hub)** y **Sprint v2.2 (Refactor Modular)**.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `75/75` tests en verde (`cargo test --workspace`), **13 crates Rust**, Plan Maestro v1.0 completado al 100%, **Sprints v2.1 ✅**, **v2.3 ✅**, **v2.4 ✅**, **v2.5 ✅** y **v2.6 ✅** (Exportador WebGPU/WASM `luro build --target web` listo para itch.io + PWA + auditoría de tamaño, y **Luro Project Hub** visual con proyectos recientes y creador de proyectos). Último sprint restante de v2.0: **Sprint v2.2 (Refactor Modular Pro)**.
 
 ---
 

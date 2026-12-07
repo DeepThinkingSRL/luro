@@ -49,7 +49,7 @@ fn print_usage() {
     println!("  luro resolve <prompt>                        Run Resolve-Before-Generate ($0 local)");
     println!("  luro generate <prompt> [--out dir]           Zero-to-100 playable game project");
     println!("  luro smoke [--2d | --3d | path.lscene]       Run 120-frame headless smoke test");
-    println!("  luro build --target <steam-windows|steam-linux|steam-macos|android|ios> [--scene path]");
+    println!("  luro build --target <steam-windows|steam-linux|steam-macos|android|ios|web> [--scene path]");
 }
 
 fn cmd_info() {
@@ -456,7 +456,7 @@ fn cmd_build(args: &[String]) {
     }
 
     let Some(export_target) = ExportTarget::from_cli_name(&target) else {
-        eprintln!("Unsupported target '{target}'. Use steam-windows, steam-linux, steam-macos, android, or ios.");
+        eprintln!("Unsupported target '{target}'. Use steam-windows, steam-linux, steam-macos, android, ios, or web.");
         std::process::exit(1);
     };
 
