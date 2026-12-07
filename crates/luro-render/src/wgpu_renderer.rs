@@ -1225,6 +1225,11 @@ impl WgpuSceneRenderer {
         renderer.upload_mesh(device, "builtin://rock", &mesh::stylized_rock());
         renderer.upload_mesh(device, "builtin://chest", &mesh::stylized_chest());
         renderer.upload_mesh(device, "builtin://crate_wood", &mesh::stylized_crate());
+        renderer.upload_mesh(device, "builtin://beast_seraph", &mesh::stylized_beast_seraph());
+        renderer.upload_mesh(device, "builtin://beast_paladin", &mesh::stylized_beast_paladin());
+        renderer.upload_mesh(device, "builtin://beast_reaper", &mesh::stylized_beast_reaper());
+        renderer.upload_mesh(device, "builtin://beast_behemoth", &mesh::stylized_beast_behemoth());
+        renderer.upload_mesh(device, "builtin://beast_stalker", &mesh::stylized_beast_stalker());
 
         // Lightweight LOD1 proxy meshes swapped automatically at distance based on GraphicsQuality
         renderer.upload_mesh(device, "builtin://pine_tree_lod", &mesh::pyramid());
@@ -3032,7 +3037,13 @@ fn default_material_for_mesh(mesh_uri: &str) -> &'static str {
         "procedural://terrain" => "tex://grass",
         "builtin://ruin_arch" | "builtin://tower" | "builtin://rock" | "builtin://house" => "tex://stone",
         "builtin://crate_wood" | "builtin://chest" | "builtin://pine_tree" => "tex://wood",
-        "builtin://hero" | "builtin://sentinel" => "tex://metal",
+        "builtin://hero"
+        | "builtin://sentinel"
+        | "builtin://beast_seraph"
+        | "builtin://beast_paladin"
+        | "builtin://beast_reaper"
+        | "builtin://beast_behemoth"
+        | "builtin://beast_stalker" => "tex://metal",
         "builtin://crystal" => "tex://crystal",
         _ => "",
     }

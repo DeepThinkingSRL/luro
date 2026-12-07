@@ -27,7 +27,7 @@ use luro_rules::{
     Rarity, RuleBot, RuleCommand, RuleCommandEnvelope, RuleEngine, RuleEvent, RuleEventKind,
     RuleOp, RulesetConfig, TargetFilter, TargetRef, TriggerKind,
 };
-use luro_stdlib::tabletop::{AnimationSpeedMode, Tabletop25DLayout};
+use luro_stdlib::tabletop::{AnimationSpeedMode, Easing, Tabletop25DLayout};
 use luro_ui::{
     render_rich_text, render_turn_clock, AccessibilitySettings, GameUiTheme, I18nCatalog,
     TurnClockState,
@@ -94,6 +94,8 @@ struct LuroCcgApp {
     arena_camera: ViewportCamera,
     arena_time: f32,
     live_3d_entities: HashMap<EntityInstanceId, uuid::Uuid>,
+    live_3d_spawn_age: HashMap<EntityInstanceId, f32>,
+    live_3d_world_pos: HashMap<EntityInstanceId, Vec3>,
 
     // Living Cards Artwork & 60-144 FPS VFX Engine
     art: CardArtAtlas,
@@ -156,8 +158,9 @@ impl LuroCcgApp {
             .unwrap_or_else(|_| LuroWorld::new("EternumArena", SceneMode::D3));
 
         let mut arena_camera = ViewportCamera::default();
-        arena_camera.position = Vec3::new(0.0, 11.4, 10.6);
-        arena_camera.target = Vec3::new(0.0, 0.35, 0.25);
+        arena_camera.position = Vec3::new(0.0, 7.9, 10.7);
+        arena_camera.target = Vec3::new(0.0, 0.85, 0.15);
+        arena_camera.fov_degrees = 44.0;
 
         let ruleset: RulesetConfig = fs::read_to_string(project_dir.join("rules/ruleset.json"))
             .ok()
@@ -198,6 +201,8 @@ impl LuroCcgApp {
             arena_camera,
             arena_time: 0.0,
             live_3d_entities: HashMap::new(),
+            live_3d_spawn_age: HashMap::new(),
+            live_3d_world_pos: HashMap::new(),
             vfx: CcgVfxEngine::default(),
             screen: AppScreen::Setup,
             selected_player_deck: 0,
@@ -305,13 +310,13 @@ impl LuroCcgApp {
         let shake_y = if trauma > 0.001 { (t * 49.0).cos() * trauma * 0.35 } else { 0.0 };
 
         let goal_pos = Vec3::new(
-            px * 1.4 + (t * 0.35).sin() * 0.25 + shake_x,
-            11.35 + (t * 0.55).cos() * 0.14 + shake_y,
-            10.55 + py * 0.7,
+            px * 1.6 + (t * 0.35).sin() * 0.24 + shake_x,
+            7.85 + (t * 0.55).cos() * 0.12 + shake_y,
+            10.75 + py * 0.65,
         );
         let smooth = (dt * 4.5).min(1.0);
         self.arena_camera.position = self.arena_camera.position.lerp(goal_pos, smooth);
-        self.arena_camera.target = Vec3::new(px * 0.35 + shake_x * 0.3, 0.35, 0.25);
+        self.arena_camera.target = Vec3::new(px * 0.35 + shake_x * 0.35, 0.85, 0.15);
 
         // Spin & levitate the central Eternum Arcane Rift Crystal & Sovereign Altars in real 3D!
         for (_ent, (name, tr)) in self.arena_world.ecs.query_mut::<(&Name, &mut Transform3D)>() {
@@ -324,65 +329,148 @@ impl LuroCcgApp {
             }
         }
 
-        // Sync LIVE 3D Creature Figures on the 3D obsidian board slots with `RuleEngine`!
+        // Sync LIVE SCULPTED 3D BEASTS on the obsidian battlefield with 3D Emergence, Breathing & 3D LungeSmash!
         let mut active_ids: BTreeSet<EntityInstanceId> = BTreeSet::new();
+        let mut base_slots_3d: HashMap<EntityInstanceId, Vec3> = HashMap::new();
         if let Some(eng) = &self.engine {
             for (side_idx, player) in eng.state.players.iter().enumerate() {
                 let is_enemy = side_idx == BOT_PLAYER as usize;
                 let slots =
                     Tabletop25DLayout::compute_board_slots(player.board.len(), 7, None, is_enemy);
                 for (slot_i, inst) in player.board.iter().enumerate() {
+                    let x = slots.get(slot_i).map(|s| s.position.x * 1.22).unwrap_or(0.0);
+                    let z = if is_enemy { -1.80 } else { 1.80 };
+                    base_slots_3d.insert(inst.instance_id, Vec3::new(x, 0.38, z));
+                }
+            }
+        }
+
+        let target_world_3d = |tr: TargetRef, map: &HashMap<EntityInstanceId, Vec3>| -> Vec3 {
+            match tr {
+                TargetRef::Entity(eid) => map.get(&eid).copied().unwrap_or(Vec3::new(0.0, 0.38, 0.0)),
+                TargetRef::Sovereign(0) => Vec3::new(0.0, 0.50, 4.4),
+                TargetRef::Sovereign(_) => Vec3::new(0.0, 0.50, -4.4),
+            }
+        };
+
+        if let Some(eng) = &self.engine {
+            for (side_idx, player) in eng.state.players.iter().enumerate() {
+                let is_enemy = side_idx == BOT_PLAYER as usize;
+                for inst in &player.board {
                     active_ids.insert(inst.instance_id);
-                    let x = slots.get(slot_i).map(|s| s.position.x * 1.15).unwrap_or(0.0);
-                    let z = if is_enemy { -1.75 } else { 1.75 };
-                    let bob = ((t * 2.6) + (inst.instance_id as f32)).sin() * 0.06;
+                    let home = base_slots_3d
+                        .get(&inst.instance_id)
+                        .copied()
+                        .unwrap_or(Vec3::new(0.0, 0.38, 0.0));
                     let def = self.catalog.get_card(&inst.def_id).ok();
-                    let is_legendary = def.is_some_and(|d| d.rarity == Rarity::Legendary);
+                    let rarity = def.map(|d| d.rarity).unwrap_or(Rarity::Common);
+                    let base_scale = match rarity {
+                        Rarity::Legendary => 1.32,
+                        Rarity::Epic => 1.18,
+                        Rarity::Rare => 1.08,
+                        _ => 0.96,
+                    };
+
+                    // Track 3D emergence age (rises dramatically out of the obsidian arena!)
+                    let age = self.live_3d_spawn_age.entry(inst.instance_id).or_insert(0.0);
+                    *age = (*age + dt).min(10.0);
+                    let emerge = Easing::EaseOutBack.sample((*age / 0.48).clamp(0.0, 1.0));
+                    let emerge_y = (1.0 - (*age / 0.38).clamp(0.0, 1.0)) * -1.4;
+
+                    // Compute REAL 3D PHYSICAL LUNGE across the battlefield if this beast is attacking!
+                    let mut lunge_delta = Vec3::ZERO;
+                    let mut lunge_jump_y = 0.0_f32;
+                    let mut lunge_pitch = 0.0_f32;
+                    let mut lunge_scale = 1.0_f32;
+                    for l in &self.vfx.lunges {
+                        if l.attacker == TargetRef::Entity(inst.instance_id) {
+                            let u = (l.elapsed / l.duration.max(0.01)).clamp(0.0, 1.0);
+                            let dst = target_world_3d(l.target, &base_slots_3d);
+                            let dir = dst - home;
+                            if u < 0.28 {
+                                let k = Easing::EaseOutCubic.sample(u / 0.28);
+                                lunge_delta = dir * (-0.18 * k);
+                                lunge_pitch = -0.25 * k;
+                                lunge_scale = 1.0 + 0.08 * k;
+                            } else if u < 0.52 {
+                                let k = ((u - 0.28) / 0.24).powi(2);
+                                lunge_delta = dir * (-0.18 + 1.00 * k);
+                                lunge_jump_y = (k * std::f32::consts::PI).sin() * 1.25;
+                                lunge_pitch = 0.42 * k;
+                                lunge_scale = 1.08 + 0.24 * k;
+                            } else {
+                                let k = Easing::EaseOutBack.sample(((u - 0.52) / 0.48).clamp(0.0, 1.0));
+                                lunge_delta = dir * (0.82 * (1.0 - k));
+                                lunge_jump_y = ((1.0 - k) * std::f32::consts::PI).sin() * 0.45;
+                                lunge_pitch = 0.42 * (1.0 - k);
+                                lunge_scale = 1.32 - 0.32 * k;
+                            }
+                        }
+                    }
+
+                    // Impact recoil + white flash on damaged 3D beast!
+                    let hit_flash = self.vfx.hit_flash_for(TargetRef::Entity(inst.instance_id));
+                    let recoil_z = if hit_flash > 0.05 {
+                        (if is_enemy { -0.45 } else { 0.45 }) * hit_flash
+                    } else {
+                        0.0
+                    };
+                    let breath = ((t * 2.8) + (inst.instance_id as f32 * 1.3)).sin() * 0.04;
+                    let target_pos = home + lunge_delta + Vec3::new(0.0, emerge_y + lunge_jump_y, recoil_z);
+                    let facing_yaw = if is_enemy { 0.0 } else { std::f32::consts::PI };
+                    let sway_yaw = (t * 1.15 + inst.instance_id as f32).sin() * 0.14;
+                    let pitch_sign = if is_enemy { 1.0 } else { -1.0 };
+
+                    let tint_col = if hit_flash > 0.15 {
+                        [1.8, 1.8, 1.8, 1.0]
+                    } else if inst.is_frozen() {
+                        [0.45, 0.85, 1.0, 1.0]
+                    } else if inst.has_shield() {
+                        [0.72, 0.96, 1.0, 1.0]
+                    } else if inst.is_stealthed() {
+                        [0.55, 0.58, 0.72, 0.75]
+                    } else {
+                        [1.0, 1.0, 1.0, 1.0]
+                    };
 
                     if let Some(&world_uuid) = self.live_3d_entities.get(&inst.instance_id) {
                         if let Some(ent) = self.arena_world.entity_by_uuid(world_uuid) {
                             if let Ok(mut tr) = self.arena_world.ecs.get::<&mut Transform3D>(ent) {
-                                tr.position = tr.position.lerp(
-                                    Vec3::new(x, 0.85 + bob, z),
-                                    (dt * 10.0).min(1.0),
-                                );
+                                tr.position = if lunge_delta.length_squared() > 0.001 {
+                                    target_pos
+                                } else {
+                                    tr.position.lerp(target_pos, (dt * 12.0).min(1.0))
+                                };
                                 tr.rotation = Quat::from_euler(
                                     EulerRot::YXZ,
-                                    if is_enemy { std::f32::consts::PI } else { 0.0 }
-                                        + (t * 0.9 + inst.instance_id as f32).sin() * 0.14,
-                                    0.0,
+                                    facing_yaw + sway_yaw,
+                                    lunge_pitch * pitch_sign,
                                     0.0,
                                 );
+                                let s = base_scale * emerge.max(0.05) * lunge_scale;
+                                tr.scale = Vec3::new(s, s * (1.0 + breath), s);
+                                self.live_3d_world_pos.insert(inst.instance_id, tr.position);
+                            }
+                            if let Ok(mut mc) = self.arena_world.ecs.get::<&mut MeshComponent>(ent) {
+                                mc.base_color = tint_col;
                             }
                         }
                     } else {
-                        // Spawn a glowing 3D Living Figurine onto the 3D obsidian slot!
-                        let mut bp = EntityBlueprint::new(format!("Live3D_{}", inst.instance_id));
-                        bp.transform = Transform3D::from_xyz(x, 0.85, z);
-                        bp.transform.scale = if is_legendary {
-                            Vec3::new(0.62, 1.15, 0.62)
-                        } else {
-                            Vec3::new(0.46, 0.82, 0.46)
-                        };
-                        let base_col = if inst.has_shield() {
-                            [0.32, 0.82, 1.0, 1.0]
-                        } else if !is_enemy {
-                            [0.98, 0.82, 0.30, 1.0]
-                        } else {
-                            [0.92, 0.18, 0.24, 1.0]
-                        };
-                        let mut mesh = MeshComponent::primitive(
-                            if is_legendary {
-                                "builtin://crystal"
-                            } else {
-                                "builtin://tower"
-                            },
-                            base_col,
-                        );
-                        mesh.metallic = 0.82;
-                        mesh.roughness = 0.18;
+                        // Spawn the SCULPTED 3D BEAST onto the 3D obsidian slot!
+                        let mesh_uri = def
+                            .map(pick_beast_3d_mesh)
+                            .unwrap_or("builtin://beast_paladin");
+                        let mut bp = EntityBlueprint::new(format!("LiveBeast3D_{}", inst.instance_id));
+                        bp.transform = Transform3D::from_xyz(home.x, home.y - 1.2, home.z);
+                        bp.transform.rotation = Quat::from_rotation_y(facing_yaw);
+                        bp.transform.scale = Vec3::splat(0.08);
+                        let mut mesh = MeshComponent::primitive(mesh_uri, tint_col);
+                        mesh.metallic = 0.55;
+                        mesh.roughness = 0.28;
                         bp.mesh = Some(mesh);
-                        if is_legendary || inst.has_shield() {
+
+                        // Epic & Legendary beasts bring their own GPU particle aura + dynamic point light!
+                        if matches!(rarity, Rarity::Epic | Rarity::Legendary) || inst.has_shield() {
                             bp.particle_emitter = Some(if !is_enemy {
                                 ParticleEmitterComponent::sparks()
                             } else {
@@ -390,8 +478,14 @@ impl LuroCcgApp {
                             });
                             bp.light = Some(LightComponent {
                                 kind: LightKind::Point,
-                                color: [base_col[0], base_col[1], base_col[2]],
-                                intensity: 2.6,
+                                color: if inst.has_shield() {
+                                    [0.35, 0.85, 1.0]
+                                } else if !is_enemy {
+                                    [1.0, 0.84, 0.35]
+                                } else {
+                                    [0.98, 0.22, 0.26]
+                                },
+                                intensity: if rarity == Rarity::Legendary { 3.4 } else { 2.2 },
                                 shadows: false,
                             });
                         }
@@ -399,12 +493,13 @@ impl LuroCcgApp {
                         let spawned_uuid = bp.uuid;
                         let _ = self.arena_world.spawn_blueprint(&bp);
                         self.live_3d_entities.insert(inst.instance_id, spawned_uuid);
+                        self.live_3d_world_pos.insert(inst.instance_id, home);
                     }
                 }
             }
         }
 
-        // Despawn 3D figures whose creatures died or left the board
+        // Despawn 3D beasts whose creatures died or left the board
         let stale: Vec<(EntityInstanceId, uuid::Uuid)> = self
             .live_3d_entities
             .iter()
@@ -414,6 +509,8 @@ impl LuroCcgApp {
         for (eid, u) in stale {
             let _ = self.arena_world.despawn_by_uuid(u);
             self.live_3d_entities.remove(&eid);
+            self.live_3d_spawn_age.remove(&eid);
+            self.live_3d_world_pos.remove(&eid);
         }
         self.arena_world.propagate_transforms();
     }
@@ -970,11 +1067,11 @@ impl eframe::App for LuroCcgApp {
                         egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                         egui::Color32::WHITE,
                     );
-                    // Subtle dark cinematic contrast wash so Living Cards pop vividly
+                    // Light atmospheric contrast tint so the live 3D PBR beasts & obsidian board shine vividly!
                     ui.painter().rect_filled(
                         full_rect,
                         0.0,
-                        egui::Color32::from_rgba_unmultiplied(6, 9, 18, 92),
+                        egui::Color32::from_rgba_unmultiplied(6, 9, 18, 28),
                     );
                 }
 
@@ -1125,7 +1222,17 @@ impl LuroCcgApp {
         // 1. CORNER FLOATING HUDs (Full-screen Mythic-Cards/Hearthstone Layout — ZERO side panel!)
         self.ui_corner_huds(ctx, &view, full_rect, &mut pending_cmd, &mut new_targeting);
 
-        // 2. SYMMETRIC CENTER BATTLE COLUMN (Enemy Hand -> Enemy Sovereign -> Enemy Board -> Rift/Reaction -> Player Board -> Player Sovereign -> Fanned Hand)
+        // 2. LIVE 3D PROJECTED BEASTS INTERACTION & FLOATING NAMEPLATES DIRECTLY ON THE 3D ARENA!
+        self.ui_projected_3d_beasts(
+            ui,
+            &view,
+            full_rect,
+            time_s,
+            &mut pending_cmd,
+            &mut new_targeting,
+        );
+
+        // 3. TOP & BOTTOM CHROME (Enemy Sovereign at Top, Open 3D Arena in Center, Player Sovereign + Living Hand at Bottom!)
         ui.vertical_centered(|ui| {
             // Enemy card backs peeking at very top
             self.ui_enemy_hand_backs(ui, &view);
@@ -1141,34 +1248,33 @@ impl LuroCcgApp {
                 &mut new_targeting,
             );
 
-            ui.add_space(6.0);
-
-            // Enemy 7-slot Living Medallion Board
-            self.ui_board_row(
-                ui,
-                ctx,
-                &view,
-                BOT_PLAYER,
-                time_s,
-                &mut pending_cmd,
-                &mut new_targeting,
+            // Open Center 3D Battlefield Spacer (shows the LIVE 3D Beasts completely unobstructed!)
+            let center_h = (full_rect.height() - 418.0).max(200.0);
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), center_h),
+                egui::Layout::top_down(egui::Align::Center),
+                |ui| {
+                    ui.add_space((center_h * 0.42).max(16.0));
+                    self.ui_center_rift_and_reaction(ui, &view, &mut pending_cmd);
+                    // Subtle drop prompt only while actively dragging an untargeted card onto the 3D arena
+                    if matches!(self.targeting, Some(TargetingMode::DragUntargetedCard { .. })) {
+                        let p = ui.painter();
+                        let c = egui::pos2(full_rect.center().x, full_rect.center().y + 56.0);
+                        p.circle_stroke(
+                            c,
+                            46.0 + ((time_s * 6.0).sin() as f32) * 5.0,
+                            egui::Stroke::new(2.5_f32, egui::Color32::from_rgb(255, 212, 82)),
+                        );
+                        p.text(
+                            c,
+                            egui::Align2::CENTER_CENTER,
+                            "SOLTAR PARA\nINVOCAR EN 3D",
+                            egui::FontId::proportional(13.0),
+                            egui::Color32::from_rgb(255, 232, 145),
+                        );
+                    }
+                },
             );
-
-            // Center Rift Divider / Tactical Reaction Banner
-            self.ui_center_rift_and_reaction(ui, &view, &mut pending_cmd);
-
-            // Player 7-slot Living Medallion Board
-            self.ui_board_row(
-                ui,
-                ctx,
-                &view,
-                HUMAN_PLAYER,
-                time_s,
-                &mut pending_cmd,
-                &mut new_targeting,
-            );
-
-            ui.add_space(6.0);
 
             // Player Monumental Circular Sovereign (with Weapon Slot + Circular Sovereign Power!)
             self.ui_sovereign_medallion(
@@ -1820,133 +1926,214 @@ impl LuroCcgApp {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn ui_board_row(
+    /// Projects every LIVE 3D Beast standing on the 3D obsidian board into exact screen coordinates:
+    /// - Draws glowing 3D-perspective runic ground rings around the beast's feet (Ready / Target / Guard / Shield)
+    /// - Draws a sleek compact `[ATK] Name [HP]` plate at the beast's feet (NEVER blocking the 3D model!)
+    /// - Binds direct Click, Drag-to-Attack, and Hover-Tooltip directly onto the 3D beast's silhouette!
+    fn ui_projected_3d_beasts(
         &mut self,
         ui: &mut egui::Ui,
-        ctx: &egui::Context,
         view: &PlayerView,
-        owner: PlayerId,
+        full_rect: egui::Rect,
         time_s: f64,
         pending_cmd: &mut Option<RuleCommand>,
         new_targeting: &mut Option<TargetingMode>,
     ) {
-        let board = &view.players[owner as usize].board;
-        let is_friendly = owner == HUMAN_PLAYER;
-        let card_w = 114.0;
-        let card_h = 148.0;
-        let gap = 14.0;
+        let vp = self.arena_camera.view_projection();
+        let p = ui.painter();
 
-        ui.allocate_ui_with_layout(
-            egui::vec2(ui.available_width(), card_h + 12.0),
-            egui::Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                if board.is_empty() {
-                    let msg = if is_friendly {
-                        "— ARRASTRA CRIATURAS AQUÍ PARA INVOCAR —"
-                    } else {
-                        "— CAMPO ENEMIGO —"
-                    };
-                    let pill_w = 340.0;
-                    ui.add_space(((ui.available_width() - pill_w) * 0.5).max(8.0));
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(pill_w, 30.0), egui::Sense::hover());
-                    let p = ui.painter();
-                    p.rect_filled(r, 15.0, egui::Color32::from_rgba_unmultiplied(6, 10, 18, 120));
-                    p.rect_stroke(
-                        r,
-                        15.0,
-                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(223, 185, 92, 65)),
+        for owner in [BOT_PLAYER, HUMAN_PLAYER] {
+            let is_friendly = owner == HUMAN_PLAYER;
+            let board = &view.players[owner as usize].board;
+            let slots = Tabletop25DLayout::compute_board_slots(board.len(), 7, None, !is_friendly);
+
+            for (slot_i, inst) in board.iter().enumerate() {
+                let Ok(def) = self.catalog.get_card(&inst.def_id).cloned() else {
+                    continue;
+                };
+                let world_base = self
+                    .live_3d_world_pos
+                    .get(&inst.instance_id)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        let x = slots.get(slot_i).map(|s| s.position.x * 1.22).unwrap_or(0.0);
+                        let z = if is_friendly { 1.80 } else { -1.80 };
+                        Vec3::new(x, 0.38, z)
+                    });
+
+                let Some(foot_screen) = project_world_to_screen(vp, world_base, full_rect) else {
+                    continue;
+                };
+                let body_screen = project_world_to_screen(
+                    vp,
+                    world_base + Vec3::new(0.0, 1.25, 0.0),
+                    full_rect,
+                )
+                .unwrap_or(foot_screen - egui::vec2(0.0, 70.0));
+
+                let beast_h = ((foot_screen.y - body_screen.y) * 2.05).clamp(96.0, 210.0);
+                let beast_w = (beast_h * 0.72).clamp(76.0, 152.0);
+                let hit_rect = egui::Rect::from_center_size(
+                    egui::pos2(body_screen.x, foot_screen.y - beast_h * 0.45),
+                    egui::vec2(beast_w, beast_h),
+                );
+                self.entity_rects.insert(inst.instance_id, hit_rect);
+
+                let can_atk = is_friendly && self.can_creature_attack(view, inst);
+                let is_target = self.is_target_legal(view, TargetRef::Entity(inst.instance_id));
+
+                let resp = ui.interact(
+                    hit_rect,
+                    egui::Id::new(("live_3d_beast", inst.instance_id)),
+                    egui::Sense::click_and_drag(),
+                );
+
+                // 1. 3D-Perspective Runic Ground Ring painted around the 3D beast's feet!
+                let ring_rx = beast_w * 0.56;
+                let ring_ry = ring_rx * 0.34;
+                if is_target {
+                    let pulse = 1.0 + ((time_s * 7.5).sin() as f32) * 0.12;
+                    paint_ground_ring(
+                        p,
+                        foot_screen,
+                        ring_rx * pulse,
+                        ring_ry * pulse,
+                        egui::Color32::from_rgb(255, 68, 68),
+                        3.4,
                     );
+                } else if can_atk {
+                    let pulse = 1.0 + ((time_s * 4.5).sin() as f32) * 0.09;
+                    paint_ground_ring(
+                        p,
+                        foot_screen,
+                        ring_rx * pulse,
+                        ring_ry * pulse,
+                        egui::Color32::from_rgb(64, 245, 130),
+                        3.0,
+                    );
+                } else if resp.hovered() {
+                    paint_ground_ring(
+                        p,
+                        foot_screen,
+                        ring_rx * 1.06,
+                        ring_ry * 1.06,
+                        egui::Color32::from_rgb(245, 210, 92),
+                        2.4,
+                    );
+                }
+                if inst.keywords.contains(&Keyword::Guard) {
+                    paint_ground_ring(
+                        p,
+                        foot_screen,
+                        ring_rx * 1.18,
+                        ring_ry * 1.18,
+                        egui::Color32::from_rgb(235, 192, 84),
+                        2.8,
+                    );
+                }
+                if inst.has_shield() {
+                    // Shimmering translucent cyan arcane bubble around the 3D beast!
+                    p.circle_stroke(
+                        body_screen,
+                        beast_w * 0.54,
+                        egui::Stroke::new(2.2_f32, egui::Color32::from_rgba_unmultiplied(72, 220, 255, 175)),
+                    );
+                    p.circle_filled(
+                        body_screen,
+                        beast_w * 0.52,
+                        egui::Color32::from_rgba_unmultiplied(56, 189, 248, 22),
+                    );
+                }
+
+                // 2. Sleek Compact RPG Foot Plate: [ATK] Name [HP] (zero occlusion of the 3D beast!)
+                let plate_center = foot_screen + egui::vec2(0.0, 14.0);
+                let plate_r = egui::Rect::from_center_size(plate_center, egui::vec2(106.0, 24.0));
+                p.rect_filled(
+                    plate_r,
+                    10.0,
+                    egui::Color32::from_rgba_unmultiplied(8, 11, 20, 222),
+                );
+                p.rect_stroke(
+                    plate_r,
+                    10.0,
+                    egui::Stroke::new(
+                        1.5_f32,
+                        if is_target {
+                            egui::Color32::from_rgb(255, 72, 72)
+                        } else if can_atk {
+                            egui::Color32::from_rgb(64, 245, 130)
+                        } else {
+                            rarity_color(def.rarity)
+                        },
+                    ),
+                );
+                p.text(
+                    plate_center,
+                    egui::Align2::CENTER_CENTER,
+                    truncate_str(&pretty_card_name(&inst.def_id), 10),
+                    egui::FontId::proportional(10.5),
+                    egui::Color32::WHITE,
+                );
+                // Keyword tiny tag under plate
+                let kw = compact_keyword_tags(inst);
+                if !kw.is_empty() {
                     p.text(
-                        r.center(),
+                        plate_center + egui::vec2(0.0, 19.0),
                         egui::Align2::CENTER_CENTER,
-                        msg,
-                        egui::FontId::proportional(11.5),
-                        egui::Color32::from_rgba_unmultiplied(225, 215, 185, 160),
+                        kw,
+                        egui::FontId::proportional(9.5),
+                        egui::Color32::from_rgb(255, 222, 120),
                     );
-                    return;
                 }
 
-                let total_w =
-                    board.len() as f32 * card_w + (board.len().saturating_sub(1) as f32) * gap;
-                ui.add_space(((ui.available_width() - total_w) * 0.5).max(12.0));
-
-                for inst in board {
-                    let Ok(def) = self.catalog.get_card(&inst.def_id).cloned() else {
-                        continue;
-                    };
-                    let can_atk = is_friendly && self.can_creature_attack(view, inst);
-                    let is_target = self.is_target_legal(view, TargetRef::Entity(inst.instance_id));
-
-                    let (base_rect, resp) = ui.allocate_exact_size(
-                        egui::vec2(card_w, card_h),
-                        egui::Sense::click_and_drag(),
-                    );
-                    self.entity_rects.insert(inst.instance_id, base_rect);
-
-                    // Living 3D bob + lunge physics + impact shake + hover elevation!
-                    let (lunge_off, lunge_scale) =
-                        self.vfx.lunge_transform_for(TargetRef::Entity(inst.instance_id));
-                    let flash = self.vfx.hit_flash_for(TargetRef::Entity(inst.instance_id));
-                    let idle_bob =
-                        ((time_s * 2.4 + inst.instance_id as f64 * 1.1).sin() as f32) * 2.6;
-                    let hover_scale = if resp.hovered() { 1.09 } else { 1.0 };
-                    let hover_lift = if resp.hovered() { -9.0 } else { 0.0 };
-                    let shake_x = if flash > 0.05 {
-                        ((time_s * 75.0).sin() as f32) * flash * 9.0
+                // Metallic Attack & Health orbs flanking the sleek foot plate
+                paint_metallic_orb(
+                    p,
+                    egui::pos2(plate_r.min.x - 4.0, plate_center.y),
+                    14.0,
+                    egui::Color32::from_rgb(225, 132, 18),
+                    egui::Color32::from_rgb(235, 192, 84),
+                    &format!("{}", inst.attack),
+                    13.5,
+                );
+                paint_metallic_orb(
+                    p,
+                    egui::pos2(plate_r.max.x + 4.0, plate_center.y),
+                    14.0,
+                    if inst.health < inst.max_health {
+                        egui::Color32::from_rgb(235, 34, 34)
                     } else {
-                        0.0
-                    };
+                        egui::Color32::from_rgb(185, 24, 32)
+                    },
+                    egui::Color32::from_rgb(235, 192, 84),
+                    &format!("{}", inst.health),
+                    13.5,
+                );
 
-                    let rect = egui::Rect::from_center_size(
-                        base_rect.center()
-                            + lunge_off
-                            + egui::vec2(shake_x, idle_bob + hover_lift),
-                        base_rect.size() * (lunge_scale * hover_scale),
-                    );
-
-                    let tex_id = self.art.card_texture(ctx, &def).id();
-                    paint_living_board_medallion(
-                        ui.painter(),
-                        rect,
-                        inst,
-                        &def,
-                        tex_id,
-                        is_friendly,
-                        can_atk,
-                        is_target,
-                        flash,
-                        time_s,
-                    );
-
-                    if resp.hovered() {
-                        self.hovered_card = Some((
-                            def.clone(),
-                            Some((inst.attack, inst.health, inst.max_health)),
-                            resp.hover_pos().unwrap_or(rect.center()),
-                        ));
-                    }
-
-                    if resp.clicked() && is_target {
-                        *pending_cmd =
-                            self.resolve_targeting_click(TargetRef::Entity(inst.instance_id));
-                    } else if can_atk && (resp.drag_started() || resp.clicked()) {
-                        let creatures_only = inst.summoned_on_turn == view.turn_number
-                            && inst.keywords.contains(&Keyword::Assault)
-                            && !inst.keywords.contains(&Keyword::Charge);
-                        *new_targeting = Some(TargetingMode::Attack {
-                            attacker: TargetRef::Entity(inst.instance_id),
-                            creatures_only,
-                            source_pos: rect.center(),
-                            is_drag: resp.drag_started(),
-                        });
-                        self.play_sfx(ProceduralSfxPreset::UiClick);
-                    }
-
-                    ui.add_space(gap);
+                // 3. Direct Hover / Click / Drag-to-Attack on the 3D Beast!
+                if resp.hovered() {
+                    self.hovered_card = Some((
+                        def.clone(),
+                        Some((inst.attack, inst.health, inst.max_health)),
+                        resp.hover_pos().unwrap_or(body_screen),
+                    ));
                 }
-            },
-        );
+                if resp.clicked() && is_target {
+                    *pending_cmd = self.resolve_targeting_click(TargetRef::Entity(inst.instance_id));
+                } else if can_atk && (resp.drag_started() || resp.clicked()) {
+                    let creatures_only = inst.summoned_on_turn == view.turn_number
+                        && inst.keywords.contains(&Keyword::Assault)
+                        && !inst.keywords.contains(&Keyword::Charge);
+                    *new_targeting = Some(TargetingMode::Attack {
+                        attacker: TargetRef::Entity(inst.instance_id),
+                        creatures_only,
+                        source_pos: body_screen,
+                        is_drag: resp.drag_started(),
+                    });
+                    self.play_sfx(ProceduralSfxPreset::UiClick);
+                }
+            }
+        }
     }
 
     fn ui_center_rift_and_reaction(
@@ -2516,164 +2703,79 @@ impl LuroCcgApp {
 }
 
 // ============================================================================
-// CUSTOM ORNATE PAINTERS (Living 3D Medallions, Foil Hand Cards, Gems, Decks)
+// 3D WORLD-TO-SCREEN PROJECTION & BEAST SELECTION HELPERS
 // ============================================================================
 
-#[allow(clippy::too_many_arguments)]
-fn paint_living_board_medallion(
+fn pick_beast_3d_mesh(def: &CardDefinition) -> &'static str {
+    let id = def.id.to_lowercase();
+    if id.contains("seraph")
+        || id.contains("valkyrie")
+        || id.contains("winged")
+        || id.contains("solaris")
+        || id.contains("aurelius")
+        || id.contains("archon")
+    {
+        "builtin://beast_seraph"
+    } else if id.contains("reaper")
+        || id.contains("vaelgor")
+        || id.contains("necro")
+        || id.contains("wraith")
+        || id.contains("undying")
+        || id.contains("executioner")
+    {
+        "builtin://beast_reaper"
+    } else if id.contains("colossus")
+        || id.contains("behemoth")
+        || id.contains("overlord")
+        || id.contains("dreadnought")
+        || id.contains("morgath")
+        || id.contains("bulwark")
+        || id.contains("duke")
+    {
+        "builtin://beast_behemoth"
+    } else if id.contains("ghoul")
+        || id.contains("viper")
+        || id.contains("stalker")
+        || id.contains("berserker")
+        || id.contains("raider")
+        || id.contains("thrall")
+    {
+        "builtin://beast_stalker"
+    } else {
+        "builtin://beast_paladin"
+    }
+}
+
+fn project_world_to_screen(vp: glam::Mat4, world: Vec3, viewport: egui::Rect) -> Option<egui::Pos2> {
+    let clip = vp * glam::Vec4::new(world.x, world.y, world.z, 1.0);
+    if clip.w <= 0.001 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    let sx = viewport.min.x + (ndc.x * 0.5 + 0.5) * viewport.width();
+    let sy = viewport.min.y + (0.5 - ndc.y * 0.5) * viewport.height();
+    Some(egui::pos2(sx, sy))
+}
+
+fn paint_ground_ring(
     p: &egui::Painter,
-    rect: egui::Rect,
-    inst: &CardInstance,
-    def: &CardDefinition,
-    art_tex: egui::TextureId,
-    is_friendly: bool,
-    can_attack: bool,
-    is_legal_target: bool,
-    hit_flash: f32,
-    time_s: f64,
+    center: egui::Pos2,
+    rx: f32,
+    ry: f32,
+    color: egui::Color32,
+    stroke_w: f32,
 ) {
-    let rounding = egui::Rounding {
-        nw: 44.0,
-        ne: 44.0,
-        sw: 14.0,
-        se: 14.0,
-    };
-
-    // Deep 3D floating drop shadow
-    p.rect_filled(
-        rect.translate(egui::vec2(0.0, 9.0)),
-        rounding,
-        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 155),
-    );
-
-    // Pulsing outer aura (green = ready to attack, crimson = legal target, gold = Guard)
-    if is_legal_target {
-        let pulse = 4.0 + ((time_s * 7.5).sin() as f32) * 2.5;
-        p.rect_stroke(
-            rect.expand(pulse),
-            rounding,
-            egui::Stroke::new(3.5_f32, egui::Color32::from_rgb(255, 72, 72)),
-        );
-    } else if can_attack {
-        let pulse = 3.5 + ((time_s * 4.5).sin() as f32) * 2.0;
-        p.rect_stroke(
-            rect.expand(pulse),
-            rounding,
-            egui::Stroke::new(3.2_f32, egui::Color32::from_rgb(64, 245, 130)),
-        );
+    let segs = 28usize;
+    let mut pts = Vec::with_capacity(segs + 1);
+    for i in 0..=segs {
+        let a = (i as f32 / segs as f32) * std::f32::consts::TAU;
+        pts.push(egui::pos2(center.x + a.cos() * rx, center.y + a.sin() * ry));
     }
-    if inst.keywords.contains(&Keyword::Guard) {
-        p.rect_stroke(
-            rect.expand(2.5),
-            rounding,
-            egui::Stroke::new(3.0_f32, egui::Color32::from_rgb(235, 192, 84)),
-        );
+    let halo = egui::Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 65);
+    for pair in pts.windows(2) {
+        p.line_segment([pair[0], pair[1]], egui::Stroke::new(stroke_w * 2.3, halo));
+        p.line_segment([pair[0], pair[1]], egui::Stroke::new(stroke_w, color));
     }
-
-    // Medallion base body
-    let body_col = if inst.is_frozen() {
-        egui::Color32::from_rgb(22, 58, 92)
-    } else if is_friendly {
-        egui::Color32::from_rgb(28, 25, 22)
-    } else {
-        egui::Color32::from_rgb(38, 18, 24)
-    };
-    p.rect_filled(rect, rounding, body_col);
-
-    // Painted Dark-Fantasy Portrait Art inside top medallion
-    let art_r = egui::Rect::from_min_max(
-        rect.min + egui::vec2(5.0, 5.0),
-        egui::pos2(rect.max.x - 5.0, rect.min.y + rect.height() * 0.65),
-    );
-    let tint = if inst.is_stealthed() {
-        egui::Color32::from_rgba_unmultiplied(150, 160, 210, 155)
-    } else if inst.is_frozen() {
-        egui::Color32::from_rgb(130, 210, 255)
-    } else {
-        egui::Color32::WHITE
-    };
-    p.image(
-        art_tex,
-        art_r,
-        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        tint,
-    );
-
-    // Animated Foil Shimmer on Epic/Legendary creatures
-    paint_foil_shimmer(p, rect, def.rarity, time_s, 0.25);
-
-    // White impact Hit-Flash!
-    if hit_flash > 0.05 {
-        p.rect_filled(
-            rect,
-            rounding,
-            egui::Color32::from_rgba_unmultiplied(255, 255, 255, (hit_flash * 210.0) as u8),
-        );
-    }
-
-    // Ornate Border
-    let rim = if can_attack {
-        egui::Color32::from_rgb(80, 250, 140)
-    } else if is_legal_target {
-        egui::Color32::from_rgb(255, 82, 82)
-    } else {
-        rarity_color(def.rarity)
-    };
-    p.rect_stroke(rect, rounding, egui::Stroke::new(2.8_f32, rim));
-
-    // Shimmering Shield Barrier Ring
-    if inst.has_shield() {
-        p.rect_stroke(
-            rect.shrink(3.5),
-            rounding,
-            egui::Stroke::new(2.5_f32, egui::Color32::from_rgb(72, 215, 255)),
-        );
-    }
-
-    // Nameplate & compact keyword ribbon
-    let name_y = art_r.max.y + 12.0;
-    p.text(
-        egui::pos2(rect.center().x, name_y),
-        egui::Align2::CENTER_CENTER,
-        truncate_str(&pretty_card_name(&inst.def_id), 14),
-        egui::FontId::proportional(11.5),
-        egui::Color32::WHITE,
-    );
-
-    let kw_line = compact_keyword_tags(inst);
-    if !kw_line.is_empty() {
-        p.text(
-            egui::pos2(rect.center().x, name_y + 15.0),
-            egui::Align2::CENTER_CENTER,
-            kw_line,
-            egui::FontId::proportional(9.5),
-            egui::Color32::from_rgb(245, 210, 115),
-        );
-    }
-
-    // Protruding Metallic Orbs (Attack bottom-left, Health bottom-right)
-    paint_metallic_orb(
-        p,
-        egui::pos2(rect.min.x + 12.0, rect.max.y - 10.0),
-        15.5,
-        egui::Color32::from_rgb(225, 132, 18),
-        egui::Color32::from_rgb(235, 192, 84),
-        &format!("{}", inst.attack),
-        14.5,
-    );
-    paint_metallic_orb(
-        p,
-        egui::pos2(rect.max.x - 12.0, rect.max.y - 10.0),
-        15.5,
-        if inst.health < inst.max_health {
-            egui::Color32::from_rgb(235, 34, 34)
-        } else {
-            egui::Color32::from_rgb(185, 24, 32)
-        },
-        egui::Color32::from_rgb(235, 192, 84),
-        &format!("{}", inst.health),
-        14.5,
-    );
 }
 
 #[allow(clippy::too_many_arguments)]

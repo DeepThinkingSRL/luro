@@ -552,6 +552,255 @@ pub fn stylized_crate() -> MeshData {
     b.finish()
 }
 
+// ============================================================================
+// SCULPTED 3D TABLETOP CREATURES & BEASTS (Feet at y = 0.0, facing +Z)
+// ============================================================================
+
+/// Radiant 3D Seraph / Valkyrie warrior with sweeping feathered wings, solar halo & light lance.
+pub fn stylized_beast_seraph() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let ivory = [0.95, 0.93, 0.88, 1.0];
+    let gold = [1.0, 0.82, 0.28, 1.0];
+    let wing = [1.0, 0.94, 0.72, 1.0];
+    let radiant = [0.55, 0.95, 1.0, 1.0];
+
+    // Armored pedestal ring + floating robes & greaves
+    b.add_cylinder(Vec3::new(0.0, 0.06, 0.0), 0.52, 0.58, 0.12, 12, Quat::IDENTITY, gold);
+    b.add_cone(Vec3::new(0.0, 0.56, 0.0), 0.42, 0.96, 8, Quat::IDENTITY, ivory);
+    b.add_box(Vec3::new(0.0, 1.15, 0.0), Vec3::new(0.56, 0.56, 0.34), Quat::IDENTITY, ivory);
+    b.add_box(Vec3::new(0.0, 1.15, 0.18), Vec3::new(0.14, 0.44, 0.06), Quat::IDENTITY, gold);
+    b.add_box(Vec3::new(0.0, 1.24, 0.18), Vec3::new(0.36, 0.10, 0.06), Quat::IDENTITY, gold);
+
+    // Pauldrons, helmet & solar halo
+    b.add_sphere(Vec3::new(-0.38, 1.32, 0.0), Vec3::splat(0.22), gold);
+    b.add_sphere(Vec3::new(0.38, 1.32, 0.0), Vec3::splat(0.22), gold);
+    b.add_sphere(Vec3::new(0.0, 1.66, 0.0), Vec3::new(0.24, 0.28, 0.24), ivory);
+    b.add_box(Vec3::new(0.0, 1.67, 0.18), Vec3::new(0.22, 0.08, 0.08), Quat::IDENTITY, radiant);
+    // Crown halo ring (6 golden segments around head)
+    for i in 0..6 {
+        let a = (i as f32 / 6.0) * TAU;
+        b.add_box(
+            Vec3::new(a.cos() * 0.28, 2.02, a.sin() * 0.28 - 0.06),
+            Vec3::new(0.16, 0.06, 0.06),
+            Quat::from_rotation_y(-a),
+            gold,
+        );
+    }
+
+    // Sweeping multi-feathered Angel Wings (left & right)
+    for side in [-1.0_f32, 1.0_f32] {
+        for tier in 0..3 {
+            let tf = tier as f32;
+            b.add_box(
+                Vec3::new(side * (0.58 + tf * 0.28), 1.48 - tf * 0.16, -0.26 - tf * 0.08),
+                Vec3::new(0.68 - tf * 0.10, 0.24, 0.07),
+                Quat::from_euler(glam::EulerRot::XYZ, 0.18, -side * 0.35, side * (0.42 - tf * 0.22)),
+                if tier == 0 { gold } else { wing },
+            );
+        }
+    }
+
+    // Radiant Light Greatsword raised forward
+    b.add_box(
+        Vec3::new(0.46, 1.38, 0.34),
+        Vec3::new(0.10, 1.25, 0.05),
+        Quat::from_rotation_x(0.24),
+        radiant,
+    );
+    b.add_box(
+        Vec3::new(0.46, 0.90, 0.22),
+        Vec3::new(0.32, 0.08, 0.08),
+        Quat::IDENTITY,
+        gold,
+    );
+    b.finish()
+}
+
+/// Heavy 3D Armored Paladin / Sentinel with tower shield and broadsword.
+pub fn stylized_beast_paladin() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let plate = [0.82, 0.84, 0.90, 1.0];
+    let gold = [0.96, 0.76, 0.24, 1.0];
+    let steel = [0.44, 0.48, 0.56, 1.0];
+    let glow = [0.35, 0.85, 1.0, 1.0];
+
+    b.add_cylinder(Vec3::new(0.0, 0.06, 0.0), 0.50, 0.56, 0.12, 10, Quat::IDENTITY, steel);
+    // Legs & boots
+    b.add_box(Vec3::new(-0.20, 0.42, 0.0), Vec3::new(0.22, 0.68, 0.24), Quat::IDENTITY, steel);
+    b.add_box(Vec3::new(0.20, 0.42, 0.0), Vec3::new(0.22, 0.68, 0.24), Quat::IDENTITY, steel);
+    // Broad chest plate & gold tabard
+    b.add_box(Vec3::new(0.0, 1.06, 0.0), Vec3::new(0.68, 0.64, 0.42), Quat::IDENTITY, plate);
+    b.add_box(Vec3::new(0.0, 0.82, 0.22), Vec3::new(0.26, 0.52, 0.05), Quat::IDENTITY, gold);
+    // Pauldrons & crested helm
+    b.add_sphere(Vec3::new(-0.46, 1.28, 0.0), Vec3::splat(0.26), gold);
+    b.add_sphere(Vec3::new(0.46, 1.28, 0.0), Vec3::splat(0.26), gold);
+    b.add_box(Vec3::new(0.0, 1.58, 0.0), Vec3::new(0.42, 0.42, 0.42), Quat::IDENTITY, plate);
+    b.add_box(Vec3::new(0.0, 1.60, 0.21), Vec3::new(0.28, 0.09, 0.06), Quat::IDENTITY, glow);
+    b.add_box(Vec3::new(0.0, 1.84, -0.02), Vec3::new(0.09, 0.16, 0.38), Quat::IDENTITY, gold);
+
+    // Massive Golden Tower Shield on left arm
+    b.add_box(
+        Vec3::new(-0.56, 0.96, 0.30),
+        Vec3::new(0.12, 1.05, 0.64),
+        Quat::from_rotation_y(0.32),
+        gold,
+    );
+    b.add_box(
+        Vec3::new(-0.62, 0.96, 0.34),
+        Vec3::new(0.06, 0.60, 0.12),
+        Quat::from_rotation_y(0.32),
+        glow,
+    );
+
+    // Broadsword raised on right arm
+    b.add_box(
+        Vec3::new(0.54, 1.32, 0.28),
+        Vec3::new(0.11, 1.10, 0.06),
+        Quat::from_rotation_x(0.20),
+        plate,
+    );
+    b.add_box(Vec3::new(0.54, 0.88, 0.20), Vec3::new(0.30, 0.08, 0.08), Quat::IDENTITY, gold);
+    b.finish()
+}
+
+/// Hooded 3D Soul Reaper / Wraith with glowing crimson eyes and giant sweeping Soul Scythe.
+pub fn stylized_beast_reaper() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let shroud = [0.11, 0.09, 0.16, 1.0];
+    let bone = [0.82, 0.78, 0.72, 1.0];
+    let crimson = [0.98, 0.16, 0.24, 1.0];
+    let iron = [0.28, 0.26, 0.34, 1.0];
+
+    b.add_cylinder(Vec3::new(0.0, 0.06, 0.0), 0.50, 0.58, 0.12, 10, Quat::IDENTITY, crimson);
+    // Flowing dark cloak cone + broad hooded torso
+    b.add_cone(Vec3::new(0.0, 0.72, 0.0), 0.54, 1.24, 9, Quat::IDENTITY, shroud);
+    b.add_box(Vec3::new(0.0, 1.24, 0.0), Vec3::new(0.64, 0.48, 0.38), Quat::IDENTITY, shroud);
+    // Spiked shoulder armor
+    b.add_cone(Vec3::new(-0.44, 1.46, 0.0), 0.22, 0.42, 6, Quat::from_rotation_z(0.55), iron);
+    b.add_cone(Vec3::new(0.44, 1.46, 0.0), 0.22, 0.42, 6, Quat::from_rotation_z(-0.55), iron);
+    // Pointed shadow hood + skull & blazing crimson eyes
+    b.add_cone(Vec3::new(0.0, 1.76, -0.02), 0.34, 0.56, 7, Quat::from_rotation_x(-0.14), shroud);
+    b.add_sphere(Vec3::new(0.0, 1.62, 0.08), Vec3::splat(0.18), bone);
+    b.add_sphere(Vec3::new(-0.08, 1.65, 0.24), Vec3::splat(0.055), crimson);
+    b.add_sphere(Vec3::new(0.08, 1.65, 0.24), Vec3::splat(0.055), crimson);
+
+    // Giant Soul Scythe shaft + curved crimson reaper blade
+    b.add_cylinder(
+        Vec3::new(0.48, 1.15, 0.18),
+        0.045,
+        0.045,
+        2.10,
+        8,
+        Quat::from_euler(glam::EulerRot::XYZ, 0.18, 0.0, -0.18),
+        iron,
+    );
+    b.add_box(
+        Vec3::new(0.10, 2.08, 0.36),
+        Vec3::new(0.92, 0.18, 0.05),
+        Quat::from_euler(glam::EulerRot::XYZ, 0.15, 0.18, 0.22),
+        crimson,
+    );
+    b.add_cone(
+        Vec3::new(-0.42, 1.92, 0.44),
+        0.14,
+        0.48,
+        5,
+        Quat::from_euler(glam::EulerRot::XYZ, 0.15, 0.18, 1.15),
+        crimson,
+    );
+    b.finish()
+}
+
+/// Colossal 3D Horned Behemoth / Dreadnought Titan with molten core and sweeping demon horns.
+pub fn stylized_beast_behemoth() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let obsidian = [0.16, 0.13, 0.19, 1.0];
+    let crimson = [0.78, 0.14, 0.18, 1.0];
+    let magma = [1.0, 0.48, 0.12, 1.0];
+    let bone = [0.88, 0.80, 0.64, 1.0];
+
+    b.add_cylinder(Vec3::new(0.0, 0.07, 0.0), 0.64, 0.72, 0.14, 10, Quat::IDENTITY, crimson);
+    // Pillar legs
+    b.add_box(Vec3::new(-0.32, 0.46, 0.0), Vec3::new(0.32, 0.76, 0.36), Quat::IDENTITY, obsidian);
+    b.add_box(Vec3::new(0.32, 0.46, 0.0), Vec3::new(0.32, 0.76, 0.36), Quat::IDENTITY, obsidian);
+    // Massive hunched titan torso + glowing molten furnace core
+    b.add_box(Vec3::new(0.0, 1.18, 0.02), Vec3::new(1.06, 0.86, 0.66), Quat::IDENTITY, obsidian);
+    b.add_sphere(Vec3::new(0.0, 1.18, 0.34), Vec3::new(0.24, 0.24, 0.12), magma);
+    // Huge armored fists/arms
+    b.add_sphere(Vec3::new(-0.72, 1.46, 0.0), Vec3::splat(0.34), crimson);
+    b.add_sphere(Vec3::new(0.72, 1.46, 0.0), Vec3::splat(0.34), crimson);
+    b.add_box(Vec3::new(-0.78, 0.88, 0.18), Vec3::new(0.34, 0.72, 0.36), Quat::from_rotation_x(-0.22), obsidian);
+    b.add_box(Vec3::new(0.78, 0.88, 0.18), Vec3::new(0.34, 0.72, 0.36), Quat::from_rotation_x(-0.22), obsidian);
+    // Armored beast head + blazing eyes + giant sweeping horns
+    b.add_box(Vec3::new(0.0, 1.78, 0.12), Vec3::new(0.50, 0.44, 0.48), Quat::IDENTITY, obsidian);
+    b.add_box(Vec3::new(-0.12, 1.82, 0.36), Vec3::new(0.11, 0.07, 0.05), Quat::IDENTITY, magma);
+    b.add_box(Vec3::new(0.12, 1.82, 0.36), Vec3::new(0.11, 0.07, 0.05), Quat::IDENTITY, magma);
+    b.add_cone(
+        Vec3::new(-0.44, 2.08, 0.14),
+        0.13,
+        0.64,
+        7,
+        Quat::from_euler(glam::EulerRot::XYZ, 0.35, 0.0, 0.68),
+        bone,
+    );
+    b.add_cone(
+        Vec3::new(0.44, 2.08, 0.14),
+        0.13,
+        0.64,
+        7,
+        Quat::from_euler(glam::EulerRot::XYZ, 0.35, 0.0, -0.68),
+        bone,
+    );
+    b.finish()
+}
+
+/// Feral 3D Stalker / Plague Beast / Ghoul crouched low with dorsal spines, claws and sweeping tail.
+pub fn stylized_beast_stalker() -> MeshData {
+    let mut b = MeshBuilder::new();
+    let hide = [0.22, 0.18, 0.28, 1.0];
+    let accent = [0.35, 0.92, 0.42, 1.0];
+    let bone = [0.85, 0.82, 0.70, 1.0];
+
+    b.add_cylinder(Vec3::new(0.0, 0.05, 0.0), 0.48, 0.54, 0.10, 10, Quat::IDENTITY, accent);
+    // Crouched quadruped beast body
+    b.add_box(
+        Vec3::new(0.0, 0.66, 0.0),
+        Vec3::new(0.54, 0.42, 0.96),
+        Quat::from_rotation_x(0.14),
+        hide,
+    );
+    // 4 predatory limbs
+    for (lx, lz) in [(-0.26, 0.36), (0.26, 0.36), (-0.28, -0.34), (0.28, -0.34)] {
+        b.add_box(Vec3::new(lx, 0.34, lz), Vec3::new(0.16, 0.54, 0.18), Quat::IDENTITY, hide);
+        b.add_cone(Vec3::new(lx, 0.12, lz + 0.12), 0.08, 0.22, 5, Quat::from_rotation_x(1.3), bone);
+    }
+    // Snarling beast head + fangs + glowing eyes
+    b.add_box(Vec3::new(0.0, 0.94, 0.56), Vec3::new(0.38, 0.32, 0.44), Quat::from_rotation_x(0.12), hide);
+    b.add_sphere(Vec3::new(-0.11, 1.00, 0.76), Vec3::splat(0.06), accent);
+    b.add_sphere(Vec3::new(0.11, 1.00, 0.76), Vec3::splat(0.06), accent);
+    // Dorsal crystal spines + sweeping tail
+    for i in 0..3 {
+        let z = 0.22 - i as f32 * 0.28;
+        b.add_cone(
+            Vec3::new(0.0, 1.04 - i as f32 * 0.06, z),
+            0.10,
+            0.34,
+            5,
+            Quat::from_rotation_x(-0.35),
+            accent,
+        );
+    }
+    b.add_cone(
+        Vec3::new(0.0, 0.74, -0.78),
+        0.11,
+        0.72,
+        6,
+        Quat::from_rotation_x(-1.15),
+        hide,
+    );
+    b.finish()
+}
+
 /// Deterministic procedural heightmap terrain mesh with biome altitude coloring (0 AI tokens).
 pub fn procedural_terrain(grid_size: usize, amplitude: f32) -> MeshData {
     let n = grid_size.max(4);
