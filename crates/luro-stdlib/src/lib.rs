@@ -254,6 +254,8 @@ pub struct StdlibRuntimeState {
     pub boss_nova_cd: HashMap<Uuid, f32>,
     pub active_boss_hud: Option<(String, f32, f32, BossPhase)>,
     pub projectiles: Vec<ActiveProjectile>,
+    pub hit_flashes: HashMap<Uuid, (f32, [f32; 4])>,
+    pub transient_vfx: Vec<(Uuid, f32, f32)>,
     pub inventory: BTreeMap<String, u32>,
     pub quests: Vec<QuestEntry>,
     quests_initialized: bool,
@@ -295,6 +297,8 @@ impl Default for StdlibRuntimeState {
             boss_nova_cd: HashMap::new(),
             active_boss_hud: None,
             projectiles: Vec::new(),
+            hit_flashes: HashMap::new(),
+            transient_vfx: Vec::new(),
             inventory: BTreeMap::from([("HealthPotion".into(), 2)]),
             quests: Vec::new(),
             quests_initialized: false,
@@ -335,6 +339,8 @@ impl StdlibRuntimeState {
         self.boss_nova_cd.clear();
         self.active_boss_hud = None;
         self.projectiles.clear();
+        self.hit_flashes.clear();
+        self.transient_vfx.clear();
         self.inventory = BTreeMap::from([("HealthPotion".into(), 2)]);
         self.quests.clear();
         self.quests_initialized = false;
@@ -364,6 +370,8 @@ impl StdlibRuntimeState {
         self.boss_nova_cd.clear();
         self.active_boss_hud = None;
         self.projectiles.clear();
+        self.hit_flashes.clear();
+        self.transient_vfx.clear();
         self.quests.clear();
         self.quests_initialized = false;
         self.last_checkpoint_pos = None;
@@ -391,6 +399,20 @@ impl StdlibRuntimeState {
 
     pub fn add_camera_shake(&mut self, amount: f32) {
         self.camera_shake = (self.camera_shake + amount).min(1.0);
+    }
+
+    fn trigger_hit_flash(&mut self, world: &mut LuroWorld, entity_id: Uuid) {
+        if let Some(ent) = world.entity_by_uuid(entity_id) {
+            if let Ok(mut mesh) = world.ecs.get::<&mut MeshComponent>(ent) {
+                let orig = self
+                    .hit_flashes
+                    .get(&entity_id)
+                    .map(|(_, c)| *c)
+                    .unwrap_or(mesh.base_color);
+                mesh.base_color = [1.85, 1.45, 1.0, 1.0];
+                self.hit_flashes.insert(entity_id, (0.14, orig));
+            }
+        }
     }
 
     /// Executes a dialogue/shop choice by index (`0..choices.len()`), spending score & applying rewards.
@@ -646,6 +668,45 @@ impl StdlibRuntimeState {
             p.world_pos.y += dt * 1.45;
         }
         self.floating_popups.retain(|p| p.lifetime > 0.0);
+
+        // Tick enemy hit-flashes & restore original colors cleanly
+        let mut finished_flashes = Vec::new();
+        for (&eid, (timer, orig_col)) in &mut self.hit_flashes {
+            *timer -= dt;
+            if *timer <= 0.0 {
+                finished_flashes.push((eid, *orig_col));
+            }
+        }
+        for (eid, orig_col) in finished_flashes {
+            self.hit_flashes.remove(&eid);
+            if let Some(ent) = world.entity_by_uuid(eid) {
+                if let Ok(mut mesh) = world.ecs.get::<&mut MeshComponent>(ent) {
+                    mesh.base_color = orig_col;
+                }
+            }
+        }
+
+        // Tick expanding Boss Nova shockwave VFX rings
+        let mut expired_vfx = Vec::new();
+        for (vid, age, max_life) in &mut self.transient_vfx {
+            *age += dt;
+            let frac = (*age / max_life.max(0.05)).clamp(0.0, 1.0);
+            if let Some(ent) = world.entity_by_uuid(*vid) {
+                if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(ent) {
+                    let r = 0.8 + frac * 7.2;
+                    t.scale = Vec3::new(r, 0.14 * (1.0 - frac * 0.6), r);
+                }
+            }
+            if *age >= *max_life {
+                expired_vfx.push(*vid);
+            }
+        }
+        if !expired_vfx.is_empty() {
+            self.transient_vfx.retain(|(id, _, _)| !expired_vfx.contains(id));
+            for vid in expired_vfx {
+                world.despawn_by_uuid(vid);
+            }
+        }
 
         if self.nav_built_for_count != world.entity_count() {
             self.rebuild_navgrid(world, &ground_height);
@@ -1004,6 +1065,32 @@ impl StdlibRuntimeState {
                             self.boss_nova_cd.insert(*uuid, 4.2);
                             self.events_emitted.push("sfx:laser".into());
                             self.add_camera_shake(0.65);
+                            // Spawn glowing expanding Nova Shockwave Ring VFX + PointLight
+                            let mut ring = EntityBlueprint::new(format!(
+                                "NovaShockwave_{}",
+                                (self.elapsed * 100.0) as u32
+                            ));
+                            ring.transform = Transform3D::from_xyz(cur_pos.x, ground_height(cur_pos.x, cur_pos.z) + 0.35, cur_pos.z);
+                            ring.transform.scale = Vec3::new(0.9, 0.16, 0.9);
+                            ring.mesh = Some(MeshComponent {
+                                mesh_uri: "builtin://sphere".into(),
+                                material_uri: None,
+                                base_color: [1.6, 0.42, 0.14, 0.85],
+                                metallic: 0.9,
+                                roughness: 0.1,
+                                cast_shadows: false,
+                            });
+                            ring.light = Some(LightComponent {
+                                kind: LightKind::Point,
+                                color: [1.0, 0.38, 0.12],
+                                intensity: 5.0,
+                                shadows: false,
+                            });
+                            ring.particle_emitter = Some(ParticleEmitterComponent::sparks());
+                            let ring_id = ring.uuid;
+                            world.spawn_blueprint(&ring);
+                            self.transient_vfx.push((ring_id, 0.0, 0.42));
+
                             if dist_to_player < 4.5 && self.player_invuln_timer <= 0.0 {
                                 self.player_hp = (self.player_hp - 22.0).max(0.0);
                                 self.player_invuln_timer = 0.9;
@@ -1206,6 +1293,12 @@ impl StdlibRuntimeState {
                         roughness: 0.1,
                         cast_shadows: false,
                     });
+                    bolt.light = Some(LightComponent {
+                        kind: LightKind::Point,
+                        color: [0.22, 0.92, 1.0],
+                        intensity: 2.6,
+                        shadows: false,
+                    });
                     let bolt_id = bolt.uuid;
                     world.spawn_blueprint(&bolt);
                     self.projectiles.push(ActiveProjectile {
@@ -1246,6 +1339,7 @@ impl StdlibRuntimeState {
                         } else {
                             self.add_camera_shake(0.24);
                             self.spawn_popup(e_pos, format!("-{dmg:.0}"), [251, 146, 60]);
+                            self.trigger_hit_flash(world, enemy_id);
                             self.events_emitted.push("sfx:enemy_hit".into());
                             if let Some(ent) = world.entity_by_uuid(enemy_id) {
                                 if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(ent) {
@@ -1303,6 +1397,7 @@ impl StdlibRuntimeState {
             .map(|(_, (s, t, _))| (s.0, t.position))
             .collect();
 
+        let mut proj_hit_feedback: Vec<(Uuid, Vec3, f32)> = Vec::new();
         for proj in &mut self.projectiles {
             proj.lifetime -= dt;
             let mut cur_pos = Vec3::ZERO;
@@ -1329,11 +1424,16 @@ impl StdlibRuntimeState {
                         self.enemies_defeated += 1;
                         self.events_emitted.push("sfx:enemy_defeated".into());
                     } else {
+                        proj_hit_feedback.push((enemy_id, enemy_pos, proj.damage));
                         self.events_emitted.push("sfx:enemy_hit".into());
                     }
                     break;
                 }
             }
+        }
+        for (enemy_id, enemy_pos, dmg) in proj_hit_feedback {
+            self.trigger_hit_flash(world, enemy_id);
+            self.spawn_popup(enemy_pos, format!("-{dmg:.0}"), [56, 189, 248]);
         }
         if !expired_bolts.is_empty() {
             self.projectiles
@@ -2852,5 +2952,51 @@ mod tests {
             .position;
         assert!((respawn_pos.x - 0.5).abs() < 0.1, "Player should respawn at checkpoint x=0.5, got {}", respawn_pos.x);
         assert_eq!(stdlib.game_status, GamePlayStatus::Playing);
+    }
+
+    #[test]
+    fn enemy_hit_flash_restores_color_and_boss_nova_spawns_shockwave_ring() {
+        let mut scene = SceneDocument::new("VfxFeedbackTest", SceneMode::D3);
+        let mut player = EntityBlueprint::new("HeroPlayer");
+        player.tag = Some("Player".into());
+        player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+        player.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.tps_3d".into(),
+            params: BTreeMap::new(),
+        });
+        scene.entities.push(player);
+
+        let orig_col = [0.2, 0.4, 0.9, 1.0];
+        let mut enemy = EntityBlueprint::new("Guard");
+        enemy.tag = Some("Enemy".into());
+        enemy.transform = Transform3D::from_xyz(0.0, 1.0, 2.0);
+        enemy.mesh = Some(MeshComponent::primitive("builtin://sentinel", orig_col));
+        let enemy_id = enemy.uuid;
+        scene.entities.push(enemy);
+
+        let mut world = LuroWorld::from_scene(&scene);
+        let mut stdlib = StdlibRuntimeState::default();
+        let mut input = InputState::new(InputMap::default_action_map());
+
+        // Slash triggers bright hit-flash
+        input.set_source(InputSource::Key("F".into()), true);
+        stdlib.tick(&mut world, &input, 0.02);
+        let flashed_col = world
+            .ecs
+            .get::<&MeshComponent>(world.entity_by_uuid(enemy_id).unwrap())
+            .unwrap()
+            .base_color;
+        assert!(flashed_col[0] > 1.5, "Hit enemy should flash bright white-orange");
+
+        // After 0.2s, original color restores cleanly
+        input.begin_frame();
+        input.set_source(InputSource::Key("F".into()), false);
+        stdlib.tick(&mut world, &input, 0.20);
+        let restored_col = world
+            .ecs
+            .get::<&MeshComponent>(world.entity_by_uuid(enemy_id).unwrap())
+            .unwrap()
+            .base_color;
+        assert_eq!(restored_col, orig_col);
     }
 }

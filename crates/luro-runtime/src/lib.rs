@@ -87,7 +87,15 @@ impl LuroRuntime {
     pub fn from_scene(doc: &SceneDocument, fixed_hz: u32) -> Self {
         let world = LuroWorld::from_scene(doc);
         let mut physics = PhysicsWorld::new(doc.mode);
-        let terrain = EditableTerrain::default_valley(64, 48.0);
+        let mut terrain = EditableTerrain::default_valley(64, 48.0);
+        if let Some(td) = &doc.terrain_data {
+            let gs = td.grid_size as usize;
+            if gs >= 4 && td.heights.len() == gs * gs {
+                terrain.grid_size = gs;
+                terrain.world_size = td.world_size;
+                terrain.heights = td.heights.clone();
+            }
+        }
         if doc.mode == SceneMode::D3 {
             physics.sync_terrain_heightfield(terrain.grid_size, terrain.world_size, &terrain.heights);
         }
@@ -456,7 +464,11 @@ impl ApplicationHandler for StandaloneApp {
         };
         surface.configure(&device, &config);
 
-        let renderer = WgpuSceneRenderer::new(&device, &queue, format);
+        let mut renderer = WgpuSceneRenderer::new(&device, &queue, format);
+        if self.runtime.world.mode == SceneMode::D3 {
+            let terrain_mesh = self.runtime.terrain.build_mesh();
+            renderer.upload_mesh(&device, "procedural://terrain", &terrain_mesh);
+        }
         self.runtime.camera.aspect_ratio = config.width as f32 / config.height.max(1) as f32;
         self.gpu = Some(GpuState {
             surface,

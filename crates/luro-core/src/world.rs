@@ -33,6 +33,7 @@ pub struct LuroWorld {
     pub scene_name: String,
     pub ambient_color: [f32; 4],
     pub ui_canvas: UiCanvas,
+    pub terrain_data: Option<crate::scene::TerrainHeightData>,
     uuid_to_entity: HashMap<Uuid, EntityId>,
 }
 
@@ -44,6 +45,7 @@ impl LuroWorld {
             scene_name: scene_name.into(),
             ambient_color: [0.12, 0.13, 0.16, 1.0],
             ui_canvas: UiCanvas::default_hud(),
+            terrain_data: None,
             uuid_to_entity: HashMap::new(),
         }
     }
@@ -52,6 +54,7 @@ impl LuroWorld {
         let mut world = Self::new(&doc.name, doc.mode);
         world.ambient_color = doc.ambient_color;
         world.ui_canvas = doc.ui_canvas.clone();
+        world.terrain_data = doc.terrain_data.clone();
         for bp in &doc.entities {
             world.spawn_blueprint(bp);
         }
@@ -380,6 +383,7 @@ impl LuroWorld {
             ambient_color: self.ambient_color,
             entities,
             ui_canvas: self.ui_canvas.clone(),
+            terrain_data: self.terrain_data.clone(),
         }
     }
 }
@@ -532,5 +536,20 @@ mod tests {
         let parsed = SceneDocument::from_ron_str(legacy_ron).expect("legacy .lscene parses");
         assert_eq!(parsed.name, "LegacyScene");
         assert!(parsed.ui_canvas.enabled);
+    }
+
+    #[test]
+    fn terrain_height_data_roundtrips_inside_lscene() {
+        let mut doc = SceneDocument::new("SculptedValley", SceneMode::D3);
+        doc.terrain_data = Some(crate::scene::TerrainHeightData {
+            grid_size: 4,
+            world_size: 48.0,
+            heights: vec![0.0, 1.5, 2.2, 0.4, 0.0, 3.1, 1.0, 0.2, 0.0, 0.5, 0.8, 0.0, 0.1, 0.2, 0.3, 0.4],
+        });
+        let ron = doc.to_ron_pretty().expect("serialize with terrain");
+        let parsed = SceneDocument::from_ron_str(&ron).expect("parse with terrain");
+        let world = LuroWorld::from_scene(&parsed);
+        let exported = world.to_scene_document();
+        assert_eq!(exported.terrain_data, doc.terrain_data);
     }
 }

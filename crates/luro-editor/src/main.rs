@@ -22,7 +22,8 @@ use luro_core::{
     AiBudgetMode, ColliderShape, EntityBlueprint, Hierarchy, LightComponent, LightKind, LuroWorld,
     MaterialDocument, MeshComponent, Name, ParticleEmitterComponent, ParticlePreset,
     PrefabDocument, PrefabOverride, RigidBodyKind, SceneDocument, SceneMode, ScriptAttachment,
-    ScriptList, SpriteComponent, Tag, Transform3D, UiAnchor, UiCanvas, UiWidget, UiWidgetKind,
+    ScriptList, SpriteComponent, Tag, TerrainHeightData, Transform3D, UiAnchor, UiCanvas, UiWidget,
+    UiWidgetKind,
 };
 use luro_editor::{
     EditorCommand, EditorPlayState, EditorSession, GizmoMode, UiPreviewDevice,
@@ -35,7 +36,7 @@ use luro_render::{
     RenderOverlayOptions, ShaderGraph, ShaderNodeKind, SkinnedAsset, TerrainBrush, ViewportCamera,
     WgpuSceneRenderer,
 };
-use luro_runtime::{cook_and_export, CookReport, ExportTarget, LuroRuntime};
+use luro_runtime::{cook_and_export, CookReport, ExportTarget, LuroRuntime, SaveGameSlot, SteamPlatform};
 use luro_scripting::{BehaviorGraph, BehaviorNodeKind, SandboxPolicy, ScriptHost};
 use luro_stdlib::procedural::{self, GameTemplateKind};
 use luro_stdlib::{CapabilityMode, GamePlayStatus, StdlibRuntimeState};
@@ -770,6 +771,14 @@ impl LuroEditorApp {
         };
         self.world = LuroWorld::from_scene(&doc);
         self.terrain = EditableTerrain::default_valley(48, 48.0);
+        if let Some(td) = &doc.terrain_data {
+            let gs = td.grid_size as usize;
+            if gs >= 4 && td.heights.len() == gs * gs {
+                self.terrain.grid_size = gs;
+                self.terrain.world_size = td.world_size;
+                self.terrain.heights = td.heights.clone();
+            }
+        }
         self.terrain_dirty = true;
         self.physics.reset(doc.mode);
         self.stdlib.reset();
@@ -842,6 +851,54 @@ impl LuroEditorApp {
                 self.anim_time = 0.0;
             }
         });
+
+        // F5 QuickSave / F9 QuickLoad during Play Mode (uses SteamPlatform local cloud slot)
+        let f5_pressed = ctx.input(|i| i.key_pressed(egui::Key::F5));
+        let f9_pressed = ctx.input(|i| i.key_pressed(egui::Key::F9));
+        if f5_pressed {
+            let steam = SteamPlatform::init(".");
+            let p_pos = self
+                .world
+                .ecs
+                .query::<(&Tag, &Transform3D)>()
+                .iter()
+                .find(|(_, (t, _))| t.0 == "Player")
+                .map(|(_, (_, tr))| tr.position)
+                .unwrap_or(Vec3::new(0.0, 0.85, 0.0));
+            let slot = SaveGameSlot {
+                scene_name: self.world.scene_name.clone(),
+                score: self.stdlib.score,
+                collected_count: self.stdlib.collected_count,
+                enemies_defeated: self.stdlib.enemies_defeated,
+                player_hp: self.stdlib.player_hp,
+                player_position: p_pos.to_array(),
+            };
+            if let Ok(bytes) = serde_json::to_vec_pretty(&slot) {
+                if steam.cloud_write("editor_quicksave.json", &bytes).is_ok() {
+                    self.stdlib.spawn_popup(p_pos, "QUICKSAVE [F5]", [56, 189, 248]);
+                    self.toast("Partida guardada [F5] en Steam Cloud local");
+                }
+            }
+        } else if f9_pressed {
+            let steam = SteamPlatform::init(".");
+            if let Ok(bytes) = steam.cloud_read("editor_quicksave.json") {
+                if let Ok(slot) = serde_json::from_slice::<SaveGameSlot>(&bytes) {
+                    self.stdlib.score = slot.score;
+                    self.stdlib.collected_count = slot.collected_count;
+                    self.stdlib.enemies_defeated = slot.enemies_defeated;
+                    self.stdlib.player_hp = slot.player_hp;
+                    let loaded_pos = Vec3::from_array(slot.player_position);
+                    for (_e, (tag, t)) in self.world.ecs.query_mut::<(&Tag, &mut Transform3D)>() {
+                        if tag.0 == "Player" {
+                            t.position = loaded_pos;
+                            break;
+                        }
+                    }
+                    self.stdlib.spawn_popup(loaded_pos, "QUICKLOAD [F9]", [52, 211, 153]);
+                    self.toast("Partida cargada [F9] desde Steam Cloud local");
+                }
+            }
+        }
     }
 
     fn step_play_mode(&mut self, dt: f32) {
@@ -1664,12 +1721,19 @@ impl LuroEditorApp {
     }
 
     fn save_current_scene(&mut self) {
+        if self.world.mode == SceneMode::D3 {
+            self.world.terrain_data = Some(TerrainHeightData {
+                grid_size: self.terrain.grid_size as u32,
+                world_size: self.terrain.world_size,
+                heights: self.terrain.heights.clone(),
+            });
+        }
         let doc = self.world.to_scene_document();
         if let Some(parent) = PathBuf::from(&self.scene_path).parent() {
             let _ = std::fs::create_dir_all(parent);
         }
         if doc.save_to_file(&self.scene_path).is_ok() {
-            self.toast(format!("💾 Guardado: {}", self.scene_path));
+            self.toast(format!("Guardado (incluye relieve de terreno): {}", self.scene_path));
         }
     }
 
@@ -3360,6 +3424,81 @@ impl LuroEditorApp {
                     }
                 }
 
+                // Tactical Mini-Map Radar (top-right during 3D/2D Play Mode)
+                {
+                    let radar_r = 52.0_f32;
+                    let radar_center = egui::pos2(rect.max.x - radar_r - 16.0, rect.min.y + radar_r + 48.0);
+                    ui.painter().circle_filled(
+                        radar_center,
+                        radar_r,
+                        egui::Color32::from_rgba_unmultiplied(10, 15, 26, 206),
+                    );
+                    ui.painter().circle_stroke(
+                        radar_center,
+                        radar_r,
+                        egui::Stroke::new(1.5_f32, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 165)),
+                    );
+                    ui.painter().circle_stroke(
+                        radar_center,
+                        radar_r * 0.5,
+                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(100, 116, 139, 90)),
+                    );
+                    ui.painter().text(
+                        radar_center - egui::vec2(0.0, radar_r - 8.0),
+                        egui::Align2::CENTER_CENTER,
+                        "N",
+                        egui::FontId::proportional(9.0),
+                        egui::Color32::from_rgb(148, 163, 184),
+                    );
+
+                    let player_origin = self
+                        .world
+                        .ecs
+                        .query::<(&Tag, &Transform3D)>()
+                        .iter()
+                        .find(|(_, (t, _))| t.0 == "Player")
+                        .map(|(_, (_, tr))| tr.position)
+                        .unwrap_or(Vec3::ZERO);
+                    let radar_range = 24.0_f32;
+                    for (_e, (t, tag_opt, scripts)) in self
+                        .world
+                        .ecs
+                        .query::<(&Transform3D, Option<&Tag>, &ScriptList)>()
+                        .iter()
+                    {
+                        let tag = tag_opt.map(|x| x.0.as_str()).unwrap_or("");
+                        let is_boss = scripts.0.iter().any(|s| s.script_uri == "luro.ai.boss_guardian");
+                        let is_portal = scripts.0.iter().any(|s| s.script_uri == "luro.gameplay.portal");
+                        let dot_info: Option<(egui::Color32, f32)> = if is_boss {
+                            Some((egui::Color32::from_rgb(250, 204, 21), 4.6))
+                        } else if is_portal {
+                            Some((egui::Color32::from_rgb(192, 132, 252), 4.0))
+                        } else {
+                            match tag {
+                                "Enemy" => Some((egui::Color32::from_rgb(248, 113, 113), 3.4)),
+                                "Collectible" => Some((egui::Color32::from_rgb(56, 189, 248), 2.6)),
+                                "Npc" => Some((egui::Color32::from_rgb(52, 211, 153), 3.5)),
+                                _ => None,
+                            }
+                        };
+                        if let Some((col, radius)) = dot_info {
+                            let dx = (t.position.x - player_origin.x) / radar_range;
+                            let dz = if self.world.mode == SceneMode::D3 {
+                                (t.position.z - player_origin.z) / radar_range
+                            } else {
+                                -(t.position.y - player_origin.y) / radar_range
+                            };
+                            let mut v = egui::vec2(dx, dz);
+                            let len = v.length();
+                            if len > 0.92 {
+                                v = v / len * 0.92;
+                            }
+                            ui.painter().circle_filled(radar_center + v * (radar_r - 5.0), radius, col);
+                        }
+                    }
+                    ui.painter().circle_filled(radar_center, 3.8, egui::Color32::WHITE);
+                }
+
                 // Boss Health Bar (top-center when fighting a Behavior Tree Boss Guardian)
                 if let Some((boss_name, b_hp, b_max, phase)) = &self.stdlib.active_boss_hud {
                     let bw = 340.0_f32.min(rect.width() * 0.52);
@@ -4592,16 +4731,23 @@ impl LuroEditorApp {
                         ui.add_space(3.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.label(egui::RichText::new("Presets:").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
-                            for (lbl, met, rough, tint) in [
-                                ("Mate", 0.0, 0.88, None),
-                                ("Plástico", 0.05, 0.28, None),
-                                ("Acero", 0.92, 0.22, Some([0.82, 0.86, 0.92, 1.0])),
-                                ("Oro", 0.98, 0.18, Some([1.0, 0.80, 0.30, 1.0])),
-                                ("Cristal", 0.88, 0.10, Some([0.36, 0.92, 1.0, 1.0])),
+                            for (lbl, met, rough, tint, tex) in [
+                                ("Mate", 0.0, 0.88, None, None),
+                                ("Plástico", 0.05, 0.28, None, None),
+                                ("Acero", 0.92, 0.22, Some([0.82, 0.86, 0.92, 1.0]), Some("tex://metal")),
+                                ("Oro", 0.98, 0.18, Some([1.0, 0.80, 0.30, 1.0]), Some("tex://metal")),
+                                ("Cristal", 0.88, 0.10, Some([0.36, 0.92, 1.0, 1.0]), Some("tex://crystal")),
+                                ("Obsidiana", 0.35, 0.22, Some([0.16, 0.14, 0.24, 1.0]), Some("tex://stone")),
+                                ("Esmeralda", 0.75, 0.14, Some([0.18, 0.94, 0.62, 1.0]), Some("tex://crystal")),
+                                ("Piedra", 0.04, 0.84, Some([0.58, 0.60, 0.64, 1.0]), Some("tex://stone")),
+                                ("Madera", 0.02, 0.74, Some([0.70, 0.48, 0.28, 1.0]), Some("tex://wood")),
                             ] {
                                 if ui.small_button(lbl).clicked() {
                                     mesh.metallic = met;
                                     mesh.roughness = rough;
+                                    if let Some(t) = tex {
+                                        mesh.material_uri = Some(t.to_string());
+                                    }
                                     if let Some(c) = tint {
                                         mesh.base_color = c;
                                     }

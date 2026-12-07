@@ -782,6 +782,14 @@ impl UiCanvas {
     }
 }
 
+/// Optional persisted sculpted terrain heightmap saved inside `.lscene` and `.lpak`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TerrainHeightData {
+    pub grid_size: u32,
+    pub world_size: f32,
+    pub heights: Vec<f32>,
+}
+
 /// Root `.lscene` file format (Git-friendly RON).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneDocument {
@@ -791,6 +799,8 @@ pub struct SceneDocument {
     pub entities: Vec<EntityBlueprint>,
     #[serde(default)]
     pub ui_canvas: UiCanvas,
+    #[serde(default)]
+    pub terrain_data: Option<TerrainHeightData>,
 }
 
 impl SceneDocument {
@@ -801,6 +811,7 @@ impl SceneDocument {
             ambient_color: [0.12, 0.13, 0.16, 1.0],
             entities: Vec::new(),
             ui_canvas: UiCanvas::default_hud(),
+            terrain_data: None,
         }
     }
 

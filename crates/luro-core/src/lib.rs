@@ -14,7 +14,7 @@ pub use scene::{
     CameraComponent, CameraProjection, ColliderShape, EntityBlueprint, LightComponent, LightKind,
     MaterialDocument, MeshComponent, ParticleEmitterComponent, ParticlePreset, PrefabDocument,
     PrefabOverride, RigidBodyKind, SceneDocument, SceneError, SceneMode, ScriptAttachment,
-    SpriteComponent, UiAnchor, UiCanvas, UiWidget, UiWidgetKind,
+    SpriteComponent, TerrainHeightData, UiAnchor, UiCanvas, UiWidget, UiWidgetKind,
 };
 pub use time::GameClock;
 pub use transform::{GlobalTransform, Hierarchy, Transform2D, Transform3D};
