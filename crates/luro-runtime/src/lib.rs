@@ -14,16 +14,18 @@ pub use cooker::{
 };
 pub use steam::{SteamPlatform, SteamProfileState};
 
-use luro_audio::{AudioEngine, ProceduralSfxPreset};
-use luro_core::{EventBus, GameClock, LuroWorld, SceneDocument, SceneMode};
+use glam::Vec3;
+use luro_audio::{AmbientMusicMood, AudioEngine, ProceduralSfxPreset};
+use luro_core::{EventBus, GameClock, LuroWorld, SceneDocument, SceneMode, Tag, Transform3D};
 use luro_input::{InputMap, InputSource, InputState};
 use luro_physics::PhysicsWorld;
 use luro_render::{
-    FrameStats, HeadlessRenderer, RenderBackend, RenderError, RenderOverlayOptions, ViewportCamera,
-    WgpuSceneRenderer,
+    EditableTerrain, FrameStats, HeadlessRenderer, RenderBackend, RenderError,
+    RenderOverlayOptions, ViewportCamera, WgpuSceneRenderer,
 };
 use luro_scripting::{SandboxPolicy, ScriptError, ScriptHost};
-use luro_stdlib::StdlibRuntimeState;
+use luro_stdlib::{GamePlayStatus, StdlibRuntimeState};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
 use std::io::{Read, Write};
@@ -33,7 +35,7 @@ use std::time::Instant;
 use thiserror::Error;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -56,36 +58,57 @@ pub enum RuntimeError {
     Window(String),
 }
 
+/// Serializable player save slot persisted through Steam Cloud (or local mirror).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveGameSlot {
+    pub scene_name: String,
+    pub score: u32,
+    pub collected_count: u32,
+    pub enemies_defeated: u32,
+    pub player_hp: f32,
+    pub player_position: [f32; 3],
+}
+
 pub struct LuroRuntime {
     pub world: LuroWorld,
     pub clock: GameClock,
     pub events: EventBus,
     pub physics: PhysicsWorld,
+    pub terrain: EditableTerrain,
     pub input: InputState,
     pub audio: AudioEngine,
     pub scripts: ScriptHost,
     pub stdlib: StdlibRuntimeState,
     pub camera: ViewportCamera,
+    pub steam: SteamPlatform,
 }
 
 impl LuroRuntime {
     pub fn from_scene(doc: &SceneDocument, fixed_hz: u32) -> Self {
         let world = LuroWorld::from_scene(doc);
-        let physics = PhysicsWorld::new(doc.mode);
+        let mut physics = PhysicsWorld::new(doc.mode);
+        let terrain = EditableTerrain::default_valley(64, 48.0);
+        if doc.mode == SceneMode::D3 {
+            physics.sync_terrain_heightfield(terrain.grid_size, terrain.world_size, &terrain.heights);
+        }
         let camera = match doc.mode {
             SceneMode::D2 => ViewportCamera::default_2d(),
             SceneMode::D3 => ViewportCamera::default(),
         };
+        let mut steam = SteamPlatform::init(".");
+        steam.set_rich_presence("status", &format!("Playing {}", doc.name));
         Self {
             world,
             clock: GameClock::new(fixed_hz),
             events: EventBus::new(),
             physics,
+            terrain,
             input: InputState::new(InputMap::default_action_map()),
             audio: AudioEngine::new_silent(),
             scripts: ScriptHost::new(SandboxPolicy::default()),
             stdlib: StdlibRuntimeState::default(),
             camera,
+            steam,
         }
     }
 
@@ -93,22 +116,109 @@ impl LuroRuntime {
         self.audio = AudioEngine::new_with_hardware();
     }
 
+    pub fn save_game_slot(&self, slot_name: &str) -> Result<SaveGameSlot, RuntimeError> {
+        let player_pos = self
+            .world
+            .ecs
+            .query::<(&Tag, &Transform3D)>()
+            .iter()
+            .find(|(_, (tag, _))| tag.0 == "Player")
+            .map(|(_, (_, t))| t.position.to_array())
+            .unwrap_or([0.0, 0.85, 0.0]);
+        let slot = SaveGameSlot {
+            scene_name: self.world.scene_name.clone(),
+            score: self.stdlib.score,
+            collected_count: self.stdlib.collected_count,
+            enemies_defeated: self.stdlib.enemies_defeated,
+            player_hp: self.stdlib.player_hp,
+            player_position: player_pos,
+        };
+        let json = serde_json::to_vec_pretty(&slot)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        self.steam.cloud_write(slot_name, &json)?;
+        Ok(slot)
+    }
+
+    pub fn load_game_slot(&mut self, slot_name: &str) -> Result<SaveGameSlot, RuntimeError> {
+        let bytes = self.steam.cloud_read(slot_name)?;
+        let slot: SaveGameSlot = serde_json::from_slice(&bytes)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        self.stdlib.score = slot.score;
+        self.stdlib.collected_count = slot.collected_count;
+        self.stdlib.enemies_defeated = slot.enemies_defeated;
+        self.stdlib.player_hp = slot.player_hp;
+        for (_e, (tag, t)) in self.world.ecs.query_mut::<(&Tag, &mut Transform3D)>() {
+            if tag.0 == "Player" {
+                t.position = Vec3::from_array(slot.player_position);
+                break;
+            }
+        }
+        self.stdlib.sync_ui_canvas(&mut self.world);
+        Ok(slot)
+    }
+
+    fn dispatch_sfx_event(&mut self, ev: &str, listener_pos: Vec3, cam_right: Vec3, source_pos: Vec3) {
+        let preset = match ev {
+            "sfx:jump" => Some((ProceduralSfxPreset::Jump, 0.48)),
+            "sfx:coin" => Some((ProceduralSfxPreset::CoinPickup, 0.55)),
+            "sfx:slash" => Some((ProceduralSfxPreset::SwordSlash, 0.58)),
+            "sfx:laser" => Some((ProceduralSfxPreset::LaserHit, 0.52)),
+            "sfx:enemy_hit" | "sfx:enemy_defeated" => Some((ProceduralSfxPreset::EnemyHit, 0.62)),
+            "sfx:player_hurt" => Some((ProceduralSfxPreset::PlayerHurt, 0.65)),
+            "sfx:victory" => Some((ProceduralSfxPreset::VictoryFanfare, 0.72)),
+            _ => None,
+        };
+        if let Some((p, vol)) = preset {
+            self.audio
+                .play_procedural_3d(p, listener_pos, cam_right, source_pos, 30.0, vol);
+        }
+    }
+
     pub fn step_simulation(&mut self, dt: f64) -> Result<(), RuntimeError> {
         let fixed_steps = self.clock.advance(dt);
         let fixed_dt = self.clock.fixed_dt() as f32;
+        let has_terrain = self.world.mode == SceneMode::D3;
 
         for _ in 0..fixed_steps {
+            let terrain_ref = &self.terrain;
             self.stdlib.tick_with_physics(
                 &mut self.world,
                 &mut self.physics,
                 &self.input,
                 fixed_dt,
-                |_, _| 0.0,
+                |x, z| {
+                    if has_terrain {
+                        terrain_ref.sample_height(x, z)
+                    } else {
+                        0.0
+                    }
+                },
             );
-            for ev in &self.stdlib.events_emitted {
+
+            let player_pos = self
+                .world
+                .ecs
+                .query::<(&Tag, &Transform3D)>()
+                .iter()
+                .find(|(_, (tag, _))| tag.0 == "Player")
+                .map(|(_, (_, t))| t.position)
+                .unwrap_or(self.camera.target);
+            let (cam_right, _, _) = self.camera.camera_basis();
+            let emitted = self.stdlib.events_emitted.clone();
+            for ev in &emitted {
+                self.dispatch_sfx_event(ev, self.camera.position, cam_right, player_pos);
                 match ev.as_str() {
-                    "sfx:jump" => self.audio.play_procedural(ProceduralSfxPreset::Jump, 0.45),
-                    "sfx:coin" => self.audio.play_procedural(ProceduralSfxPreset::CoinPickup, 0.5),
+                    "sfx:coin" => {
+                        self.steam.unlock_achievement("ACH_FIRST_COLLECTIBLE");
+                    }
+                    "sfx:enemy_defeated" => {
+                        self.steam.unlock_achievement("ACH_ENEMY_DEFEATED");
+                    }
+                    "game:victory" => {
+                        self.steam.unlock_achievement("ACH_LEVEL_CLEAR");
+                        self.steam
+                            .set_rich_presence("status", &format!("Cleared {} ({} pts)", self.world.scene_name, self.stdlib.score));
+                    }
                     _ => {}
                 }
             }
@@ -118,10 +228,38 @@ impl LuroRuntime {
         let report = self
             .scripts
             .tick_custom_scripts(&mut self.world, &self.input, dt as f32);
+        if !report.sfx_events.is_empty() {
+            let (cam_right, _, _) = self.camera.camera_basis();
+            for ev in &report.sfx_events {
+                self.dispatch_sfx_event(ev, self.camera.position, cam_right, self.camera.target);
+            }
+        }
         if let Some(first_err) = report.errors.first() {
             return Err(RuntimeError::Script(ScriptError::Runtime(
                 first_err.clone(),
             )));
+        }
+
+        // Smooth 3rd-person / 2D follow camera
+        let dt_f = (dt as f32).clamp(0.0, 0.05);
+        for (_e, (tag, t)) in self.world.ecs.query::<(&Tag, &Transform3D)>().iter() {
+            if tag.0 == "Player" {
+                match self.world.mode {
+                    SceneMode::D3 => {
+                        let desired_target = t.position + Vec3::new(0.0, 1.0, 0.0);
+                        let desired_pos = t.position + Vec3::new(0.0, 5.4, 9.6);
+                        let smooth = 1.0 - (-dt_f * 8.5).exp();
+                        self.camera.target = self.camera.target.lerp(desired_target, smooth);
+                        self.camera.position = self.camera.position.lerp(desired_pos, smooth);
+                    }
+                    SceneMode::D2 => {
+                        let smooth = 1.0 - (-dt_f * 9.0).exp();
+                        self.camera.target.x += (t.position.x - self.camera.target.x) * smooth;
+                        self.camera.target.y += (t.position.y - self.camera.target.y) * smooth;
+                    }
+                }
+                break;
+            }
         }
 
         self.world.propagate_transforms();
@@ -190,6 +328,14 @@ pub fn run_standalone_window(doc: SceneDocument, window_title: String) -> Result
 
     let mut runtime = LuroRuntime::from_scene(&doc, 60);
     runtime.enable_hardware_audio();
+    let mood = if doc.name.to_lowercase().contains("neon") || doc.name.to_lowercase().contains("fps") {
+        AmbientMusicMood::NeonArena
+    } else if doc.mode == SceneMode::D2 {
+        AmbientMusicMood::Dungeon
+    } else {
+        AmbientMusicMood::Adventure
+    };
+    runtime.audio.start_ambient_music(mood);
 
     let mut app = StandaloneApp {
         title: window_title,
@@ -197,6 +343,7 @@ pub fn run_standalone_window(doc: SceneDocument, window_title: String) -> Result
         window: None,
         gpu: None,
         last_frame: Instant::now(),
+        title_refresh_timer: 0.0,
     };
     event_loop
         .run_app(&mut app)
@@ -217,6 +364,7 @@ struct StandaloneApp {
     window: Option<Arc<Window>>,
     gpu: Option<GpuState>,
     last_frame: Instant,
+    title_refresh_timer: f32,
 }
 
 impl ApplicationHandler for StandaloneApp {
@@ -311,6 +459,16 @@ impl ApplicationHandler for StandaloneApp {
                         KeyCode::KeyD | KeyCode::ArrowRight => Some("D"),
                         KeyCode::Space => Some("Space"),
                         KeyCode::ShiftLeft | KeyCode::ShiftRight => Some("Shift"),
+                        KeyCode::KeyF => Some("F"),
+                        KeyCode::KeyE => Some("E"),
+                        KeyCode::F5 if down => {
+                            let _ = self.runtime.save_game_slot("quicksave.json");
+                            None
+                        }
+                        KeyCode::F9 if down => {
+                            let _ = self.runtime.load_game_slot("quicksave.json");
+                            None
+                        }
                         KeyCode::Escape if down => {
                             event_loop.exit();
                             None
@@ -324,12 +482,43 @@ impl ApplicationHandler for StandaloneApp {
                     }
                 }
             }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                self.runtime.input.set_source(
+                    InputSource::MouseButton("Left".into()),
+                    state == ElementState::Pressed,
+                );
+            }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
                 let dt = (now - self.last_frame).as_secs_f64().min(0.05);
                 self.last_frame = now;
 
                 let _ = self.runtime.step_simulation(dt);
+
+                self.title_refresh_timer += dt as f32;
+                if self.title_refresh_timer >= 0.25 {
+                    self.title_refresh_timer = 0.0;
+                    if let Some(w) = &self.window {
+                        let status_tag = match self.runtime.stdlib.game_status {
+                            GamePlayStatus::Playing => "",
+                            GamePlayStatus::Victory => " | VICTORY!",
+                            GamePlayStatus::Defeated => " | DEFEATED (Press E/Space)",
+                        };
+                        w.set_title(&format!(
+                            "{} — HP {:.0}/{:.0} | Score {} | KO {}{}",
+                            self.title,
+                            self.runtime.stdlib.player_hp,
+                            self.runtime.stdlib.player_max_hp,
+                            self.runtime.stdlib.score,
+                            self.runtime.stdlib.enemies_defeated,
+                            status_tag
+                        ));
+                    }
+                }
 
                 if let Some(gpu) = &mut self.gpu {
                     if let Ok(frame) = gpu.surface.get_current_texture() {
@@ -383,5 +572,31 @@ mod tests {
         assert_eq!(runtime.clock.frame_count(), 120);
         assert_eq!(stats.rendered_entities, doc.entities.len());
         let _ = std::fs::remove_file(tmp);
+    }
+
+    #[test]
+    fn standalone_runtime_cloud_save_load_slot_roundtrip() {
+        let tmp = std::env::temp_dir().join(format!("luro_save_test_{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+
+        let doc = luro_stdlib::procedural::generate_3d_adventure_scene("SaveTest", 7);
+        let mut runtime = LuroRuntime::from_scene(&doc, 60);
+        runtime.steam = SteamPlatform::init(&tmp);
+        runtime.stdlib.score = 325;
+        runtime.stdlib.enemies_defeated = 2;
+        runtime.stdlib.player_hp = 70.0;
+
+        let saved = runtime.save_game_slot("slot1.json").expect("save slot");
+        assert_eq!(saved.score, 325);
+
+        runtime.stdlib.reset();
+        assert_eq!(runtime.stdlib.score, 0);
+
+        let loaded = runtime.load_game_slot("slot1.json").expect("load slot");
+        assert_eq!(loaded.score, 325);
+        assert_eq!(runtime.stdlib.enemies_defeated, 2);
+        assert!((runtime.stdlib.player_hp - 70.0).abs() < 1e-4);
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

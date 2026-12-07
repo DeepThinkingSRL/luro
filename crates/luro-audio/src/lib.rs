@@ -2,8 +2,9 @@
 
 use glam::Vec3;
 use rodio::buffer::SamplesBuffer;
-use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink};
+use rodio::{Decoder, OutputStream, OutputStreamHandle, Sink, Source};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::fs::File;
 use std::io::BufReader;
@@ -24,6 +25,17 @@ pub enum ProceduralSfxPreset {
     LaserHit,
     Footstep,
     UiClick,
+    SwordSlash,
+    EnemyHit,
+    PlayerHurt,
+    VictoryFanfare,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AmbientMusicMood {
+    Adventure,
+    NeonArena,
+    Dungeon,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -43,6 +55,10 @@ pub fn synthesize_sfx(preset: ProceduralSfxPreset) -> (u32, Vec<f32>) {
         ProceduralSfxPreset::LaserHit => 0.16,
         ProceduralSfxPreset::Footstep => 0.08,
         ProceduralSfxPreset::UiClick => 0.05,
+        ProceduralSfxPreset::SwordSlash => 0.19,
+        ProceduralSfxPreset::EnemyHit => 0.14,
+        ProceduralSfxPreset::PlayerHurt => 0.26,
+        ProceduralSfxPreset::VictoryFanfare => 0.68,
     };
 
     let count = (sample_rate as f32 * duration_s) as usize;
@@ -79,8 +95,94 @@ pub fn synthesize_sfx(preset: ProceduralSfxPreset) -> (u32, Vec<f32>) {
                 phase += TAU * 1200.0 / sample_rate as f32;
                 phase.sin() * 0.3 * (1.0 - t).powf(3.0)
             }
+            ProceduralSfxPreset::SwordSlash => {
+                // Crisp metallic whoosh: downward pitch sweep + filtered air noise
+                rng_state = rng_state.wrapping_mul(1664525).wrapping_add(1013904223);
+                let noise = ((rng_state >> 16) as f32 / 32768.0) - 1.0;
+                let freq = 640.0 * (1.0 - 0.65 * t) + 180.0;
+                phase += TAU * freq / sample_rate as f32;
+                let blade = phase.sin() * 0.25 + noise * 0.30 * (1.0 - t);
+                blade * (t * 14.0).min(1.0) * (1.0 - t).powf(1.3)
+            }
+            ProceduralSfxPreset::EnemyHit => {
+                // Punchy impact thud + crisp harmonic click
+                let freq = 180.0 * (1.0 - 0.6 * t) + 55.0;
+                phase += TAU * freq / sample_rate as f32;
+                (phase.sin() * 0.55 + (phase * 2.5).sin() * 0.18) * (1.0 - t).powf(2.0)
+            }
+            ProceduralSfxPreset::PlayerHurt => {
+                // Low warning buzz descending
+                let freq = 240.0 - 135.0 * t;
+                phase += TAU * freq / sample_rate as f32;
+                let saw = (phase / TAU).fract() * 2.0 - 1.0;
+                saw * 0.42 * (1.0 - t).powf(1.4)
+            }
+            ProceduralSfxPreset::VictoryFanfare => {
+                // C5 -> E5 -> G5 -> C6 heroic arpeggio
+                let freq = if t < 0.22 {
+                    523.25
+                } else if t < 0.44 {
+                    659.25
+                } else if t < 0.66 {
+                    783.99
+                } else {
+                    1046.50
+                };
+                phase += TAU * freq / sample_rate as f32;
+                (phase.sin() * 0.34 + (phase * 2.0).sin() * 0.12) * (1.0 - t * 0.65)
+            }
         };
         samples.push(sample);
+    }
+
+    (sample_rate, samples)
+}
+
+/// Synthesizes a seamless 4-second procedural ambient soundtrack loop at 22.05 kHz (0 AI tokens!).
+pub fn synthesize_ambient_loop(mood: AmbientMusicMood) -> (u32, Vec<f32>) {
+    let sample_rate = 22_050u32;
+    let duration_s = 4.0f32;
+    let count = (sample_rate as f32 * duration_s) as usize;
+    let mut samples = Vec::with_capacity(count);
+
+    let chords: &[[f32; 3]] = match mood {
+        AmbientMusicMood::Adventure => &[
+            [261.63, 329.63, 392.00], // C major
+            [220.00, 261.63, 329.63], // A minor
+            [174.61, 220.00, 261.63], // F major
+            [196.00, 246.94, 293.66], // G major
+        ],
+        AmbientMusicMood::NeonArena => &[
+            [130.81, 196.00, 311.13], // Cm synth pad
+            [116.54, 174.61, 293.66], // Bb
+            [103.83, 155.56, 261.63], // Ab
+            [98.00, 146.83, 246.94],  // G
+        ],
+        AmbientMusicMood::Dungeon => &[
+            [146.83, 220.00, 261.63], // Dm7
+            [130.81, 196.00, 233.08], // Cm7
+            [116.54, 174.61, 220.00], // Bbmaj7
+            [110.00, 164.81, 220.00], // Am
+        ],
+    };
+
+    for i in 0..count {
+        let t = i as f32 / sample_rate as f32;
+        let chord_idx = ((t / 1.0) as usize).min(chords.len() - 1);
+        let chord = chords[chord_idx];
+        let local_t = t.fract();
+        let pad_env = (local_t * 4.0).min(1.0) * ((1.0 - local_t) * 4.0).min(1.0);
+        let pad = (TAU * chord[0] * t).sin() * 0.08
+            + (TAU * chord[1] * t).sin() * 0.06
+            + (TAU * chord[2] * t).sin() * 0.05;
+        // Soft pulsing bass/arp
+        let pulse_step = ((t * 4.0) as usize) % 3;
+        let arp_freq = chord[pulse_step] * if matches!(mood, AmbientMusicMood::NeonArena) { 1.0 } else { 2.0 };
+        let arp_env = (1.0 - (t * 4.0).fract()).powf(2.4);
+        let arp = (TAU * arp_freq * t).sin() * 0.055 * arp_env;
+        // Seamless loop crossfade edges
+        let loop_fade = (t * 10.0).min(1.0) * ((duration_s - t) * 10.0).min(1.0);
+        samples.push((pad * (0.45 + 0.55 * pad_env) + arp) * loop_fade);
     }
 
     (sample_rate, samples)
@@ -89,15 +191,28 @@ pub fn synthesize_sfx(preset: ProceduralSfxPreset) -> (u32, Vec<f32>) {
 pub struct AudioEngine {
     pub muted: bool,
     pub master_volume: f32,
+    pub bus_volumes: HashMap<AudioBus, f32>,
     pub played_count: u64,
+    pub music_playing: bool,
     _stream: Option<OutputStream>,
     handle: Option<OutputStreamHandle>,
+    music_sink: Option<Sink>,
 }
 
 impl Default for AudioEngine {
     fn default() -> Self {
         Self::new_silent()
     }
+}
+
+fn default_bus_volumes() -> HashMap<AudioBus, f32> {
+    HashMap::from([
+        (AudioBus::Master, 1.0),
+        (AudioBus::Music, 0.45),
+        (AudioBus::Sfx, 0.85),
+        (AudioBus::Ui, 0.75),
+        (AudioBus::Ambience, 0.55),
+    ])
 }
 
 impl AudioEngine {
@@ -107,9 +222,12 @@ impl AudioEngine {
             Ok((stream, handle)) => Self {
                 muted: false,
                 master_volume: 0.75,
+                bus_volumes: default_bus_volumes(),
                 played_count: 0,
+                music_playing: false,
                 _stream: Some(stream),
                 handle: Some(handle),
+                music_sink: None,
             },
             Err(_) => Self::new_silent(),
         }
@@ -119,9 +237,50 @@ impl AudioEngine {
         Self {
             muted: false,
             master_volume: 0.75,
+            bus_volumes: default_bus_volumes(),
             played_count: 0,
+            music_playing: false,
             _stream: None,
             handle: None,
+            music_sink: None,
+        }
+    }
+
+    pub fn set_bus_volume(&mut self, bus: AudioBus, volume: f32) {
+        let clamped = volume.clamp(0.0, 1.5);
+        self.bus_volumes.insert(bus, clamped);
+        if bus == AudioBus::Master {
+            self.master_volume = clamped;
+        }
+        if let Some(sink) = &self.music_sink {
+            sink.set_volume(self.effective_bus_gain(AudioBus::Music));
+        }
+    }
+
+    pub fn effective_bus_gain(&self, bus: AudioBus) -> f32 {
+        if self.muted {
+            return 0.0;
+        }
+        let bus_vol = self.bus_volumes.get(&bus).copied().unwrap_or(1.0);
+        (self.master_volume * bus_vol).clamp(0.0, 1.5)
+    }
+
+    pub fn start_ambient_music(&mut self, mood: AmbientMusicMood) {
+        self.stop_music();
+        self.music_playing = true;
+        let Some(handle) = &self.handle else { return };
+        let (sr, samples) = synthesize_ambient_loop(mood);
+        if let Ok(sink) = Sink::try_new(handle) {
+            sink.set_volume(self.effective_bus_gain(AudioBus::Music));
+            sink.append(SamplesBuffer::new(1, sr, samples).repeat_infinite());
+            self.music_sink = Some(sink);
+        }
+    }
+
+    pub fn stop_music(&mut self) {
+        self.music_playing = false;
+        if let Some(sink) = self.music_sink.take() {
+            sink.stop();
         }
     }
 
@@ -132,10 +291,11 @@ impl AudioEngine {
         self.played_count += 1;
 
         let Some(handle) = &self.handle else { return };
+        let gain = (request.volume * self.effective_bus_gain(request.bus)).clamp(0.0, 1.5);
         if let Ok(file) = File::open(&request.clip_uri) {
             if let Ok(source) = Decoder::new(BufReader::new(file)) {
                 if let Ok(sink) = Sink::try_new(handle) {
-                    sink.set_volume((request.volume * self.master_volume).clamp(0.0, 1.5));
+                    sink.set_volume(gain);
                     sink.append(source);
                     sink.detach();
                 }
@@ -149,10 +309,14 @@ impl AudioEngine {
         }
         self.played_count += 1;
 
+        let bus = match preset {
+            ProceduralSfxPreset::UiClick => AudioBus::Ui,
+            _ => AudioBus::Sfx,
+        };
         let Some(handle) = &self.handle else { return };
         let (sample_rate, samples) = synthesize_sfx(preset);
         if let Ok(sink) = Sink::try_new(handle) {
-            sink.set_volume((volume * self.master_volume).clamp(0.0, 1.5));
+            sink.set_volume((volume * self.effective_bus_gain(bus)).clamp(0.0, 1.5));
             sink.append(SamplesBuffer::new(1, sample_rate, samples));
             sink.detach();
         }
@@ -187,7 +351,7 @@ impl AudioEngine {
             stereo.push(s * gain_r);
         }
         if let Ok(sink) = Sink::try_new(handle) {
-            sink.set_volume((volume * self.master_volume).clamp(0.0, 1.5));
+            sink.set_volume((volume * self.effective_bus_gain(AudioBus::Sfx)).clamp(0.0, 1.5));
             sink.append(SamplesBuffer::new(2, sample_rate, stereo));
             sink.detach();
         }
@@ -237,5 +401,32 @@ mod tests {
         let (far_l, far_r) = compute_spatial_stereo_gains(Vec3::ZERO, Vec3::X, Vec3::new(30.0, 0.0, 0.0), 20.0);
         assert_eq!(far_l, 0.0);
         assert_eq!(far_r, 0.0);
+    }
+
+    #[test]
+    fn combat_sfx_ambient_music_and_bus_mixer_work() {
+        for preset in [
+            ProceduralSfxPreset::SwordSlash,
+            ProceduralSfxPreset::EnemyHit,
+            ProceduralSfxPreset::PlayerHurt,
+            ProceduralSfxPreset::VictoryFanfare,
+        ] {
+            let (sr, samples) = synthesize_sfx(preset);
+            assert_eq!(sr, 44_100);
+            assert!(!samples.is_empty());
+            assert!(samples.iter().all(|s| s.is_finite() && s.abs() <= 1.2));
+        }
+        let (msr, music) = synthesize_ambient_loop(AmbientMusicMood::Adventure);
+        assert_eq!(msr, 22_050);
+        assert!(music.len() > 80_000);
+
+        let mut engine = AudioEngine::new_silent();
+        engine.set_bus_volume(AudioBus::Music, 0.5);
+        engine.set_bus_volume(AudioBus::Master, 0.8);
+        assert!((engine.effective_bus_gain(AudioBus::Music) - 0.4).abs() < 1e-4);
+        engine.start_ambient_music(AmbientMusicMood::NeonArena);
+        assert!(engine.music_playing);
+        engine.stop_music();
+        assert!(!engine.music_playing);
     }
 }

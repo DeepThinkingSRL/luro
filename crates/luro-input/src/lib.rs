@@ -60,6 +60,23 @@ impl InputMap {
                 InputSource::TouchVirtualButton("Sprint".into()),
             ],
         );
+        actions.insert(
+            "attack".to_string(),
+            vec![
+                InputSource::Key("F".into()),
+                InputSource::MouseButton("Left".into()),
+                InputSource::GamepadButton("West".into()),
+                InputSource::TouchVirtualButton("Attack".into()),
+            ],
+        );
+        actions.insert(
+            "interact".to_string(),
+            vec![
+                InputSource::Key("E".into()),
+                InputSource::GamepadButton("North".into()),
+                InputSource::TouchVirtualButton("Interact".into()),
+            ],
+        );
         Self { actions }
     }
 }

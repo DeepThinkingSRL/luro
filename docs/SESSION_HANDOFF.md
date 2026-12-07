@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-06  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `46/46` tests en verde (`cargo test --workspace`) incluyendo test offscreen real en GPU (`wgpu` Cook-Torrance GGX PBR + Skybox HDRI `Rgba16Float` + 128 luces SSBO + GPU Skinning 64 huesos + Hardware MSAA 4x con Depth Resolve + CSM 2048px + FXAA + SSAO + Viento en Vertex Shader para follaje + Splatting procedural de terreno + Auto-LOD por distancia), materiales PBR reutilizables `.lmat`, colisionador físico Rapier 3D `HeightField` sincronizado con terreno esculpido, fuentes nativas OS (`Segoe UI`/`Consolas`) sin glifos rotos, Content Browser con miniaturas 3D GPU, Audio Espacial 3D conectado a Play Mode y Steam SDK Runtime.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `52/52` tests en verde (`cargo test --workspace`) incluyendo test offscreen real en GPU (`wgpu` Cook-Torrance GGX PBR + Skybox HDRI `Rgba16Float` + 128 luces SSBO + GPU Skinning 64 huesos + Hardware MSAA 4x con Depth Resolve + CSM 2048px + FXAA + SSAO + Viento en Vertex Shader para follaje + Splatting procedural de terreno + Auto-LOD por distancia), cargador glTF 2.0 con jerarquía de nodos y texturas PBR embebidas, combate real (melee + proyectiles plasma + HP + knockback + Victory/Defeat + HUD vivo), API Luau persistente con hot-reload, mixer de audio por buses + música ambiental procedural, materiales PBR reutilizables `.lmat`, colisionador físico Rapier 3D `HeightField` sincronizado con terreno esculpido, fuentes nativas OS (`Segoe UI`/`Consolas`), Content Browser con miniaturas 3D GPU, Audio Espacial 3D y Runtime Standalone con cámara de seguimiento, logros Steam y QuickSave/QuickLoad en la nube.
 
 ---
 
@@ -71,8 +71,18 @@
 
 ---
 
-## 3. Siguiente Fase (Pulido v1.0 & Ecosistema)
+## 3. Bloque de Profundidad Gameplay & Producción v1.0 Completado ✅
 
-Todos los pilares técnicos del plan maestro `v0.3 → v1.0` están implementados, compilando con 0 warnings y verificados en GPU/workspace (`46/46` tests). El siguiente paso ya es publicación nativa con SDKs externos del usuario:
+- [x] **Audio Mixer por Buses + SFX de Combate + Música Procedural (`crates/luro-audio/src/lib.rs`, `crates/luro-input/src/lib.rs`):** volúmenes independientes por bus (`Master`/`Music`/`Sfx`/`Ui`/`Ambience`), 4 nuevos SFX procedurales (`SwordSlash`, `EnemyHit`, `PlayerHurt`, `VictoryFanfare`), sintetizador de banda sonora ambiental en bucle (`Adventure`, `NeonArena`, `Dungeon`, 0 tokens) y acciones `attack` (`F`/LMB/Gamepad/Touch) e `interact` (`E`).
+- [x] **Combate Real, HP, Proyectiles Plasma y Loop Victoria/Derrota (`crates/luro-stdlib/src/lib.rs`):** ataque melee (`F`) con knockback, disparos de plasma en `FpsNeonArena3D` con recarga de munición, daño enemigo con i-frames, respawn con `E`/`Espacio`, detección de nivel completado (`Victory`) y sincronización automática del HUD `UiCanvas` (HP/Score/KO/Ammo).
+- [x] **API Luau Completa con Estado Persistente y Hot-Reload (`crates/luro-scripting/src/lib.rs`):** estado persistente por entidad (`get_state`/`set_state`), lectura tipada de `params` del Inspector (`get_param`), `rotate`, `set_position`, `set_scale`, `set_color`, `play_sfx`, `spawn_entity`, `destroy_self`, `elapsed`, `input_attack`/`input_interact` y recarga en caliente automática desde disco.
+- [x] **Cargador glTF 2.0 / GLB con Jerarquía de Nodos y Texturas PBR Embebidas (`crates/luro-render/src/mesh.rs`, `wgpu_renderer.rs`):** recorrido completo de nodos padre-hijo con matrices de transformación + normales, `base_color_factor`, vertex colors y carga automática de texturas Albedo + Normal embebidas en `WgpuSceneRenderer`.
+- [x] **Paridad del Standalone Runtime & Editor Play Mode (`crates/luro-runtime/src/lib.rs`, `crates/luro-editor/src/main.rs`):** cámara de seguimiento suave 3D/2D en `luro play`, terreno + `HeightField` Rapier real, audio 3D + música ambiental, logros automáticos de `SteamPlatform` (`ACH_FIRST_COLLECTIBLE`, `ACH_ENEMY_DEFEATED`, `ACH_LEVEL_CLEAR`), `SaveGameSlot` (`F5` QuickSave / `F9` QuickLoad en Steam Cloud local) y banners de Victoria/Derrota + botones táctiles de ataque en Play Mode.
+
+---
+
+## 4. Siguiente Fase (Publicación Nativa & Ecosistema)
+
+Todos los pilares técnicos y de gameplay del plan maestro `v0.3 → v1.0` están implementados, compilando con 0 warnings y verificados en GPU/workspace (`52/52` tests). El siguiente paso ya es publicación nativa con SDKs externos del usuario:
 - Instalar `cargo-ndk` + Android NDK para compilar `.apk`/`.aab` firmados desde `dist/android/`.
 - Activar la dependencia nativa `steamworks-rs` con tu AppID comercial en Steamworks Partner sobre `luro-runtime::SteamPlatform`.

@@ -625,49 +625,226 @@ pub fn procedural_terrain(grid_size: usize, amplitude: f32) -> MeshData {
     MeshData { vertices, indices }
 }
 
-/// Real glTF 2.0 / GLB mesh loader combining all primitives into a single GPU-ready `MeshData`.
-pub fn load_gltf_mesh(path: impl AsRef<Path>) -> Result<MeshData, String> {
-    let (doc, buffers, _images) =
+#[derive(Debug, Clone)]
+pub struct GltfTextureRgba {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+
+#[derive(Debug, Clone)]
+pub struct LoadedGltfAsset {
+    pub mesh: MeshData,
+    pub base_color_tex: Option<GltfTextureRgba>,
+    pub normal_tex: Option<GltfTextureRgba>,
+}
+
+fn gltf_image_to_rgba(img: &gltf::image::Data) -> GltfTextureRgba {
+    use gltf::image::Format;
+    let pixels = (img.width as usize) * (img.height as usize);
+    let mut rgba = Vec::with_capacity(pixels * 4);
+    match img.format {
+        Format::R8G8B8A8 => rgba.extend_from_slice(&img.pixels),
+        Format::R8G8B8 => {
+            for chunk in img.pixels.chunks_exact(3) {
+                rgba.extend_from_slice(&[chunk[0], chunk[1], chunk[2], 255]);
+            }
+        }
+        Format::R8 => {
+            for &g in &img.pixels {
+                rgba.extend_from_slice(&[g, g, g, 255]);
+            }
+        }
+        Format::R8G8 => {
+            for chunk in img.pixels.chunks_exact(2) {
+                rgba.extend_from_slice(&[chunk[0], chunk[1], 0, 255]);
+            }
+        }
+        Format::R16G16B16A16 => {
+            for chunk in img.pixels.chunks_exact(8) {
+                rgba.extend_from_slice(&[chunk[1], chunk[3], chunk[5], chunk[7]]);
+            }
+        }
+        Format::R16G16B16 => {
+            for chunk in img.pixels.chunks_exact(6) {
+                rgba.extend_from_slice(&[chunk[1], chunk[3], chunk[5], 255]);
+            }
+        }
+        _ => {
+            rgba.resize(pixels * 4, 255);
+        }
+    }
+    rgba.resize(pixels * 4, 255);
+    GltfTextureRgba {
+        width: img.width.max(1),
+        height: img.height.max(1),
+        rgba,
+    }
+}
+
+fn append_gltf_mesh_transformed(
+    mesh: &gltf::Mesh<'_>,
+    world_mat: Mat4,
+    buffers: &[gltf::buffer::Data],
+    images: &[gltf::image::Data],
+    vertices: &mut Vec<Vertex3D>,
+    indices: &mut Vec<u32>,
+    base_color_tex: &mut Option<GltfTextureRgba>,
+    normal_tex: &mut Option<GltfTextureRgba>,
+) {
+    let normal_mat = world_mat.inverse().transpose();
+    for primitive in mesh.primitives() {
+        let reader = primitive.reader(|b| Some(&buffers[b.index()]));
+        let Some(positions) = reader.read_positions() else {
+            continue;
+        };
+        let pos_vec: Vec<[f32; 3]> = positions.collect();
+        let norm_vec: Vec<[f32; 3]> = reader
+            .read_normals()
+            .map(|iter| iter.collect())
+            .unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; pos_vec.len()]);
+        let uv_vec: Vec<[f32; 2]> = reader
+            .read_tex_coords(0)
+            .map(|tc| tc.into_f32().collect())
+            .unwrap_or_else(|| vec![[0.0, 0.0]; pos_vec.len()]);
+        let col_vec: Option<Vec<[f32; 4]>> = reader.read_colors(0).map(|c| c.into_rgba_f32().collect());
+
+        let mat = primitive.material();
+        let pbr = mat.pbr_metallic_roughness();
+        let mat_color = pbr.base_color_factor();
+
+        if base_color_tex.is_none() {
+            if let Some(tex_info) = pbr.base_color_texture() {
+                let idx = tex_info.texture().source().index();
+                if let Some(img) = images.get(idx) {
+                    *base_color_tex = Some(gltf_image_to_rgba(img));
+                }
+            }
+        }
+        if normal_tex.is_none() {
+            if let Some(norm_info) = mat.normal_texture() {
+                let idx = norm_info.texture().source().index();
+                if let Some(img) = images.get(idx) {
+                    *normal_tex = Some(gltf_image_to_rgba(img));
+                }
+            }
+        }
+
+        let base = vertices.len() as u32;
+        for i in 0..pos_vec.len() {
+            let p = world_mat.transform_point3(Vec3::from_array(pos_vec[i]));
+            let n = normal_mat
+                .transform_vector3(Vec3::from_array(*norm_vec.get(i).unwrap_or(&[0.0, 1.0, 0.0])))
+                .normalize_or_zero();
+            let vc = col_vec
+                .as_ref()
+                .and_then(|v| v.get(i).copied())
+                .unwrap_or(WHITE);
+            let final_color = [
+                vc[0] * mat_color[0],
+                vc[1] * mat_color[1],
+                vc[2] * mat_color[2],
+                vc[3] * mat_color[3],
+            ];
+            vertices.push(Vertex3D {
+                position: p.to_array(),
+                normal: if n.length_squared() > 0.001 { n.to_array() } else { [0.0, 1.0, 0.0] },
+                uv: *uv_vec.get(i).unwrap_or(&[0.0, 0.0]),
+                color: final_color,
+            });
+        }
+
+        if let Some(read_indices) = reader.read_indices() {
+            for idx in read_indices.into_u32() {
+                indices.push(base + idx);
+            }
+        } else {
+            for i in 0..pos_vec.len() as u32 {
+                indices.push(base + i);
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn visit_gltf_node(
+    node: &gltf::Node<'_>,
+    parent_mat: Mat4,
+    buffers: &[gltf::buffer::Data],
+    images: &[gltf::image::Data],
+    vertices: &mut Vec<Vertex3D>,
+    indices: &mut Vec<u32>,
+    base_color_tex: &mut Option<GltfTextureRgba>,
+    normal_tex: &mut Option<GltfTextureRgba>,
+) {
+    let local = Mat4::from_cols_array_2d(&node.transform().matrix());
+    let world = parent_mat * local;
+    if let Some(mesh) = node.mesh() {
+        append_gltf_mesh_transformed(
+            &mesh,
+            world,
+            buffers,
+            images,
+            vertices,
+            indices,
+            base_color_tex,
+            normal_tex,
+        );
+    }
+    for child in node.children() {
+        visit_gltf_node(
+            &child,
+            world,
+            buffers,
+            images,
+            vertices,
+            indices,
+            base_color_tex,
+            normal_tex,
+        );
+    }
+}
+
+/// Real glTF 2.0 / GLB asset loader preserving full scene/node hierarchy transforms,
+/// material base colors, vertex colors, and embedded Albedo/Normal PBR textures.
+pub fn load_gltf_asset(path: impl AsRef<Path>) -> Result<LoadedGltfAsset, String> {
+    let (doc, buffers, images) =
         gltf::import(path.as_ref()).map_err(|e| format!("glTF import failed: {e}"))?;
 
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
+    let mut base_color_tex = None;
+    let mut normal_tex = None;
 
-    for mesh in doc.meshes() {
-        for primitive in mesh.primitives() {
-            let reader = primitive.reader(|b| Some(&buffers[b.index()]));
-            let Some(positions) = reader.read_positions() else {
-                continue;
-            };
-            let pos_vec: Vec<[f32; 3]> = positions.collect();
-            let norm_vec: Vec<[f32; 3]> = reader
-                .read_normals()
-                .map(|iter| iter.collect())
-                .unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; pos_vec.len()]);
-            let uv_vec: Vec<[f32; 2]> = reader
-                .read_tex_coords(0)
-                .map(|tc| tc.into_f32().collect())
-                .unwrap_or_else(|| vec![[0.0, 0.0]; pos_vec.len()]);
+    let mut visited_scene = false;
+    for scene in doc.scenes() {
+        visited_scene = true;
+        for node in scene.nodes() {
+            visit_gltf_node(
+                &node,
+                Mat4::IDENTITY,
+                &buffers,
+                &images,
+                &mut vertices,
+                &mut indices,
+                &mut base_color_tex,
+                &mut normal_tex,
+            );
+        }
+    }
 
-            let base = vertices.len() as u32;
-            for i in 0..pos_vec.len() {
-                vertices.push(Vertex3D {
-                    position: pos_vec[i],
-                    normal: *norm_vec.get(i).unwrap_or(&[0.0, 1.0, 0.0]),
-                    uv: *uv_vec.get(i).unwrap_or(&[0.0, 0.0]),
-                    color: WHITE,
-                });
-            }
-
-            if let Some(read_indices) = reader.read_indices() {
-                for idx in read_indices.into_u32() {
-                    indices.push(base + idx);
-                }
-            } else {
-                for i in 0..pos_vec.len() as u32 {
-                    indices.push(base + i);
-                }
-            }
+    if !visited_scene || vertices.is_empty() {
+        for mesh in doc.meshes() {
+            append_gltf_mesh_transformed(
+                &mesh,
+                Mat4::IDENTITY,
+                &buffers,
+                &images,
+                &mut vertices,
+                &mut indices,
+                &mut base_color_tex,
+                &mut normal_tex,
+            );
         }
     }
 
@@ -675,5 +852,71 @@ pub fn load_gltf_mesh(path: impl AsRef<Path>) -> Result<MeshData, String> {
         return Err("glTF file contained no renderable mesh primitives".into());
     }
 
-    Ok(MeshData { vertices, indices })
+    Ok(LoadedGltfAsset {
+        mesh: MeshData { vertices, indices },
+        base_color_tex,
+        normal_tex,
+    })
+}
+
+/// Real glTF 2.0 / GLB mesh loader preserving node hierarchy transforms and material colors.
+pub fn load_gltf_mesh(path: impl AsRef<Path>) -> Result<MeshData, String> {
+    load_gltf_asset(path).map(|a| a.mesh)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gltf_loader_applies_node_hierarchy_transform_and_material_color() {
+        // Minimal valid glTF JSON with embedded base64 buffer (1 triangle) + translated parent/child node
+        let verts: [[f32; 3]; 3] = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+        let mut raw_bytes = Vec::with_capacity(36);
+        for v in verts {
+            for f in v {
+                raw_bytes.extend_from_slice(&f.to_le_bytes());
+            }
+        }
+        // Simple RFC 4648 base64 encoder for test buffer
+        const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let mut b64 = String::new();
+        for chunk in raw_bytes.chunks(3) {
+            let b0 = chunk[0] as u32;
+            let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+            let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+            let n = (b0 << 16) | (b1 << 8) | b2;
+            b64.push(B64[((n >> 18) & 63) as usize] as char);
+            b64.push(B64[((n >> 12) & 63) as usize] as char);
+            b64.push(if chunk.len() > 1 { B64[((n >> 6) & 63) as usize] as char } else { '=' });
+            b64.push(if chunk.len() > 2 { B64[(n & 63) as usize] as char } else { '=' });
+        }
+
+        let gltf_json = format!(
+            r#"{{
+              "asset": {{"version": "2.0"}},
+              "scene": 0,
+              "scenes": [{{"nodes": [0]}}],
+              "nodes": [
+                {{"translation": [2.0, 0.0, 0.0], "children": [1]}},
+                {{"translation": [0.0, 3.0, 0.0], "mesh": 0}}
+              ],
+              "materials": [{{"pbrMetallicRoughness": {{"baseColorFactor": [0.8, 0.4, 0.2, 1.0]}}}}],
+              "meshes": [{{"primitives": [{{"attributes": {{"POSITION": 0}}, "material": 0}}]}}],
+              "buffers": [{{"byteLength": 36, "uri": "data:application/octet-stream;base64,{b64}"}}],
+              "bufferViews": [{{"buffer": 0, "byteOffset": 0, "byteLength": 36}}],
+              "accessors": [{{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0]}}]
+            }}"#
+        );
+
+        let tmp = std::env::temp_dir().join(format!("luro_gltf_test_{}.gltf", std::process::id()));
+        std::fs::write(&tmp, gltf_json).unwrap();
+        let asset = load_gltf_asset(&tmp).expect("load gltf asset");
+        let _ = std::fs::remove_file(&tmp);
+
+        assert_eq!(asset.mesh.vertices.len(), 3);
+        let p0 = asset.mesh.vertices[0].position;
+        assert!((p0[0] - 2.0).abs() < 1e-4 && (p0[1] - 3.0).abs() < 1e-4);
+        assert!((asset.mesh.vertices[0].color[0] - 0.8).abs() < 1e-4);
+    }
 }

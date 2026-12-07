@@ -51,13 +51,40 @@ pub struct StdlibCapability {
     pub parameters: BTreeMap<String, ParameterSpec>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum GamePlayStatus {
+    #[default]
+    Playing,
+    Victory,
+    Defeated,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveProjectile {
+    pub entity_uuid: Uuid,
+    pub velocity: Vec3,
+    pub lifetime: f32,
+    pub damage: f32,
+}
+
 /// Live runtime gameplay state for deterministic `luro-stdlib` controllers & systems.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct StdlibRuntimeState {
     pub vertical_velocity: HashMap<Uuid, f32>,
     pub coyote_timers: HashMap<Uuid, f32>,
     pub score: u32,
     pub collected_count: u32,
+    pub enemies_defeated: u32,
+    pub player_hp: f32,
+    pub player_max_hp: f32,
+    pub player_invuln_timer: f32,
+    pub player_attack_cooldown: f32,
+    pub player_ammo: u32,
+    pub player_max_ammo: u32,
+    pub ammo_regen_timer: f32,
+    pub enemy_hp: HashMap<Uuid, f32>,
+    pub projectiles: Vec<ActiveProjectile>,
+    pub game_status: GamePlayStatus,
     pub elapsed: f32,
     pub events_emitted: Vec<String>,
     pub nav_grid: NavGrid,
@@ -66,18 +93,89 @@ pub struct StdlibRuntimeState {
     pub enemy_paths: HashMap<Uuid, Vec<Vec3>>,
 }
 
+impl Default for StdlibRuntimeState {
+    fn default() -> Self {
+        Self {
+            vertical_velocity: HashMap::new(),
+            coyote_timers: HashMap::new(),
+            score: 0,
+            collected_count: 0,
+            enemies_defeated: 0,
+            player_hp: 100.0,
+            player_max_hp: 100.0,
+            player_invuln_timer: 0.0,
+            player_attack_cooldown: 0.0,
+            player_ammo: 30,
+            player_max_ammo: 30,
+            ammo_regen_timer: 0.0,
+            enemy_hp: HashMap::new(),
+            projectiles: Vec::new(),
+            game_status: GamePlayStatus::Playing,
+            elapsed: 0.0,
+            events_emitted: Vec::new(),
+            nav_grid: NavGrid::default(),
+            nav_built_for_count: 0,
+            nav_repath_timer: 0.0,
+            enemy_paths: HashMap::new(),
+        }
+    }
+}
+
 impl StdlibRuntimeState {
     pub fn reset(&mut self) {
         self.vertical_velocity.clear();
         self.coyote_timers.clear();
         self.score = 0;
         self.collected_count = 0;
+        self.enemies_defeated = 0;
+        self.player_hp = self.player_max_hp;
+        self.player_invuln_timer = 0.0;
+        self.player_attack_cooldown = 0.0;
+        self.player_ammo = self.player_max_ammo;
+        self.ammo_regen_timer = 0.0;
+        self.enemy_hp.clear();
+        self.projectiles.clear();
+        self.game_status = GamePlayStatus::Playing;
         self.elapsed = 0.0;
         self.events_emitted.clear();
         self.nav_grid.clear();
         self.nav_built_for_count = 0;
         self.nav_repath_timer = 0.0;
         self.enemy_paths.clear();
+    }
+
+    /// Synchronizes live HP, score, and ammo into the active `UiCanvas` HUD widgets.
+    pub fn sync_ui_canvas(&self, world: &mut LuroWorld) {
+        let hp_frac = (self.player_hp / self.player_max_hp.max(1.0)).clamp(0.0, 1.0);
+        for w in &mut world.ui_canvas.widgets {
+            let name_up = w.name.to_uppercase();
+            match &mut w.kind {
+                UiWidgetKind::ProgressBar { value, label, .. } => {
+                    let lbl_up = label.to_uppercase();
+                    if name_up.contains("HP")
+                        || name_up.contains("HEALTH")
+                        || lbl_up.contains("HP")
+                        || lbl_up.contains("VIDA")
+                    {
+                        *value = hp_frac;
+                        *label = format!(
+                            "HP {:.0}/{:.0}",
+                            self.player_hp.max(0.0),
+                            self.player_max_hp
+                        );
+                    }
+                }
+                UiWidgetKind::Label { text, .. } => {
+                    let txt_up = text.to_uppercase();
+                    if name_up.contains("SCORE") || txt_up.contains("SCORE") || txt_up.contains("PUNTOS") {
+                        *text = format!("SCORE {:04} · KO {}", self.score, self.enemies_defeated);
+                    } else if name_up.contains("AMMO") || txt_up.contains("PLASMA") || txt_up.contains("AMMO") {
+                        *text = format!("PLASMA {}/{}", self.player_ammo, self.player_max_ammo);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     pub fn rebuild_navgrid<F>(&mut self, world: &LuroWorld, ground_height: &F)
@@ -133,7 +231,27 @@ impl StdlibRuntimeState {
     {
         self.elapsed += dt;
         self.nav_repath_timer += dt;
+        self.player_invuln_timer = (self.player_invuln_timer - dt).max(0.0);
+        self.player_attack_cooldown = (self.player_attack_cooldown - dt).max(0.0);
+        if self.player_ammo < self.player_max_ammo {
+            self.ammo_regen_timer += dt;
+            if self.ammo_regen_timer >= 0.9 {
+                self.ammo_regen_timer = 0.0;
+                self.player_ammo = (self.player_ammo + 1).min(self.player_max_ammo);
+            }
+        }
         self.events_emitted.clear();
+
+        if self.game_status == GamePlayStatus::Defeated {
+            if input.is_action_just_pressed("interact") || input.is_action_just_pressed("jump") {
+                self.player_hp = self.player_max_hp;
+                self.player_invuln_timer = 1.5;
+                self.game_status = GamePlayStatus::Playing;
+                self.events_emitted.push("game:respawn".into());
+            }
+            self.sync_ui_canvas(world);
+            return;
+        }
 
         if self.nav_built_for_count != world.entity_count() {
             self.rebuild_navgrid(world, &ground_height);
@@ -144,10 +262,15 @@ impl StdlibRuntimeState {
         let move_y = (input.is_action_pressed("move_up") as i32
             - input.is_action_pressed("move_down") as i32) as f32;
         let jump_pressed = input.is_action_just_pressed("jump") || input.is_action_pressed("jump");
+        let attack_pressed = input.is_action_just_pressed("attack") || input.is_action_pressed("attack");
         let sprinting = input.is_action_pressed("sprint");
 
         let mut player_pos: Option<Vec3> = None;
+        let mut player_forward = Vec3::NEG_Z;
+        let mut player_uuid: Option<Uuid> = None;
+        let mut player_is_shooter = false;
         let mut collected_uuids: Vec<Uuid> = Vec::new();
+        let mut defeated_enemies: Vec<Uuid> = Vec::new();
 
         // Snapshot entities with stdlib scripts to mutate cleanly
         let mut updates: Vec<(Uuid, String, BTreeMap<String, String>)> = Vec::new();
@@ -227,6 +350,14 @@ impl StdlibRuntimeState {
                             t.position.y = (t.position.y + *vy * dt).max(ground_y);
                         }
                         player_pos = Some(t.position);
+                        player_uuid = Some(*uuid);
+                        player_forward = (t.rotation * Vec3::Z).normalize_or_zero();
+                        if player_forward.length_squared() < 0.01 {
+                            player_forward = Vec3::NEG_Z;
+                        }
+                        if uri == "luro.movement.fps_3d" {
+                            player_is_shooter = true;
+                        }
                     }
                 }
                 "luro.movement.topdown_2d" => {
@@ -236,6 +367,10 @@ impl StdlibRuntimeState {
                         let dir = Vec3::new(move_x, move_y, 0.0).normalize_or_zero();
                         t.position += dir * speed * dt;
                         player_pos = Some(t.position);
+                        player_uuid = Some(*uuid);
+                        if dir.length_squared() > 0.01 {
+                            player_forward = dir;
+                        }
                     }
                 }
                 "luro.movement.platformer_2d" => {
@@ -264,6 +399,10 @@ impl StdlibRuntimeState {
                             t.position.y = (t.position.y + *vy * dt).max(-1.5);
                         }
                         player_pos = Some(t.position);
+                        player_uuid = Some(*uuid);
+                        if move_x.abs() > 0.01 {
+                            player_forward = Vec3::new(move_x.signum(), 0.0, 0.0);
+                        }
                     }
                 }
                 _ => {}
@@ -385,11 +524,184 @@ impl StdlibRuntimeState {
                     collected_uuids.push(stable.0);
                 }
             }
+
+            // Player Attack: Melee Slash (Adventure/2D) or Ranged Plasma Shot (FPS Arena)
+            if attack_pressed && self.player_attack_cooldown <= 0.0 {
+                if player_is_shooter && self.player_ammo > 0 {
+                    self.player_attack_cooldown = 0.22;
+                    self.player_ammo = self.player_ammo.saturating_sub(1);
+                    let mut bolt = EntityBlueprint::new(format!(
+                        "PlasmaBolt_{}",
+                        (self.elapsed * 100.0) as u32
+                    ));
+                    bolt.tag = Some("Projectile".into());
+                    let spawn_pos = p_pos + player_forward * 0.9 + Vec3::new(0.0, 0.35, 0.0);
+                    bolt.transform = Transform3D::from_xyz(spawn_pos.x, spawn_pos.y, spawn_pos.z);
+                    bolt.transform.scale = Vec3::splat(0.24);
+                    bolt.mesh = Some(MeshComponent {
+                        mesh_uri: "builtin://sphere".into(),
+                        material_uri: None,
+                        base_color: [0.20, 0.96, 1.0, 1.0],
+                        metallic: 0.9,
+                        roughness: 0.1,
+                        cast_shadows: false,
+                    });
+                    let bolt_id = bolt.uuid;
+                    world.spawn_blueprint(&bolt);
+                    self.projectiles.push(ActiveProjectile {
+                        entity_uuid: bolt_id,
+                        velocity: player_forward * 22.0,
+                        lifetime: 1.8,
+                        damage: 30.0,
+                    });
+                    self.events_emitted.push("sfx:laser".into());
+                } else {
+                    self.player_attack_cooldown = 0.38;
+                    self.events_emitted.push("sfx:slash".into());
+                    let mut hits: Vec<(Uuid, Vec3)> = Vec::new();
+                    for (_e, (stable, t, tag)) in
+                        world.ecs.query::<(&StableId, &Transform3D, &Tag)>().iter()
+                    {
+                        if tag.0 == "Enemy" {
+                            let delta = t.position - p_pos;
+                            let flat_dist = Vec3::new(delta.x, delta.y * 0.4, delta.z).length();
+                            if flat_dist <= 3.35 {
+                                let kb = Vec3::new(delta.x, 0.0, delta.z).normalize_or_zero();
+                                hits.push((stable.0, kb));
+                            }
+                        }
+                    }
+                    for (enemy_id, kb) in hits {
+                        let hp = self.enemy_hp.entry(enemy_id).or_insert(60.0);
+                        *hp -= 35.0;
+                        if *hp <= 0.0 {
+                            defeated_enemies.push(enemy_id);
+                            self.score += 50;
+                            self.enemies_defeated += 1;
+                            self.events_emitted.push("sfx:enemy_defeated".into());
+                        } else {
+                            self.events_emitted.push("sfx:enemy_hit".into());
+                            if let Some(ent) = world.entity_by_uuid(enemy_id) {
+                                if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(ent) {
+                                    t.position += kb * 1.25;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Enemy contact damage against Player (with invulnerability frames + knockback)
+            if self.player_invuln_timer <= 0.0 {
+                let mut hit_dir: Option<Vec3> = None;
+                for (_e, (stable, t, tag)) in
+                    world.ecs.query::<(&StableId, &Transform3D, &Tag)>().iter()
+                {
+                    if tag.0 == "Enemy" && !defeated_enemies.contains(&stable.0) {
+                        let delta = p_pos - t.position;
+                        let dist = Vec3::new(delta.x, delta.y * 0.5, delta.z).length();
+                        if dist < 1.18 {
+                            hit_dir = Some(Vec3::new(delta.x, 0.0, delta.z).normalize_or_zero());
+                            break;
+                        }
+                    }
+                }
+                if let Some(dir) = hit_dir {
+                    self.player_hp = (self.player_hp - 15.0).max(0.0);
+                    self.player_invuln_timer = 0.85;
+                    self.events_emitted.push("sfx:player_hurt".into());
+                    if let Some(pid) = player_uuid {
+                        if let Some(pe) = world.entity_by_uuid(pid) {
+                            if let Ok(mut pt) = world.ecs.get::<&mut Transform3D>(pe) {
+                                pt.position += dir * 1.1;
+                            }
+                        }
+                    }
+                    if self.player_hp <= 0.0 {
+                        self.game_status = GamePlayStatus::Defeated;
+                        self.events_emitted.push("game:defeated".into());
+                    }
+                }
+            }
+        }
+
+        // Tick active plasma projectiles & check enemy hits
+        let mut expired_bolts: Vec<Uuid> = Vec::new();
+        let enemies_snapshot: Vec<(Uuid, Vec3)> = world
+            .ecs
+            .query::<(&StableId, &Transform3D, &Tag)>()
+            .iter()
+            .filter(|(_, (s, _, tag))| tag.0 == "Enemy" && !defeated_enemies.contains(&s.0))
+            .map(|(_, (s, t, _))| (s.0, t.position))
+            .collect();
+
+        for proj in &mut self.projectiles {
+            proj.lifetime -= dt;
+            let mut cur_pos = Vec3::ZERO;
+            let mut alive = false;
+            if let Some(ent) = world.entity_by_uuid(proj.entity_uuid) {
+                if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(ent) {
+                    t.position += proj.velocity * dt;
+                    cur_pos = t.position;
+                    alive = true;
+                }
+            }
+            if !alive || proj.lifetime <= 0.0 {
+                expired_bolts.push(proj.entity_uuid);
+                continue;
+            }
+            for &(enemy_id, enemy_pos) in &enemies_snapshot {
+                if !defeated_enemies.contains(&enemy_id) && (enemy_pos - cur_pos).length() < 1.25 {
+                    expired_bolts.push(proj.entity_uuid);
+                    let hp = self.enemy_hp.entry(enemy_id).or_insert(60.0);
+                    *hp -= proj.damage;
+                    if *hp <= 0.0 {
+                        defeated_enemies.push(enemy_id);
+                        self.score += 50;
+                        self.enemies_defeated += 1;
+                        self.events_emitted.push("sfx:enemy_defeated".into());
+                    } else {
+                        self.events_emitted.push("sfx:enemy_hit".into());
+                    }
+                    break;
+                }
+            }
+        }
+        if !expired_bolts.is_empty() {
+            self.projectiles
+                .retain(|p| !expired_bolts.contains(&p.entity_uuid));
+            for bid in expired_bolts {
+                world.despawn_by_uuid(bid);
+            }
         }
 
         for id in collected_uuids {
             world.despawn_by_uuid(id);
         }
+        for id in defeated_enemies {
+            self.enemy_hp.remove(&id);
+            self.enemy_paths.remove(&id);
+            world.despawn_by_uuid(id);
+        }
+
+        // Check level clear victory condition
+        if self.game_status == GamePlayStatus::Playing
+            && (self.collected_count > 0 || self.enemies_defeated > 0)
+        {
+            let remaining_objectives = world
+                .ecs
+                .query::<&Tag>()
+                .iter()
+                .filter(|(_, t)| t.0 == "Collectible" || t.0 == "Enemy")
+                .count();
+            if remaining_objectives == 0 {
+                self.game_status = GamePlayStatus::Victory;
+                self.events_emitted.push("sfx:victory".into());
+                self.events_emitted.push("game:victory".into());
+            }
+        }
+
+        self.sync_ui_canvas(world);
     }
 }
 
@@ -1342,5 +1654,85 @@ mod tests {
             assert!(has_player, "Template {:?} missing Player entity", kind);
             assert!(doc.ui_canvas.enabled);
         }
+    }
+
+    #[test]
+    fn melee_combat_defeats_enemy_and_updates_hud_and_victory() {
+        let mut scene = SceneDocument::new("CombatArena", SceneMode::D3);
+        scene.ui_canvas = UiCanvas::default_hud();
+
+        let mut player = EntityBlueprint::new("HeroPlayer");
+        player.tag = Some("Player".into());
+        player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+        player.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.tps_3d".into(),
+            params: BTreeMap::new(),
+        });
+        scene.entities.push(player);
+
+        let mut enemy = EntityBlueprint::new("Goblin");
+        enemy.tag = Some("Enemy".into());
+        enemy.transform = Transform3D::from_xyz(0.0, 1.0, 1.8);
+        let enemy_id = enemy.uuid;
+        scene.entities.push(enemy);
+
+        let mut world = LuroWorld::from_scene(&scene);
+        let mut stdlib = StdlibRuntimeState::default();
+        let mut input = InputState::new(InputMap::default_action_map());
+
+        // First slash hits enemy (60 -> 25 HP)
+        input.set_source(InputSource::Key("F".into()), true);
+        stdlib.tick(&mut world, &input, 0.05);
+        assert!(stdlib.events_emitted.contains(&"sfx:slash".to_string()));
+        assert!(stdlib.events_emitted.contains(&"sfx:enemy_hit".to_string()));
+        assert!(world.entity_by_uuid(enemy_id).is_some());
+
+        // Wait cooldown, then second slash defeats enemy & triggers Victory!
+        input.set_source(InputSource::Key("F".into()), false);
+        stdlib.tick(&mut world, &input, 0.45);
+        input.set_source(InputSource::Key("F".into()), true);
+        stdlib.tick(&mut world, &input, 0.05);
+
+        assert_eq!(stdlib.enemies_defeated, 1);
+        assert_eq!(stdlib.score, 50);
+        assert!(world.entity_by_uuid(enemy_id).is_none());
+        assert_eq!(stdlib.game_status, GamePlayStatus::Victory);
+    }
+
+    #[test]
+    fn fps_arena_plasma_projectile_fires_and_hits_enemy() {
+        let mut scene = SceneDocument::new("PlasmaArena", SceneMode::D3);
+        let mut player = EntityBlueprint::new("Marine");
+        player.tag = Some("Player".into());
+        player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+        player.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.fps_3d".into(),
+            params: BTreeMap::new(),
+        });
+        scene.entities.push(player);
+
+        let mut enemy = EntityBlueprint::new("Drone");
+        enemy.tag = Some("Enemy".into());
+        enemy.transform = Transform3D::from_xyz(0.0, 1.0, 4.0);
+        let enemy_id = enemy.uuid;
+        scene.entities.push(enemy);
+
+        let mut world = LuroWorld::from_scene(&scene);
+        let mut stdlib = StdlibRuntimeState::default();
+        let mut input = InputState::new(InputMap::default_action_map());
+
+        input.set_source(InputSource::Key("F".into()), true);
+        stdlib.tick(&mut world, &input, 0.016);
+        assert_eq!(stdlib.player_ammo, 29);
+        assert_eq!(stdlib.projectiles.len(), 1);
+
+        input.set_source(InputSource::Key("F".into()), false);
+        for _ in 0..25 {
+            stdlib.tick(&mut world, &input, 0.02);
+        }
+        assert!(
+            *stdlib.enemy_hp.get(&enemy_id).unwrap_or(&60.0) < 60.0,
+            "Plasma bolt should hit and damage the target drone"
+        );
     }
 }

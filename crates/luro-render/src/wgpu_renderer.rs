@@ -1566,7 +1566,7 @@ impl WgpuSceneRenderer {
         size: u32,
     ) -> (wgpu::Texture, wgpu::TextureView) {
         let dim = size.clamp(32, 256);
-        self.ensure_mesh_loaded(device, mesh_uri);
+        self.ensure_mesh_loaded(device, queue, mesh_uri);
 
         let (center, radius) = self
             .meshes
@@ -1690,13 +1690,45 @@ impl WgpuSceneRenderer {
         }
     }
 
-    fn ensure_mesh_loaded(&mut self, device: &wgpu::Device, uri: &str) {
+    fn ensure_mesh_loaded(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, uri: &str) {
         if self.meshes.contains_key(uri) {
             return;
         }
         if (uri.ends_with(".glb") || uri.ends_with(".gltf")) && std::path::Path::new(uri).exists() {
-            if let Ok(mesh_data) = mesh::load_gltf_mesh(uri) {
-                self.upload_mesh(device, uri, &mesh_data);
+            if let Ok(asset) = mesh::load_gltf_asset(uri) {
+                self.upload_mesh(device, uri, &asset.mesh);
+                if asset.base_color_tex.is_some() || asset.normal_tex.is_some() {
+                    let (w, h, albedo_bytes) = if let Some(tex) = &asset.base_color_tex {
+                        (tex.width, tex.height, tex.rgba.clone())
+                    } else if let Some(ntex) = &asset.normal_tex {
+                        (
+                            ntex.width,
+                            ntex.height,
+                            vec![255u8; (ntex.width * ntex.height * 4) as usize],
+                        )
+                    } else {
+                        (1, 1, vec![255, 255, 255, 255])
+                    };
+
+                    let normal_bytes = match &asset.normal_tex {
+                        Some(ntex) if ntex.width == w && ntex.height == h => ntex.rgba.clone(),
+                        _ => vec![128, 128, 255, 255].repeat((w * h) as usize),
+                    };
+
+                    let mat_key = format!("gltf_mat::{uri}");
+                    let mat = Self::create_material_textures(
+                        device,
+                        queue,
+                        &self.texture_bind_group_layout,
+                        &self.repeat_sampler,
+                        w,
+                        h,
+                        &albedo_bytes,
+                        &normal_bytes,
+                        &mat_key,
+                    );
+                    self.materials.insert(mat_key, mat);
+                }
             }
         }
     }
@@ -2123,7 +2155,7 @@ impl WgpuSceneRenderer {
         queue.write_buffer(&self.lights_buffer, 0, bytemuck::cast_slice(&point_lights));
 
         for uri in uris_to_load {
-            self.ensure_mesh_loaded(device, &uri);
+            self.ensure_mesh_loaded(device, queue, &uri);
         }
         for path in images_to_load {
             self.ensure_image_loaded(device, queue, &path);
@@ -2210,8 +2242,18 @@ impl WgpuSceneRenderer {
             } else {
                 resolved_mesh_key.to_string()
             };
+            let effective_mat_key = if item.mat_key.is_empty() {
+                let gltf_mat = format!("gltf_mat::{}", item.mesh_uri);
+                if self.materials.contains_key(gltf_mat.as_str()) {
+                    gltf_mat
+                } else {
+                    item.mat_key.clone()
+                }
+            } else {
+                item.mat_key.clone()
+            };
             main_groups
-                .entry((item.is_water, final_mesh_key, item.mat_key.clone()))
+                .entry((item.is_water, final_mesh_key, effective_mat_key))
                 .or_default()
                 .push(item.instance);
         }

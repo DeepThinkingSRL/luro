@@ -17,7 +17,7 @@ use luro_ai::{
     AiSceneAgent, MultimodalBackend, MultimodalConfig, OllamaProvider, OpenAiCompatibleProvider,
     QaReport, TerrainAiOp,
 };
-use luro_audio::{AudioEngine, ProceduralSfxPreset};
+use luro_audio::{AmbientMusicMood, AudioEngine, ProceduralSfxPreset};
 use luro_core::{
     AiBudgetMode, ColliderShape, EntityBlueprint, Hierarchy, LightComponent, LightKind, LuroWorld,
     MaterialDocument, MeshComponent, Name, PrefabDocument, PrefabOverride, RigidBodyKind,
@@ -38,7 +38,7 @@ use luro_render::{
 use luro_runtime::{cook_and_export, CookReport, ExportTarget, LuroRuntime};
 use luro_scripting::{SandboxPolicy, ScriptHost};
 use luro_stdlib::procedural::{self, GameTemplateKind};
-use luro_stdlib::{CapabilityMode, StdlibRuntimeState};
+use luro_stdlib::{CapabilityMode, GamePlayStatus, StdlibRuntimeState};
 use luro_vault::{AssetKind, AssetManifest, AssetOrigin, VaultIndex, VaultQuery};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
@@ -765,11 +765,12 @@ impl LuroEditorApp {
             self.input.set_source(InputSource::Key("D".into()), i.key_down(egui::Key::D) || i.key_down(egui::Key::ArrowRight));
             self.input.set_source(InputSource::Key("Space".into()), i.key_down(egui::Key::Space));
             self.input.set_source(InputSource::Key("Shift".into()), i.modifiers.shift);
+            self.input.set_source(InputSource::Key("F".into()), i.key_down(egui::Key::F));
+            self.input.set_source(InputSource::Key("E".into()), i.key_down(egui::Key::E));
             if i.key_pressed(egui::Key::F) && self.skinned_rig.clips.len() >= 3 && self.anim_attack_timer <= 0.0 {
                 self.anim_attack_timer = self.skinned_rig.clips[2].duration;
                 self.anim_clip_idx = 2;
                 self.anim_time = 0.0;
-                self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.4);
             }
         });
     }
@@ -812,28 +813,49 @@ impl LuroEditorApp {
             .unwrap_or(self.camera.target);
         let (cam_right, _, _) = self.camera.camera_basis();
         for ev in &self.stdlib.events_emitted {
-            match ev.as_str() {
-                "sfx:jump" => self.audio.play_procedural_3d(
-                    ProceduralSfxPreset::Jump,
+            let preset = match ev.as_str() {
+                "sfx:jump" => Some((ProceduralSfxPreset::Jump, 0.50)),
+                "sfx:coin" => Some((ProceduralSfxPreset::CoinPickup, 0.60)),
+                "sfx:slash" => {
+                    if self.skinned_rig.clips.len() >= 3 {
+                        self.anim_attack_timer = self.skinned_rig.clips[2].duration;
+                        self.anim_clip_idx = 2;
+                        self.anim_time = 0.0;
+                    }
+                    Some((ProceduralSfxPreset::SwordSlash, 0.58))
+                }
+                "sfx:laser" => Some((ProceduralSfxPreset::LaserHit, 0.52)),
+                "sfx:enemy_hit" | "sfx:enemy_defeated" => Some((ProceduralSfxPreset::EnemyHit, 0.62)),
+                "sfx:player_hurt" => Some((ProceduralSfxPreset::PlayerHurt, 0.65)),
+                "sfx:victory" => Some((ProceduralSfxPreset::VictoryFanfare, 0.72)),
+                _ => None,
+            };
+            if let Some((p, vol)) = preset {
+                self.audio.play_procedural_3d(
+                    p,
                     self.camera.position,
                     cam_right,
                     player_pos,
                     28.0,
-                    0.50,
-                ),
-                "sfx:coin" => self.audio.play_procedural_3d(
-                    ProceduralSfxPreset::CoinPickup,
-                    self.camera.position,
-                    cam_right,
-                    player_pos,
-                    28.0,
-                    0.60,
-                ),
-                _ => {}
+                    vol,
+                );
             }
         }
         self.physics.step(&mut self.world, dt);
         let report = self.scripts.tick_custom_scripts(&mut self.world, &self.input, dt);
+        for ev in &report.sfx_events {
+            let p = match ev.as_str() {
+                "sfx:jump" => ProceduralSfxPreset::Jump,
+                "sfx:coin" => ProceduralSfxPreset::CoinPickup,
+                "sfx:slash" => ProceduralSfxPreset::SwordSlash,
+                "sfx:laser" => ProceduralSfxPreset::LaserHit,
+                "sfx:hit" | "sfx:enemy_hit" => ProceduralSfxPreset::EnemyHit,
+                "sfx:hurt" | "sfx:player_hurt" => ProceduralSfxPreset::PlayerHurt,
+                "sfx:victory" => ProceduralSfxPreset::VictoryFanfare,
+                _ => ProceduralSfxPreset::UiClick,
+            };
+            self.audio.play_procedural_3d(p, self.camera.position, cam_right, player_pos, 28.0, 0.52);
+        }
         for msg in report.logs {
             self.log(format!("[Luau] {msg}"));
         }
@@ -1820,6 +1842,17 @@ impl LuroEditorApp {
                                     );
                                 }
                                 self.stdlib.reset();
+                                self.scripts.reset_runtime_state();
+                                let mood = if self.world.scene_name.to_lowercase().contains("neon")
+                                    || self.world.scene_name.to_lowercase().contains("arena")
+                                {
+                                    AmbientMusicMood::NeonArena
+                                } else if self.world.mode == SceneMode::D2 {
+                                    AmbientMusicMood::Dungeon
+                                } else {
+                                    AmbientMusicMood::Adventure
+                                };
+                                self.audio.start_ambient_music(mood);
                                 self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.35);
                                 self.toast("Modo Juego: WASD Mover | Shift Correr | Espacio Saltar | F Atacar");
                             }
@@ -1840,6 +1873,8 @@ impl LuroEditorApp {
                             self.world = restored;
                             self.physics.reset(self.world.mode);
                             self.stdlib.reset();
+                            self.scripts.reset_runtime_state();
+                            self.audio.stop_music();
                             self.anim_clip_idx = 0;
                             self.toast("Escena restaurada");
                         }
@@ -3082,8 +3117,12 @@ impl LuroEditorApp {
                                     match &widget.kind {
                                         UiWidgetKind::TouchButton { action, .. }
                                         | UiWidgetKind::Button { action, .. } => {
-                                            if action == "jump" {
-                                                self.input.set_source(InputSource::Key("Space".into()), true);
+                                            match action.as_str() {
+                                                "jump" => self.input.set_source(InputSource::Key("Space".into()), true),
+                                                "attack" => self.input.set_source(InputSource::Key("F".into()), true),
+                                                "sprint" => self.input.set_source(InputSource::Key("Shift".into()), true),
+                                                "interact" => self.input.set_source(InputSource::Key("E".into()), true),
+                                                _ => {}
                                             }
                                         }
                                         UiWidgetKind::TouchJoystick { .. } => {
@@ -3112,9 +3151,47 @@ impl LuroEditorApp {
                     ui.painter().text(
                         score_rect.center(),
                         egui::Align2::CENTER_CENTER,
-                        format!("💎 Puntos: {}", self.stdlib.score),
-                        egui::FontId::proportional(14.0),
+                        format!("HP {:.0} | Pts {}", self.stdlib.player_hp, self.stdlib.score),
+                        egui::FontId::proportional(13.5),
                         egui::Color32::WHITE,
+                    );
+                }
+
+                // Victory / Defeated Game Loop Banner
+                if self.stdlib.game_status != GamePlayStatus::Playing {
+                    let (banner_bg, title_txt, sub_txt) = match self.stdlib.game_status {
+                        GamePlayStatus::Victory => (
+                            egui::Color32::from_rgba_unmultiplied(16, 140, 92, 232),
+                            "NIVEL COMPLETADO!",
+                            format!("Score: {}  |  Enemigos KO: {}", self.stdlib.score, self.stdlib.enemies_defeated),
+                        ),
+                        GamePlayStatus::Defeated => (
+                            egui::Color32::from_rgba_unmultiplied(185, 38, 48, 232),
+                            "DERROTADO",
+                            "Presiona E o Espacio para reaparecer con vida completa".into(),
+                        ),
+                        GamePlayStatus::Playing => unreachable!(),
+                    };
+                    let b_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(380.0, 84.0));
+                    ui.painter().rect_filled(b_rect, 10.0, banner_bg);
+                    ui.painter().rect_stroke(
+                        b_rect,
+                        10.0,
+                        egui::Stroke::new(1.5_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 160)),
+                    );
+                    ui.painter().text(
+                        b_rect.center() - egui::vec2(0.0, 14.0),
+                        egui::Align2::CENTER_CENTER,
+                        title_txt,
+                        egui::FontId::proportional(20.0),
+                        egui::Color32::WHITE,
+                    );
+                    ui.painter().text(
+                        b_rect.center() + egui::vec2(0.0, 16.0),
+                        egui::Align2::CENTER_CENTER,
+                        sub_txt,
+                        egui::FontId::proportional(13.0),
+                        egui::Color32::from_rgb(241, 245, 249),
                     );
                 }
             }

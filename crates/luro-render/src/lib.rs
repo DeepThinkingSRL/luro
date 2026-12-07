@@ -18,7 +18,10 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use hdri::{decode_radiance_hdr, generate_studio_hdri, load_hdri_from_file, HdriImage, HdriPreset};
-pub use mesh::{load_gltf_mesh, LineVertex, MeshData, Vertex3D};
+pub use mesh::{
+    load_gltf_asset, load_gltf_mesh, GltfTextureRgba, LineVertex, LoadedGltfAsset, MeshData,
+    Vertex3D,
+};
 pub use shader_graph::{validate_wgsl_with_naga, ShaderGraph, ShaderLink, ShaderNode, ShaderNodeKind};
 pub use skeleton::{AnimationClip, Bone, SkinnedAsset};
 pub use terrain::{EditableTerrain, TerrainBrush};
