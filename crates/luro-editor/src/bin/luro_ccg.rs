@@ -22,8 +22,8 @@ use luro_editor::ccg_ui_assets::{
     paint_keyword_badges_row, upload_arena_pbr_textures, UiSpriteAtlas,
 };
 use luro_editor::ccg_vfx::{
-    paint_animated_bezier_arrow, paint_foil_shimmer, paint_gothic_hero_frame, CardArtAtlas,
-    CcgVfxEngine, FlyingCardAnim,
+    paint_animated_bezier_arrow, paint_foil_shimmer, paint_gothic_hero_frame,
+    rune_ring_rgba_for_3d, CardArtAtlas, CcgVfxEngine, FlyingCardAnim, VfxSpriteAtlas,
 };
 use luro_render::{PostProcessSettings, RenderOverlayOptions, ViewportCamera, WgpuSceneRenderer};
 use luro_rules::{
@@ -134,6 +134,13 @@ struct ArenaTarget3D {
     egui_id: egui::TextureId,
 }
 
+struct TempImpactLight3D {
+    uuid: uuid::Uuid,
+    elapsed: f32,
+    duration: f32,
+    peak_intensity: f32,
+}
+
 struct LuroCcgApp {
     project_dir: PathBuf,
     ruleset: RulesetConfig,
@@ -152,6 +159,8 @@ struct LuroCcgApp {
     live_3d_entities: HashMap<EntityInstanceId, uuid::Uuid>,
     live_3d_card_bases: HashMap<EntityInstanceId, uuid::Uuid>,
     live_3d_summon_pillars: HashMap<EntityInstanceId, uuid::Uuid>,
+    live_3d_summon_seals: HashMap<EntityInstanceId, uuid::Uuid>,
+    impact_lights_3d: Vec<TempImpactLight3D>,
     live_3d_spawn_age: HashMap<EntityInstanceId, f32>,
     live_3d_world_pos: HashMap<EntityInstanceId, Vec3>,
     /// Persistent physical 3D plinth occupancy (`0..7` per side: `[HUMAN, BOT]`).
@@ -163,6 +172,7 @@ struct LuroCcgApp {
     // Living Cards Artwork, Sculpted UI Sprites & 60-144 FPS VFX Engine
     art: CardArtAtlas,
     ui_sprites: UiSpriteAtlas,
+    vfx_sprites: VfxSpriteAtlas,
     pending_3d_card_uploads: Vec<(String, CardDefinition)>,
     vfx: CcgVfxEngine,
 
@@ -218,6 +228,16 @@ impl LuroCcgApp {
             &render_state.queue,
             &project_dir,
         );
+        let (rw, rh, r_rgba) = rune_ring_rgba_for_3d(&project_dir);
+        renderer.register_pbr_rgba(
+            &render_state.device,
+            &render_state.queue,
+            "pbr://vfx_rune_ring",
+            rw,
+            rh,
+            &r_rgba,
+            None,
+        );
 
         let scene_file = project_dir.join("scenes/main.lscene");
         let mut arena_world = SceneDocument::load_from_file(&scene_file)
@@ -267,6 +287,7 @@ impl LuroCcgApp {
         let mut app = Self {
             art: CardArtAtlas::new(project_dir.clone()),
             ui_sprites: UiSpriteAtlas::new(project_dir.clone()),
+            vfx_sprites: VfxSpriteAtlas::new(project_dir.clone()),
             pending_3d_card_uploads: Vec::new(),
             project_dir,
             ruleset,
@@ -283,6 +304,8 @@ impl LuroCcgApp {
             live_3d_entities: HashMap::new(),
             live_3d_card_bases: HashMap::new(),
             live_3d_summon_pillars: HashMap::new(),
+            live_3d_summon_seals: HashMap::new(),
+            impact_lights_3d: Vec::new(),
             live_3d_spawn_age: HashMap::new(),
             live_3d_world_pos: HashMap::new(),
             board_plinths: [[None; 7]; 2],
@@ -379,11 +402,86 @@ impl LuroCcgApp {
         });
     }
 
+    fn target_world_pos_3d(&self, target: TargetRef) -> Vec3 {
+        match target {
+            TargetRef::Entity(eid) => {
+                if let Some(&pos) = self.live_3d_world_pos.get(&eid) {
+                    return pos;
+                }
+                if let Some((side_idx, plinth_idx)) = self.plinth_of(eid) {
+                    return plinth_world_pos(plinth_idx, side_idx == BOT_PLAYER as usize);
+                }
+                Vec3::new(0.0, 0.45, 0.0)
+            }
+            TargetRef::Sovereign(0) => Vec3::new(0.0, 0.75, 4.35),
+            TargetRef::Sovereign(_) => Vec3::new(0.0, 0.75, -4.35),
+        }
+    }
+
+    fn spawn_impact_light_3d(
+        &mut self,
+        pos: Vec3,
+        color: [f32; 3],
+        peak_intensity: f32,
+        duration: f32,
+    ) {
+        let mut bp = EntityBlueprint::new("ImpactLight3D");
+        bp.transform = Transform3D::from_xyz(pos.x, pos.y + 0.95, pos.z);
+        bp.transform.scale = Vec3::splat(0.32);
+        let mut mesh = MeshComponent::primitive(
+            "builtin://crystal",
+            [color[0] * 1.4, color[1] * 1.4, color[2] * 1.4, 1.0],
+        );
+        mesh.metallic = 0.95;
+        mesh.roughness = 0.05;
+        bp.mesh = Some(mesh);
+        bp.light = Some(LightComponent {
+            kind: LightKind::Point,
+            color,
+            intensity: peak_intensity,
+            shadows: false,
+        });
+        let uuid = bp.uuid;
+        let _ = self.arena_world.spawn_blueprint(&bp);
+        self.impact_lights_3d.push(TempImpactLight3D {
+            uuid,
+            elapsed: 0.0,
+            duration: duration.max(0.12),
+            peak_intensity,
+        });
+    }
+
     fn animate_and_sync_3d_arena(&mut self, dt: f32, ctx: &egui::Context, viewport: egui::Rect) {
-        self.arena_time += dt;
+        // Hit-Stop (40–60ms) pauses 3D combat motion while camera shake & impact light flares keep pulsing!
+        let sim_dt = if self.vfx.is_hit_stopped() { 0.0 } else { dt };
+        self.arena_time += sim_dt;
         let t = self.arena_time;
 
-        // Smooth camera parallax following cursor + 3D trauma shake on combat hits!
+        // Tick & decay ephemeral 3D impact PointLights
+        let mut expired_lights = Vec::new();
+        for light in &mut self.impact_lights_3d {
+            light.elapsed += dt;
+            let prog = (light.elapsed / light.duration).clamp(0.0, 1.0);
+            let decay = (1.0 - prog).powf(2.2);
+            if let Some(ent) = self.arena_world.entity_by_uuid(light.uuid) {
+                if let Ok(mut lc) = self.arena_world.ecs.get::<&mut LightComponent>(ent) {
+                    lc.intensity = light.peak_intensity * decay;
+                }
+                if let Ok(mut tr) = self.arena_world.ecs.get::<&mut Transform3D>(ent) {
+                    tr.scale = Vec3::splat((0.02 + 0.34 * decay).max(0.01));
+                    tr.rotation = Quat::from_rotation_y(light.elapsed * 14.0);
+                }
+            }
+            if light.elapsed >= light.duration {
+                expired_lights.push(light.uuid);
+            }
+        }
+        for u in expired_lights {
+            let _ = self.arena_world.despawn_by_uuid(u);
+        }
+        self.impact_lights_3d.retain(|l| l.elapsed < l.duration);
+
+        // Smooth camera parallax following cursor + 3D trauma shake + dynamic push-in on Legendaries & lethal hits!
         let (px, py) = ctx
             .pointer_hover_pos()
             .map(|p| {
@@ -394,17 +492,27 @@ impl LuroCcgApp {
             .unwrap_or((0.0, 0.0));
 
         let trauma = self.vfx.camera_trauma * self.vfx.camera_trauma;
-        let shake_x = if trauma > 0.001 { (t * 62.0).sin() * trauma * 0.55 } else { 0.0 };
-        let shake_y = if trauma > 0.001 { (t * 49.0).cos() * trauma * 0.35 } else { 0.0 };
+        let shake_phase = self.arena_time + self.vfx.hit_stop_timer * 40.0;
+        let shake_x = if trauma > 0.001 { (shake_phase * 62.0).sin() * trauma * 0.58 } else { 0.0 };
+        let shake_y = if trauma > 0.001 { (shake_phase * 49.0).cos() * trauma * 0.38 } else { 0.0 };
 
-        let goal_pos = Vec3::new(
+        let mut goal_pos = Vec3::new(
             px * 1.15 + (t * 0.35).sin() * 0.18 + shake_x,
             9.75 + (t * 0.55).cos() * 0.10 + shake_y,
             7.65 + py * 0.55,
         );
-        let smooth = (dt * 4.5).min(1.0);
+        let mut goal_target = Vec3::new(px * 0.28 + shake_x * 0.35, 0.45, 0.15);
+        let mut goal_fov = 44.0_f32;
+        if let Some((focus_world, blend)) = self.vfx.sample_camera_push_in() {
+            let zoom_pos = focus_world + Vec3::new(0.0, 5.4, 4.4);
+            goal_pos = goal_pos.lerp(zoom_pos + Vec3::new(shake_x, shake_y, 0.0), blend * 0.42);
+            goal_target = goal_target.lerp(focus_world + Vec3::new(0.0, 0.65, 0.0), blend * 0.55);
+            goal_fov = 44.0 - blend * 6.5;
+        }
+        let smooth = (dt * 5.2).min(1.0);
         self.arena_camera.position = self.arena_camera.position.lerp(goal_pos, smooth);
-        self.arena_camera.target = Vec3::new(px * 0.28 + shake_x * 0.35, 0.45, 0.15);
+        self.arena_camera.target = self.arena_camera.target.lerp(goal_target, (dt * 7.5).min(1.0));
+        self.arena_camera.fov_degrees += (goal_fov - self.arena_camera.fov_degrees) * smooth;
 
         // Spin & levitate the central Eternum Arcane Rift Crystal & Sovereign Altars in real 3D,
         // and physically illuminate empty Celestial 3D rune plinths when placing a creature!
@@ -486,21 +594,44 @@ impl LuroCcgApp {
                         _ => 0.96,
                     };
 
-                    // Track 3D emergence age (Card slams onto board -> Light Pillar erupts -> 3D Beast rises out of the card!)
+                    // Track 3D emergence age (Card slams onto board -> Rotating Runic Seal + Light Pillar -> 3D Beast rises!)
                     let age = self.live_3d_spawn_age.entry(inst.instance_id).or_insert(0.0);
-                    *age = (*age + dt).min(10.0);
+                    *age = (*age + sim_dt).min(10.0);
                     let beast_t = ((*age - 0.14) / 0.52).clamp(0.0, 1.0);
                     let emerge = Easing::EaseOutBack.sample(beast_t);
                     let emerge_y = (1.0 - beast_t) * -0.95;
                     let emerge_spin = (1.0 - beast_t) * std::f32::consts::TAU * 0.5;
 
-                    // Update / fade 3D Card Base resting under the beast AND the temporary 3D Summon Light Pillar!
+                    // Update / fade 3D Card Base resting under the beast, 3D Rotating Runic Seal, and Summon Light Pillar!
                     if let Some(&card_uuid) = self.live_3d_card_bases.get(&inst.instance_id) {
                         if let Some(ent) = self.arena_world.entity_by_uuid(card_uuid) {
                             if let Ok(mut tr) = self.arena_world.ecs.get::<&mut Transform3D>(ent) {
                                 tr.position = tr.position.lerp(
                                     Vec3::new(home.x, 0.40, home.z),
-                                    (dt * 12.0).min(1.0),
+                                    (sim_dt * 12.0).min(1.0),
+                                );
+                            }
+                        }
+                    }
+                    if let Some(&seal_uuid) = self.live_3d_summon_seals.get(&inst.instance_id) {
+                        let seal_dur = if rarity == Rarity::Legendary { 1.35 } else { 0.92 };
+                        if *age >= seal_dur {
+                            let _ = self.arena_world.despawn_by_uuid(seal_uuid);
+                            self.live_3d_summon_seals.remove(&inst.instance_id);
+                        } else if let Some(ent) = self.arena_world.entity_by_uuid(seal_uuid) {
+                            let st = (*age / seal_dur).clamp(0.0, 1.0);
+                            let env = if st < 0.22 {
+                                Easing::EaseOutCubic.sample(st / 0.22)
+                            } else {
+                                (1.0 - ((st - 0.22) / 0.78)).clamp(0.0, 1.0)
+                            };
+                            let max_diam = if rarity == Rarity::Legendary { 2.95 } else { 2.15 };
+                            let diam = (0.35 + env * max_diam).max(0.05);
+                            if let Ok(mut tr) = self.arena_world.ecs.get::<&mut Transform3D>(ent) {
+                                tr.position = Vec3::new(home.x, 0.435, home.z);
+                                tr.scale = Vec3::new(diam, 0.018, diam);
+                                tr.rotation = Quat::from_rotation_y(
+                                    t * (if rarity == Rarity::Legendary { 4.2 } else { 2.8 }),
                                 );
                             }
                         }
@@ -657,6 +788,22 @@ impl LuroCcgApp {
                         let _ = self.arena_world.spawn_blueprint(&pil_bp);
                         self.live_3d_summon_pillars.insert(inst.instance_id, pil_uuid);
 
+                        // 2b. Spawn a Rotating 3D Runic Summon Seal disc textured with `pbr://vfx_rune_ring`!
+                        let mut seal_bp = EntityBlueprint::new(format!("SummonSeal3D_{}", inst.instance_id));
+                        seal_bp.transform = Transform3D::from_xyz(home.x, 0.435, home.z);
+                        seal_bp.transform.scale = Vec3::new(0.4, 0.018, 0.4);
+                        let mut seal_mesh = MeshComponent::primitive(
+                            "builtin://cube",
+                            [card_col[0] * 1.35, card_col[1] * 1.35, card_col[2] * 1.35, 1.0],
+                        );
+                        seal_mesh.material_uri = Some("pbr://vfx_rune_ring".into());
+                        seal_mesh.metallic = 0.9;
+                        seal_mesh.roughness = 0.08;
+                        seal_bp.mesh = Some(seal_mesh);
+                        let seal_uuid = seal_bp.uuid;
+                        let _ = self.arena_world.spawn_blueprint(&seal_bp);
+                        self.live_3d_summon_seals.insert(inst.instance_id, seal_uuid);
+
                         // 3. Spawn the SCULPTED 3D BEAST rising directly out of its 3D Card!
                         let mesh_uri = def
                             .map(pick_beast_3d_mesh)
@@ -714,6 +861,9 @@ impl LuroCcgApp {
             }
             if let Some(pu) = self.live_3d_summon_pillars.remove(&eid) {
                 let _ = self.arena_world.despawn_by_uuid(pu);
+            }
+            if let Some(su) = self.live_3d_summon_seals.remove(&eid) {
+                let _ = self.arena_world.despawn_by_uuid(su);
             }
             self.live_3d_spawn_age.remove(&eid);
             self.live_3d_world_pos.remove(&eid);
@@ -1191,11 +1341,27 @@ impl LuroCcgApp {
                     } else {
                         egui::Color32::from_rgb(245, 62, 76)
                     };
-                    // Epic Summon Ritual: vertical beam of light + 3 rising runic rings + 32-48 spiral sparks!
+                    // Epic Summon Ritual: vertical beam + 3D rotating runic seal + dynamic 3D PointLight + Legendary Camera Push-In!
                     self.vfx.spawn_summon_ritual(pos, col, is_leg);
                     self.vfx
                         .spawn_popup(pos, pretty_card_name(def_id), col, is_leg);
+                    let wpos = self.target_world_pos_3d(TargetRef::Entity(*instance_id));
+                    let light_rgb = if is_leg {
+                        [1.0, 0.85, 0.35]
+                    } else if is_legion {
+                        [1.0, 0.25, 0.32]
+                    } else {
+                        [0.95, 0.80, 0.36]
+                    };
+                    self.spawn_impact_light_3d(
+                        wpos,
+                        light_rgb,
+                        if is_leg { 13.0 } else { 7.0 },
+                        if is_leg { 0.72 } else { 0.42 },
+                    );
                     if is_leg {
+                        self.vfx.trigger_camera_push_in(wpos, 0.85, 1.15);
+                        self.vfx.trigger_hit_stop(0.042);
                         self.play_dark_sfx(DarkSfx::SummonLegendary);
                         let sov_id = self
                             .engine
@@ -1316,9 +1482,11 @@ impl LuroCcgApp {
                 }
                 RuleEventKind::DamagePrevented { target, amount, .. } => {
                     let pos = self.target_pos(*target);
+                    let wpos = self.target_world_pos_3d(*target);
                     let cyan = egui::Color32::from_rgb(56, 189, 248);
-                    self.vfx.spawn_shockwave(pos, 72.0, cyan);
-                    self.vfx.spawn_burst(pos, cyan, 26, 1.0);
+                    self.vfx.spawn_shield_shatter(pos);
+                    self.vfx.trigger_hit_stop(0.048);
+                    self.spawn_impact_light_3d(wpos, [0.35, 0.88, 1.0], 10.0, 0.38);
                     self.vfx
                         .spawn_popup(pos, format!("ESCUDO -{amount}"), cyan, true);
                     self.play_dark_sfx(DarkSfx::ShieldBreak);
@@ -1331,6 +1499,34 @@ impl LuroCcgApp {
                 } => {
                     if *effective_amount > 0 {
                         let t_pos = self.target_pos(*target);
+                        let t_wpos = self.target_world_pos_3d(*target);
+                        // Determine attacker archetype for differentiated impact VFX
+                        let arch_tag = source
+                            .and_then(|s| match s {
+                                TargetRef::Entity(eid) => self.engine.as_ref().and_then(|eng| {
+                                    eng.state.players.iter().find_map(|p| {
+                                        p.board.iter().find(|c| c.instance_id == eid).map(|c| {
+                                            if c.keywords.contains(&Keyword::Poison) {
+                                                "poison"
+                                            } else {
+                                                match self
+                                                    .catalog
+                                                    .get_card(&c.def_id)
+                                                    .map(pick_beast_3d_mesh)
+                                                {
+                                                    Ok("builtin://beast_seraph") => "seraph",
+                                                    Ok("builtin://beast_reaper") => "reaper",
+                                                    Ok("builtin://beast_behemoth") => "behemoth",
+                                                    _ => "hit",
+                                                }
+                                            }
+                                        })
+                                    })
+                                }),
+                                TargetRef::Sovereign(_) => Some("radiant"),
+                            })
+                            .unwrap_or(if *effective_amount >= 5 { "heavy" } else { "hit" });
+
                         // If damage came from a spell/sovereign (no active melee lunge), fire a glowing SpellBolt!
                         if let Some(src) = source {
                             if !self.vfx.lunges.iter().any(|l| l.attacker == *src) {
@@ -1342,20 +1538,48 @@ impl LuroCcgApp {
                                 );
                             }
                         }
-                        self.vfx.trigger_hit_flash(*target, (*effective_amount as f32 * 0.14).min(0.8));
-                        self.vfx.spawn_burst(
-                            t_pos,
-                            egui::Color32::from_rgb(248, 62, 62),
-                            18 + (*effective_amount as usize).min(12) * 2,
-                            1.0,
+                        self.vfx
+                            .trigger_hit_flash(*target, (*effective_amount as f32 * 0.14).min(0.85));
+                        let impact_col = match arch_tag {
+                            "poison" => egui::Color32::from_rgb(68, 232, 102),
+                            "seraph" | "radiant" => egui::Color32::from_rgb(255, 224, 96),
+                            "reaper" => egui::Color32::from_rgb(220, 58, 128),
+                            _ => egui::Color32::from_rgb(248, 62, 62),
+                        };
+                        self.vfx.spawn_archetype_impact(t_pos, arch_tag, impact_col);
+                        self.spawn_impact_light_3d(
+                            t_wpos,
+                            [
+                                impact_col.r() as f32 / 255.0,
+                                impact_col.g() as f32 / 255.0,
+                                impact_col.b() as f32 / 255.0,
+                            ],
+                            (5.5 + *effective_amount as f32 * 1.4).min(14.0),
+                            0.36,
                         );
+                        // Hit-Stop (45–60ms) on heavy hits & Sovereign strikes + dynamic Camera Push-In on lethal blows!
+                        let is_sovereign = matches!(target, TargetRef::Sovereign(_));
+                        let is_lethal_sovereign = match target {
+                            TargetRef::Sovereign(pid) => self
+                                .engine
+                                .as_ref()
+                                .and_then(|e| e.state.players.get(*pid as usize))
+                                .is_some_and(|p| p.health <= 0),
+                            _ => false,
+                        };
+                        if is_lethal_sovereign || (*effective_amount >= 5 && is_sovereign) {
+                            self.vfx.trigger_hit_stop(0.060);
+                            self.vfx.trigger_camera_push_in(t_wpos, 0.82, 0.90);
+                        } else if *effective_amount >= 4 || is_sovereign {
+                            self.vfx.trigger_hit_stop(0.048);
+                        }
                         self.vfx.spawn_popup(
                             t_pos,
                             format!("-{effective_amount}"),
                             egui::Color32::from_rgb(255, 82, 82),
                             true,
                         );
-                        if *effective_amount >= 5 || matches!(target, TargetRef::Sovereign(_)) {
+                        if *effective_amount >= 5 || is_sovereign {
                             self.play_dark_sfx(DarkSfx::HitHeavy);
                         } else if *effective_amount >= 3 {
                             self.play_dark_sfx(DarkSfx::HitMedium);
@@ -1394,8 +1618,14 @@ impl LuroCcgApp {
                     def_id,
                 } => {
                     let pos = self.target_pos(TargetRef::Entity(*entity_id));
-                    self.vfx
-                        .spawn_burst(pos, egui::Color32::from_rgb(220, 38, 38), 28, 1.15);
+                    let wpos = self.target_world_pos_3d(TargetRef::Entity(*entity_id));
+                    self.vfx.spawn_archetype_impact(
+                        pos,
+                        "death",
+                        egui::Color32::from_rgb(220, 38, 38),
+                    );
+                    self.vfx.trigger_hit_stop(0.042);
+                    self.spawn_impact_light_3d(wpos, [0.95, 0.18, 0.28], 8.5, 0.36);
                     self.vfx.push_floating_log(
                         format!("KO: {}", pretty_card_name(def_id)),
                         *owner == BOT_PLAYER,
@@ -1404,12 +1634,19 @@ impl LuroCcgApp {
                 }
                 RuleEventKind::SovereignPowerUsed { player, .. } => {
                     let s_pos = self.target_pos(TargetRef::Sovereign(*player));
+                    let s_wpos = self.target_world_pos_3d(TargetRef::Sovereign(*player));
                     let other = if *player == HUMAN_PLAYER { BOT_PLAYER } else { HUMAN_PLAYER };
                     let col = if *player == HUMAN_PLAYER {
                         egui::Color32::from_rgb(255, 215, 90)
                     } else {
                         egui::Color32::from_rgb(248, 68, 86)
                     };
+                    self.spawn_impact_light_3d(
+                        s_wpos,
+                        if *player == HUMAN_PLAYER { [1.0, 0.85, 0.32] } else { [1.0, 0.24, 0.32] },
+                        11.5,
+                        0.48,
+                    );
                     self.vfx.spawn_spell_bolt(
                         s_pos,
                         self.target_pos(TargetRef::Sovereign(other)),
@@ -1672,8 +1909,9 @@ impl eframe::App for LuroCcgApp {
                 }
             });
 
-        // Paint global 60-144 FPS VFX layer (particles, shockwaves, spell bolts, flying cards, floating log, popups)
-        self.vfx.paint_overlays(ctx, viewport);
+        // Paint global 60-144 FPS VFX layer (textured additive sprites, crystal shards, rune seals, spell bolts, flying cards, popups)
+        self.vfx
+            .paint_overlays_with_sprites(ctx, viewport, Some(&mut self.vfx_sprites));
 
         ctx.request_repaint();
     }
@@ -2054,7 +2292,7 @@ impl LuroCcgApp {
                         };
                         fg.rect_filled(rect, 11.0, egui::Color32::from_rgb(22, 24, 38));
                         fg.rect_stroke(rect, 11.0, egui::Stroke::new(3.2_f32, border));
-                        paint_foil_shimmer(&fg, rect, *rarity, time_s, 0.55);
+                        paint_foil_shimmer(&fg, rect, *rarity, time_s, egui::vec2(0.45, -0.25), true);
                         fg.text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
@@ -2117,7 +2355,7 @@ impl LuroCcgApp {
                     let border = rarity_color(*rarity);
                     fg.rect_filled(rect, 11.0, egui::Color32::from_rgb(22, 24, 38));
                     fg.rect_stroke(rect, 11.0, egui::Stroke::new(3.0_f32, border));
-                    paint_foil_shimmer(&fg, rect, *rarity, time_s, 0.5);
+                    paint_foil_shimmer(&fg, rect, *rarity, time_s, egui::vec2(0.4, -0.2), true);
                     fg.text(
                         rect.center(),
                         egui::Align2::CENTER_CENTER,
@@ -3271,6 +3509,18 @@ impl LuroCcgApp {
                     } else {
                         ui.painter().clone()
                     };
+                    let cursor_tilt = if hovered {
+                        resp.hover_pos()
+                            .map(|p| {
+                                egui::vec2(
+                                    ((p.x - rect.center().x) / (rect.width() * 0.5).max(1.0)).clamp(-1.0, 1.0),
+                                    ((p.y - rect.center().y) / (rect.height() * 0.5).max(1.0)).clamp(-1.0, 1.0),
+                                )
+                            })
+                            .unwrap_or(egui::Vec2::ZERO)
+                    } else {
+                        egui::Vec2::ZERO
+                    };
                     paint_living_hand_card(
                         &painter,
                         rect,
@@ -3281,6 +3531,7 @@ impl LuroCcgApp {
                         playable,
                         is_reaction_playable,
                         lifted,
+                        cursor_tilt,
                         time_s,
                     );
                     if is_selected_to_place {
@@ -3516,6 +3767,15 @@ impl LuroCcgApp {
                                     );
                                     let tex_id = self.art.card_texture(ctx, &def).id();
                                     let frame_tex = self.ui_sprites.card_frame(ctx, def.rarity);
+                                    let m_tilt = resp
+                                        .hover_pos()
+                                        .map(|p| {
+                                            egui::vec2(
+                                                ((p.x - rect.center().x) / (rect.width() * 0.5).max(1.0)).clamp(-1.0, 1.0),
+                                                ((p.y - rect.center().y) / (rect.height() * 0.5).max(1.0)).clamp(-1.0, 1.0),
+                                            )
+                                        })
+                                        .unwrap_or(egui::Vec2::ZERO);
                                     paint_living_hand_card(
                                         ui.painter(),
                                         rect,
@@ -3526,6 +3786,7 @@ impl LuroCcgApp {
                                         !marked,
                                         marked,
                                         resp.hovered(),
+                                        m_tilt,
                                         time_s,
                                     );
                                     if marked {
@@ -3917,7 +4178,6 @@ fn paint_ground_ring(
 }
 
 #[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
 fn paint_living_hand_card(
     p: &egui::Painter,
     rect: egui::Rect,
@@ -3928,20 +4188,27 @@ fn paint_living_hand_card(
     playable: bool,
     is_reaction_glow: bool,
     hovered: bool,
+    cursor_tilt: egui::Vec2,
     time_s: f64,
 ) {
-    // Deep floating shadow
+    let tilt = if hovered {
+        egui::vec2(cursor_tilt.x.clamp(-1.0, 1.0), cursor_tilt.y.clamp(-1.0, 1.0))
+    } else {
+        egui::Vec2::ZERO
+    };
+    // Dynamic Parallax 2.5D floating drop shadow opposite to cursor tilt!
+    let shadow_off = egui::vec2(-tilt.x * 9.0, if hovered { 14.0 - tilt.y * 5.0 } else { 7.0 });
     p.rect_filled(
-        rect.translate(egui::vec2(0.0, if hovered { 14.0 } else { 7.0 })),
+        rect.translate(shadow_off),
         11.0,
-        egui::Color32::from_rgba_unmultiplied(0, 0, 0, if hovered { 195 } else { 140 }),
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, if hovered { 205 } else { 140 }),
     );
 
     if playable {
         let glow_col = if is_reaction_glow {
-            egui::Color32::from_rgba_unmultiplied(192, 132, 252, if hovered { 155 } else { 90 })
+            egui::Color32::from_rgba_unmultiplied(192, 132, 252, if hovered { 165 } else { 90 })
         } else {
-            egui::Color32::from_rgba_unmultiplied(245, 200, 82, if hovered { 155 } else { 78 })
+            egui::Color32::from_rgba_unmultiplied(245, 200, 82, if hovered { 165 } else { 78 })
         };
         p.rect_stroke(
             rect.expand(if hovered { 4.5 } else { 2.5 }),
@@ -3957,7 +4224,7 @@ fn paint_living_hand_card(
     };
     p.rect_filled(rect, 10.0, bg);
 
-    // High-res Dark-Fantasy Portrait Artwork inside the frame window
+    // High-res Dark-Fantasy Portrait Artwork with true Parallax 2.5D UV depth inside the sculpted frame window!
     let art_r = egui::Rect::from_min_max(
         rect.min + egui::vec2(rect.width() * 0.055, rect.height() * 0.048),
         egui::pos2(rect.max.x - rect.width() * 0.055, rect.min.y + rect.height() * 0.545),
@@ -3967,12 +4234,17 @@ fn paint_living_hand_card(
     } else {
         egui::Color32::from_rgb(140, 144, 158)
     };
-    p.image(
-        art_tex,
-        art_r,
-        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-        tint,
+    let uv_margin = if hovered { 0.065 } else { 0.0 };
+    let uv_dx = -tilt.x * 0.055;
+    let uv_dy = -tilt.y * 0.055;
+    let art_uv = egui::Rect::from_min_max(
+        egui::pos2((uv_margin + uv_dx).clamp(0.0, 0.14), (uv_margin + uv_dy).clamp(0.0, 0.14)),
+        egui::pos2(
+            (1.0 - uv_margin + uv_dx).clamp(0.86, 1.0),
+            (1.0 - uv_margin + uv_dy).clamp(0.86, 1.0),
+        ),
     );
+    p.image(art_tex, art_r, art_uv, tint);
 
     // Sculpted PNG Card Frame Overlay by Rarity (Forged Iron / Sapphire / Amethyst / Legendary Gold Crown!)
     if let Some(fid) = frame_tex {
@@ -3993,11 +4265,31 @@ fn paint_living_hand_card(
         p.rect_stroke(rect, 10.0, egui::Stroke::new(if playable { 2.4_f32 } else { 1.3_f32 }, border));
     }
 
-    // Animated Foil Shimmer on Epic / Legendary cards
-    paint_foil_shimmer(p, rect, def.rarity, time_s, if hovered { 0.65 } else { 0.1 });
+    // Cursor-reactive Dual-Band Holographic Foil Shimmer (Rare on hover, Epic & Legendary always!)
+    paint_foil_shimmer(p, rect, def.rarity, time_s, tilt, hovered);
+
+    // Subtle directional specular edge gleam responding to cursor tilt
+    if hovered {
+        let edge_alpha = ((tilt.length() * 48.0).clamp(12.0, 56.0)) as u8;
+        let gleam = egui::Color32::from_rgba_unmultiplied(255, 248, 224, edge_alpha);
+        if tilt.x < 0.0 {
+            p.line_segment(
+                [rect.left_top() + egui::vec2(2.0, 10.0), rect.left_bottom() + egui::vec2(2.0, -10.0)],
+                egui::Stroke::new(2.0_f32, gleam),
+            );
+        } else {
+            p.line_segment(
+                [rect.right_top() + egui::vec2(-2.0, 10.0), rect.right_bottom() + egui::vec2(-2.0, -10.0)],
+                egui::Stroke::new(2.0_f32, gleam),
+            );
+        }
+    }
+
+    // Foreground parallax shift for protruding UI text & metallic orbs (closer to camera than artwork!)
+    let fg_shift = tilt * 2.6;
 
     // Outlined Epic Serif Nameplate Banner
-    let name_pos = egui::pos2(rect.center().x, art_r.max.y + 9.0);
+    let name_pos = egui::pos2(rect.center().x, art_r.max.y + 9.0) + fg_shift * 0.55;
     let name_txt = truncate_str(&pretty_card_name(&def.id), 14);
     let name_font = egui::FontId::proportional(if hovered { 12.8 } else { 10.8 });
     p.text(
@@ -4020,13 +4312,13 @@ fn paint_living_hand_card(
         let kw_vec: Vec<Keyword> = def.keywords.iter().copied().collect();
         paint_keyword_badges_row(
             p,
-            egui::pos2(rect.center().x, art_r.max.y + 27.0),
+            egui::pos2(rect.center().x, art_r.max.y + 27.0) + fg_shift * 0.45,
             if hovered { 8.0 } else { 7.0 },
             &kw_vec,
         );
     } else {
         p.text(
-            egui::pos2(rect.center().x, art_r.max.y + 28.0),
+            egui::pos2(rect.center().x, art_r.max.y + 28.0) + fg_shift * 0.45,
             egui::Align2::CENTER_CENTER,
             truncate_str(&short_card_summary(def), 17),
             egui::FontId::proportional(if hovered { 10.8 } else { 9.2 }),
@@ -4034,10 +4326,10 @@ fn paint_living_hand_card(
         );
     }
 
-    // Protruding Blue Energy Cost Gem (top-left)
+    // Protruding Blue Energy Cost Gem (top-left, forward parallax layer)
     paint_metallic_orb(
         p,
-        rect.min + egui::vec2(10.0, 10.0),
+        rect.min + egui::vec2(10.0, 10.0) + fg_shift,
         14.0,
         egui::Color32::from_rgb(32, 118, 245),
         egui::Color32::from_rgb(235, 192, 84),
@@ -4045,11 +4337,11 @@ fn paint_living_hand_card(
         14.0,
     );
 
-    // Creature ATK / HP Orbs
+    // Creature ATK / HP Orbs (forward parallax layer)
     if def.card_type == CardType::Creature {
         paint_metallic_orb(
             p,
-            egui::pos2(rect.min.x + 11.0, rect.max.y - 11.0),
+            egui::pos2(rect.min.x + 11.0, rect.max.y - 11.0) + fg_shift,
             13.5,
             egui::Color32::from_rgb(225, 132, 18),
             egui::Color32::from_rgb(235, 192, 84),
@@ -4058,7 +4350,7 @@ fn paint_living_hand_card(
         );
         paint_metallic_orb(
             p,
-            egui::pos2(rect.max.x - 11.0, rect.max.y - 11.0),
+            egui::pos2(rect.max.x - 11.0, rect.max.y - 11.0) + fg_shift,
             13.5,
             egui::Color32::from_rgb(195, 26, 34),
             egui::Color32::from_rgb(235, 192, 84),

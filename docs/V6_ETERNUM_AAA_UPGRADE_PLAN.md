@@ -85,10 +85,10 @@ Cada fase deja `cargo run --bin luro-ccg` 100% jugable, compilando con **0 warni
 - [x] Conectar **música adaptativa en 3 capas** (`start_adaptive_music_stems` + `tick_adaptive` en `AdaptiveAudioDirector`) escalando con el turno y la vida de los Soberanos (`CalmMenu` → `Opening` → `MidBattle` → `ClimaxLowHp`) + cola priorizada no superpuesta de cues de voz de Soberanos (`VoiceCueRequest`) con banner de subtítulos estilizado no intrusivo y soporte de override `.ogg`/`.wav` en `assets/audio/voices/`.
 
 ### Fase 6.3 — VFX Cinematográficos, Parallax Foil & Game Feel
-- [ ] Integrar **sprites de partículas aditivos** (`assets/vfx/`: chispas, humo, anillo rúnico, destello, fragmentos de cristal) en `CcgVfxEngine`.
-- [ ] Implementar **Hit-Stop (40–60 ms)**, destellos dinámicos de `PointLight` 3D en impactos y **cámara dinámica** con *push-in* suave en Legendarias y golpes letales.
-- [ ] Añadir **Parallax 2.5D + Foil holográfico reactivo al cursor** en las cartas de la mano.
-- [ ] Implementar ruptura en fragmentos de *Shield*, sellos rúnicos giratorios 3D al invocar y VFX diferenciados por arquetipo/habilidad.
+- [x] Integrar **sprites de partículas aditivos** (`VfxSpriteAtlas` + `ensure_vfx_sprite_assets` generando PNGs no destructivos en `assets/vfx/`: `vfx_spark.png`, `vfx_smoke.png`, `vfx_rune_ring.png`, `vfx_flash.png`, `vfx_shard.png`) renderizados con quads rotados en `CcgVfxEngine::paint_overlays_with_sprites`.
+- [x] Implementar **Hit-Stop (42–60 ms)** en golpes fuertes, rupturas de escudo, muertes e invocaciones Legendarias, **destellos dinámicos de `PointLight` 3D** efímeros (`TempImpactLight3D`) en impactos y **cámara dinámica 3D** con *push-in* suave y zoom de FOV (`44° → 37.5°`) en Legendarias y golpes letales.
+- [x] Añadir **Parallax 2.5D** (profundidad UV del retrato + desplazamiento de sombra y orbes frontales) **+ Foil holográfico dual reactivo al cursor** (`paint_foil_shimmer`) en las cartas de la mano y Mulligan.
+- [x] Implementar **ruptura de *Shield* en 22 fragmentos de cristal giratorios** (`spawn_shield_shatter`), **sellos rúnicos 3D giratorios** (`pbr://vfx_rune_ring`) bajo cada bestia invocada y VFX diferenciados por arquetipo/habilidad (`seraph`/radiant, `reaper`/shadow, `behemoth`/heavy, `poison`, `death`).
 
 ### Fase 6.4 — Bestias 3D Articuladas + Pipeline `.glb` con GPU Skinning
 - [ ] Actualizar las 5 familias de bestias 3D (`seraph`, `paladin`, `reaper`, `behemoth`, `stalker`) a **mallas multi-parte articuladas** con detalles emisivos (ojos, armas, alas, auras) y animaciones independientes (`Idle`, `Summon`, `Windup`, `Strike`, `Hit`, `Death`).
