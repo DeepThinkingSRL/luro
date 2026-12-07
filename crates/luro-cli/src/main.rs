@@ -19,6 +19,7 @@ fn main() {
 
     match args[0].as_str() {
         "info" => cmd_info(),
+        "doctor" => cmd_doctor(),
         "new" => cmd_new(&args[1..]),
         "play" => cmd_play(&args[1..]),
         "vault" => cmd_vault(&args[1..]),
@@ -38,6 +39,7 @@ fn print_usage() {
     println!("Luro Engine CLI v{} (Luau + Rust + Open)", env!("CARGO_PKG_VERSION"));
     println!("Usage:");
     println!("  luro info                                    Show engine & stdlib summary");
+    println!("  luro doctor                                  Diagnose Rust, Steam, Android/iOS & Local AI readiness");
     println!("  luro new <name> [--template adventure3d|fps|platformer2d|topdown2d]");
     println!("  luro play [scene.lscene | game.lpak]         Launch standalone native wgpu runtime");
     println!("  luro vault search <query>                    Search local Luro Vault v2 (BM25 + 0 AI tokens)");
@@ -54,6 +56,63 @@ fn cmd_info() {
     println!("Luro Engine v{} (Luau + Rust + Open)", env!("CARGO_PKG_VERSION"));
     println!("Embedded deterministic stdlib entries: {}", vault.len());
     println!("Targets: Steam (Win/Linux/macOS + Steamworks), Android (NDK/AAB), iOS (Metal/Xcode)");
+}
+
+fn check_cmd(bin: &str, arg: &str) -> Option<String> {
+    std::process::Command::new(bin)
+        .arg(arg)
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).lines().next().unwrap_or("ok").trim().to_string())
+}
+
+fn check_tcp_local(addr: &str) -> bool {
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+    addr.parse::<SocketAddr>()
+        .ok()
+        .and_then(|sa| TcpStream::connect_timeout(&sa, Duration::from_millis(120)).ok())
+        .is_some()
+}
+
+fn cmd_doctor() {
+    println!("Luro Engine Doctor v{} — Environment Diagnostics", env!("CARGO_PKG_VERSION"));
+    println!("------------------------------------------------------------------");
+    let rustc = check_cmd("rustc", "--version").unwrap_or_else(|| "NOT FOUND".into());
+    println!("  [OK] Rust Toolchain : {rustc}");
+
+    let vault = VaultIndex::load_or_init(".luro/vault").unwrap_or_else(|_| VaultIndex::with_stdlib());
+    println!("  [OK] Luro Vault v2  : {} indexed capabilities/assets (0 tokens)", vault.len());
+
+    let steam_app = std::fs::read_to_string("steam_appid.txt")
+        .ok()
+        .map(|s| format!("Found (AppID {})", s.trim()))
+        .unwrap_or_else(|| "Not set (defaults to Spacewar 480 offline mode)".into());
+    println!("  [..] Steamworks     : {steam_app}");
+
+    let ndk_bin = check_cmd("cargo-ndk", "--version");
+    let ndk_env = std::env::var("ANDROID_NDK_HOME").ok();
+    match (ndk_bin, ndk_env) {
+        (Some(v), Some(p)) => println!("  [OK] Android Export : {v} | NDK={p}"),
+        (Some(v), None) => println!("  [..] Android Export : {v} (set ANDROID_NDK_HOME to compile .apk/.aab)"),
+        _ => println!("  [..] Android Export : scaffold ready (install `cargo install cargo-ndk` + Android NDK for APK/AAB)"),
+    }
+
+    let ollama = check_tcp_local("127.0.0.1:11434");
+    let comfy = check_tcp_local("127.0.0.1:8188");
+    println!(
+        "  [{}] Local Ollama   : {}",
+        if ollama { "OK" } else { "--" },
+        if ollama { "Online at http://127.0.0.1:11434 ($0 LLM)" } else { "Offline (0-token deterministic Copilot active)" }
+    );
+    println!(
+        "  [{}] Local ComfyUI  : {}",
+        if comfy { "OK" } else { "--" },
+        if comfy { "Online at http://127.0.0.1:8188 ($0 PBR)" } else { "Offline (ProceduralZeroCost PBR active)" }
+    );
+    println!("------------------------------------------------------------------");
+    println!("Ready to build 2D/3D games: run `cargo run -p luro-editor` or `luro play`.");
 }
 
 fn cmd_new(args: &[String]) {

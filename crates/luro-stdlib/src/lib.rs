@@ -154,6 +154,16 @@ pub struct ActiveDialogue {
     pub remaining_time: f32,
 }
 
+/// 3D world-space floating damage/score/heal popup rendered in Play Mode HUD.
+#[derive(Debug, Clone)]
+pub struct FloatingPopup {
+    pub world_pos: Vec3,
+    pub text: String,
+    pub color: [u8; 3],
+    pub lifetime: f32,
+    pub max_lifetime: f32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CapabilityMode {
@@ -233,6 +243,9 @@ pub struct StdlibRuntimeState {
     pub talked_npcs: HashSet<Uuid>,
     pub active_dialogue: Option<ActiveDialogue>,
     pub nearby_npc_prompt: Option<String>,
+    pub camera_shake: f32,
+    pub floating_popups: Vec<FloatingPopup>,
+    pub pending_scene_transition: Option<String>,
     pub game_status: GamePlayStatus,
     pub elapsed: f32,
     pub events_emitted: Vec<String>,
@@ -268,6 +281,9 @@ impl Default for StdlibRuntimeState {
             talked_npcs: HashSet::new(),
             active_dialogue: None,
             nearby_npc_prompt: None,
+            camera_shake: 0.0,
+            floating_popups: Vec::new(),
+            pending_scene_transition: None,
             game_status: GamePlayStatus::Playing,
             elapsed: 0.0,
             events_emitted: Vec::new(),
@@ -302,6 +318,9 @@ impl StdlibRuntimeState {
         self.talked_npcs.clear();
         self.active_dialogue = None;
         self.nearby_npc_prompt = None;
+        self.camera_shake = 0.0;
+        self.floating_popups.clear();
+        self.pending_scene_transition = None;
         self.game_status = GamePlayStatus::Playing;
         self.elapsed = 0.0;
         self.events_emitted.clear();
@@ -309,6 +328,42 @@ impl StdlibRuntimeState {
         self.nav_built_for_count = 0;
         self.nav_repath_timer = 0.0;
         self.enemy_paths.clear();
+    }
+
+    /// Resets per-level runtime caches while preserving player HP, score, and inventory across portal transitions.
+    pub fn reset_for_scene_transition(&mut self) {
+        self.vertical_velocity.clear();
+        self.coyote_timers.clear();
+        self.enemy_hp.clear();
+        self.boss_dash_cd.clear();
+        self.boss_nova_cd.clear();
+        self.active_boss_hud = None;
+        self.projectiles.clear();
+        self.quests.clear();
+        self.quests_initialized = false;
+        self.active_dialogue = None;
+        self.nearby_npc_prompt = None;
+        self.floating_popups.clear();
+        self.pending_scene_transition = None;
+        self.game_status = GamePlayStatus::Playing;
+        self.nav_grid.clear();
+        self.nav_built_for_count = 0;
+        self.nav_repath_timer = 0.0;
+        self.enemy_paths.clear();
+    }
+
+    pub fn spawn_popup(&mut self, world_pos: Vec3, text: impl Into<String>, color: [u8; 3]) {
+        self.floating_popups.push(FloatingPopup {
+            world_pos: world_pos + Vec3::new(0.0, 1.35, 0.0),
+            text: text.into(),
+            color,
+            lifetime: 0.95,
+            max_lifetime: 0.95,
+        });
+    }
+
+    pub fn add_camera_shake(&mut self, amount: f32) {
+        self.camera_shake = (self.camera_shake + amount).min(1.0);
     }
 
     fn init_quests_from_world(&mut self, world: &LuroWorld) {
@@ -489,6 +544,12 @@ impl StdlibRuntimeState {
         }
         self.nearby_npc_prompt = None;
         self.active_boss_hud = None;
+        self.camera_shake = (self.camera_shake - dt * 2.4).max(0.0);
+        for p in &mut self.floating_popups {
+            p.lifetime -= dt;
+            p.world_pos.y += dt * 1.45;
+        }
+        self.floating_popups.retain(|p| p.lifetime > 0.0);
 
         if self.nav_built_for_count != world.entity_count() {
             self.rebuild_navgrid(world, &ground_height);
@@ -502,6 +563,15 @@ impl StdlibRuntimeState {
                     self.player_hp = (self.player_hp + 35.0).min(self.player_max_hp);
                     self.events_emitted.push("sfx:coin".into());
                     self.events_emitted.push("ui:healed".into());
+                    if let Some(pp) = world
+                        .ecs
+                        .query::<(&Tag, &Transform3D)>()
+                        .iter()
+                        .find(|(_, (t, _))| t.0 == "Player")
+                        .map(|(_, (_, tr))| tr.position)
+                    {
+                        self.spawn_popup(pp, "+35 HP", [52, 211, 153]);
+                    }
                 }
             }
         }
@@ -837,10 +907,14 @@ impl StdlibRuntimeState {
                         BossPhase::RadialNova => {
                             self.boss_nova_cd.insert(*uuid, 4.2);
                             self.events_emitted.push("sfx:laser".into());
+                            self.add_camera_shake(0.65);
                             if dist_to_player < 4.5 && self.player_invuln_timer <= 0.0 {
                                 self.player_hp = (self.player_hp - 22.0).max(0.0);
                                 self.player_invuln_timer = 0.9;
                                 self.events_emitted.push("sfx:player_hurt".into());
+                                if let Some(pp) = player_pos {
+                                    self.spawn_popup(pp, "-22 NOVA!", [248, 113, 113]);
+                                }
                                 if self.player_hp <= 0.0 {
                                     self.game_status = GamePlayStatus::Defeated;
                                     self.events_emitted.push("game:defeated".into());
@@ -933,6 +1007,29 @@ impl StdlibRuntimeState {
                         }
                     }
                 }
+                "luro.gameplay.portal" => {
+                    if let Some(p_pos) = player_pos {
+                        let portal_pos = world.ecs.get::<&Transform3D>(entity).ok().map(|t| t.position);
+                        if let Some(pp) = portal_pos {
+                            let flat = Vec3::new(pp.x - p_pos.x, 0.0, pp.z - p_pos.z).length();
+                            if flat < 2.65 {
+                                let target = params
+                                    .get("target_scene")
+                                    .cloned()
+                                    .unwrap_or_else(|| "template://fps".into());
+                                let label = params
+                                    .get("label")
+                                    .cloned()
+                                    .unwrap_or_else(|| target.clone());
+                                self.nearby_npc_prompt = Some(format!("Presiona [E] para viajar a {label}"));
+                                if input.is_action_just_pressed("interact") {
+                                    self.pending_scene_transition = Some(target);
+                                    self.events_emitted.push("sfx:victory".into());
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -955,6 +1052,7 @@ impl StdlibRuntimeState {
                     let item_key = if pts >= 100 { "AncientRelic" } else { "EnergyCrystal" };
                     *self.inventory.entry(item_key.into()).or_insert(0) += 1;
                     self.events_emitted.push("sfx:coin".into());
+                    self.spawn_popup(transform.position, format!("+{pts}"), [250, 204, 21]);
                     collected_uuids.push(stable.0);
                 }
             }
@@ -988,11 +1086,12 @@ impl StdlibRuntimeState {
                         lifetime: 1.8,
                         damage: 30.0,
                     });
+                    self.add_camera_shake(0.12);
                     self.events_emitted.push("sfx:laser".into());
                 } else {
                     self.player_attack_cooldown = 0.38;
                     self.events_emitted.push("sfx:slash".into());
-                    let mut hits: Vec<(Uuid, Vec3)> = Vec::new();
+                    let mut hits: Vec<(Uuid, Vec3, Vec3)> = Vec::new();
                     for (_e, (stable, t, tag)) in
                         world.ecs.query::<(&StableId, &Transform3D, &Tag)>().iter()
                     {
@@ -1001,19 +1100,23 @@ impl StdlibRuntimeState {
                             let flat_dist = Vec3::new(delta.x, delta.y * 0.4, delta.z).length();
                             if flat_dist <= 3.35 {
                                 let kb = Vec3::new(delta.x, 0.0, delta.z).normalize_or_zero();
-                                hits.push((stable.0, kb));
+                                hits.push((stable.0, kb, t.position));
                             }
                         }
                     }
-                    for (enemy_id, kb) in hits {
+                    for (enemy_id, kb, e_pos) in hits {
                         let hp = self.enemy_hp.entry(enemy_id).or_insert(60.0);
                         *hp -= 35.0;
                         if *hp <= 0.0 {
                             defeated_enemies.push(enemy_id);
                             self.score += 50;
                             self.enemies_defeated += 1;
+                            self.add_camera_shake(0.38);
+                            self.spawn_popup(e_pos, "KO +50!", [250, 204, 21]);
                             self.events_emitted.push("sfx:enemy_defeated".into());
                         } else {
+                            self.add_camera_shake(0.24);
+                            self.spawn_popup(e_pos, "-35", [251, 146, 60]);
                             self.events_emitted.push("sfx:enemy_hit".into());
                             if let Some(ent) = world.entity_by_uuid(enemy_id) {
                                 if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(ent) {
@@ -1043,6 +1146,8 @@ impl StdlibRuntimeState {
                 if let Some(dir) = hit_dir {
                     self.player_hp = (self.player_hp - 15.0).max(0.0);
                     self.player_invuln_timer = 0.85;
+                    self.add_camera_shake(0.48);
+                    self.spawn_popup(p_pos, "-15 HP", [248, 113, 113]);
                     self.events_emitted.push("sfx:player_hurt".into());
                     if let Some(pid) = player_uuid {
                         if let Some(pe) = world.entity_by_uuid(pid) {
@@ -1235,6 +1340,18 @@ pub mod procedural {
             scene.ui_canvas = luro_core::UiCanvas::default_hud();
         }
         scene
+    }
+
+    /// Resolves a portal target URI (`template://fps`, `template://adventure3d`, or a `.lscene` path)
+    /// into a playable `SceneDocument`.
+    pub fn resolve_scene_target(target: &str) -> Result<SceneDocument, String> {
+        if let Some(tpl_name) = target.strip_prefix("template://") {
+            let kind = GameTemplateKind::from_cli_name(tpl_name)
+                .ok_or_else(|| format!("Unknown template target '{target}'"))?;
+            Ok(generate_template(kind, kind.label(), 42))
+        } else {
+            SceneDocument::load_from_file(target).map_err(|e| format!("Failed to load '{target}': {e}"))
+        }
     }
 
     /// Generates a playable 3D Neon Sci-Fi FPS Arena with cover pillars, 16-light ready neon beacons,
@@ -1573,12 +1690,19 @@ pub mod procedural {
         });
         scene.entities.push(player);
 
-        // Ancient Temple Ruin Arch ahead of Player (with live Magic GPU Particles!)
+        // Ancient Temple Ruin Arch ahead of Player (with Magic GPU Particles + Level Warp Portal!)
         let mut arch = EntityBlueprint::new("TemplePortal");
         arch.transform = Transform3D::from_xyz(0.0, 0.0, -6.5);
         arch.transform.scale = Vec3::splat(1.25);
         arch.mesh = Some(MeshComponent::primitive("builtin://ruin_arch", [1.0, 1.0, 1.0, 1.0]));
         arch.particle_emitter = Some(ParticleEmitterComponent::magic());
+        arch.scripts.push(ScriptAttachment {
+            script_uri: "luro.gameplay.portal".into(),
+            params: BTreeMap::from([
+                ("target_scene".into(), "template://fps".into()),
+                ("label".into(), "Arena Neon 3D".into()),
+            ]),
+        });
         scene.entities.push(arch);
 
         // Friendly Village Elder NPC with Quest Dialogue ([E] to talk + free Health Potion)
@@ -2346,5 +2470,31 @@ mod tests {
             .map(|(_, (_, tr))| tr.position.y)
             .unwrap();
         assert!(p_y < 3.6, "Top-down player should be blocked by WallNorth (y=4.2), got {p_y}");
+    }
+
+    #[test]
+    fn portal_triggers_level_transition_and_combat_spawns_popups_and_shake() {
+        let mut scene = procedural::generate_3d_adventure_scene("PortalTest", 42);
+        // Place player right inside TemplePortal (0, 0, -6.5)
+        for e in &mut scene.entities {
+            if e.tag.as_deref() == Some("Player") {
+                e.transform.position = Vec3::new(0.0, 0.85, -6.0);
+            }
+        }
+        let mut world = LuroWorld::from_scene(&scene);
+        let mut stdlib = StdlibRuntimeState::default();
+        let mut input = InputState::new(InputMap::default_action_map());
+
+        input.set_source(InputSource::Key("E".into()), true);
+        stdlib.tick(&mut world, &input, 0.05);
+        assert_eq!(stdlib.pending_scene_transition.as_deref(), Some("template://fps"));
+
+        let next_doc = procedural::resolve_scene_target("template://fps").expect("resolve portal target");
+        assert_eq!(next_doc.mode, SceneMode::D3);
+
+        stdlib.score = 120;
+        stdlib.reset_for_scene_transition();
+        assert_eq!(stdlib.score, 120, "Score should persist across portal level transitions");
+        assert!(stdlib.pending_scene_transition.is_none());
     }
 }

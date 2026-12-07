@@ -240,22 +240,52 @@ impl LuroRuntime {
             )));
         }
 
-        // Smooth 3rd-person / 2D follow camera
+        // Handle multi-level Portal transitions seamlessly (preserving player HP/Score/Inventory)
+        if let Some(target_uri) = self.stdlib.pending_scene_transition.take() {
+            if let Ok(next_doc) = luro_stdlib::procedural::resolve_scene_target(&target_uri) {
+                self.world = LuroWorld::from_scene(&next_doc);
+                self.physics.reset(next_doc.mode);
+                if next_doc.mode == SceneMode::D3 {
+                    self.physics.sync_terrain_heightfield(
+                        self.terrain.grid_size,
+                        self.terrain.world_size,
+                        &self.terrain.heights,
+                    );
+                }
+                self.camera = match next_doc.mode {
+                    SceneMode::D2 => ViewportCamera::default_2d(),
+                    SceneMode::D3 => ViewportCamera::default(),
+                };
+                self.stdlib.reset_for_scene_transition();
+                self.scripts.reset_runtime_state();
+                self.steam
+                    .set_rich_presence("status", &format!("Playing {}", self.world.scene_name));
+            }
+        }
+
+        // Smooth 3rd-person / 2D follow camera + Trauma Screen Shake
         let dt_f = (dt as f32).clamp(0.0, 0.05);
+        let shake_amp = self.stdlib.camera_shake * self.stdlib.camera_shake * 0.42;
+        let shake_vec = if shake_amp > 0.002 {
+            let t = self.stdlib.elapsed * 42.0;
+            Vec3::new((t * 1.3).sin() * shake_amp, (t * 1.7).cos() * shake_amp * 0.7, 0.0)
+        } else {
+            Vec3::ZERO
+        };
         for (_e, (tag, t)) in self.world.ecs.query::<(&Tag, &Transform3D)>().iter() {
             if tag.0 == "Player" {
                 match self.world.mode {
                     SceneMode::D3 => {
-                        let desired_target = t.position + Vec3::new(0.0, 1.0, 0.0);
-                        let desired_pos = t.position + Vec3::new(0.0, 5.4, 9.6);
+                        let desired_target = t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec;
+                        let desired_pos = t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec;
                         let smooth = 1.0 - (-dt_f * 8.5).exp();
                         self.camera.target = self.camera.target.lerp(desired_target, smooth);
                         self.camera.position = self.camera.position.lerp(desired_pos, smooth);
                     }
                     SceneMode::D2 => {
                         let smooth = 1.0 - (-dt_f * 9.0).exp();
-                        self.camera.target.x += (t.position.x - self.camera.target.x) * smooth;
-                        self.camera.target.y += (t.position.y - self.camera.target.y) * smooth;
+                        self.camera.target.x += (t.position.x + shake_vec.x - self.camera.target.x) * smooth;
+                        self.camera.target.y += (t.position.y + shake_vec.y - self.camera.target.y) * smooth;
                     }
                 }
                 break;

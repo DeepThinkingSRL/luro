@@ -302,6 +302,53 @@ impl BehaviorGraph {
         next_id
     }
 
+    /// Connects two distinct nodes without duplicates or self-loops.
+    pub fn connect(&mut self, from_node: u32, to_node: u32) -> bool {
+        if from_node == to_node {
+            return false;
+        }
+        let has_from = self.nodes.iter().any(|n| n.id == from_node);
+        let has_to = self.nodes.iter().any(|n| n.id == to_node && !n.kind.is_event());
+        if !has_from || !has_to {
+            return false;
+        }
+        if self
+            .edges
+            .iter()
+            .any(|e| e.from_node == from_node && e.to_node == to_node)
+        {
+            return false;
+        }
+        self.edges.push(BehaviorEdge { from_node, to_node });
+        true
+    }
+
+    pub fn disconnect(&mut self, from_node: u32, to_node: u32) {
+        self.edges
+            .retain(|e| !(e.from_node == from_node && e.to_node == to_node));
+    }
+
+    pub fn remove_node(&mut self, node_id: u32) {
+        self.nodes.retain(|n| n.id != node_id);
+        self.edges
+            .retain(|e| e.from_node != node_id && e.to_node != node_id);
+    }
+
+    pub fn save_to_file(&self, path: impl AsRef<std::path::Path>) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(self).map_err(|e| format!("Serialize error: {e}"))?;
+        if let Some(parent) = path.as_ref().parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        std::fs::write(path, json).map_err(|e| format!("I/O error: {e}"))
+    }
+
+    pub fn load_from_file(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("I/O error: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("Parse error: {e}"))
+    }
+
     /// Deterministically compiles this visual Blueprint graph into validated `--!strict` Luau
     /// compatible with `ScriptHost` (zero external Lua libraries, 0 AI tokens).
     pub fn compile_to_luau(&self) -> String {
@@ -489,5 +536,24 @@ mod tests {
                 luau
             );
         }
+    }
+
+    #[test]
+    fn blueprint_connect_disconnect_remove_and_file_roundtrip_work() {
+        let mut g = BehaviorGraph::preset_orbital_patrol();
+        let added = g.add_node_chained(BehaviorNodeKind::PlaySfx { preset: "coin".into() });
+        assert!(g.connect(1, added));
+        assert!(!g.connect(1, added)); // duplicate rejected
+        assert!(!g.connect(added, added)); // self-loop rejected
+
+        let tmp = std::env::temp_dir().join(format!("luro_bp_test_{}.lblueprint", std::process::id()));
+        g.save_to_file(&tmp).expect("save .lblueprint");
+        let loaded = BehaviorGraph::load_from_file(&tmp).expect("load .lblueprint");
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(loaded, g);
+
+        g.remove_node(added);
+        assert!(!g.nodes.iter().any(|n| n.id == added));
+        assert!(!g.edges.iter().any(|e| e.to_node == added || e.from_node == added));
     }
 }

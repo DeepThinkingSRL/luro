@@ -278,6 +278,9 @@ struct LuroEditorApp {
     behavior_graph: BehaviorGraph,
     behavior_luau_preview: String,
     behavior_status: String,
+    behavior_selected_node: Option<u32>,
+    behavior_link_source: Option<u32>,
+    behavior_file_path: String,
 
     // Multimodal PBR & 3D Generator
     mm_config: MultimodalConfig,
@@ -625,6 +628,9 @@ impl LuroEditorApp {
             behavior_graph,
             behavior_luau_preview,
             behavior_status,
+            behavior_selected_node: Some(2),
+            behavior_link_source: None,
+            behavior_file_path: "assets/blueprints/patrol.lblueprint".into(),
             mm_config: MultimodalConfig::default(),
             mm_pbr_prompt: "piedra volcanica con grietas de lava".into(),
             mm_model_prompt: "torre oscura de cristal".into(),
@@ -879,20 +885,62 @@ impl LuroEditorApp {
         }
         self.world.propagate_transforms();
 
+        // Multi-level Portal transitions in Play Mode (preserving HP, Score & Inventory!)
+        if let Some(target_uri) = self.stdlib.pending_scene_transition.take() {
+            match procedural::resolve_scene_target(&target_uri) {
+                Ok(next_doc) => {
+                    let next_name = next_doc.name.clone();
+                    self.world = LuroWorld::from_scene(&next_doc);
+                    self.physics.reset(next_doc.mode);
+                    if next_doc.mode == SceneMode::D3 {
+                        self.physics.sync_terrain_heightfield(
+                            self.terrain.grid_size,
+                            self.terrain.world_size,
+                            &self.terrain.heights,
+                        );
+                    }
+                    self.stdlib.reset_for_scene_transition();
+                    self.scripts.reset_runtime_state();
+                    let mood = if next_name.to_lowercase().contains("neon")
+                        || next_name.to_lowercase().contains("arena")
+                    {
+                        AmbientMusicMood::NeonArena
+                    } else if next_doc.mode == SceneMode::D2 {
+                        AmbientMusicMood::Dungeon
+                    } else {
+                        AmbientMusicMood::Adventure
+                    };
+                    self.audio.start_ambient_music(mood);
+                    self.toast(format!("Portal activado -> {next_name}"));
+                }
+                Err(err) => {
+                    self.log(format!("[Portal Error] {err}"));
+                }
+            }
+        }
+
+        let shake_amp = self.stdlib.camera_shake * self.stdlib.camera_shake * 0.42;
+        let shake_vec = if shake_amp > 0.002 {
+            let t = self.stdlib.elapsed * 42.0;
+            Vec3::new((t * 1.3).sin() * shake_amp, (t * 1.7).cos() * shake_amp * 0.7, 0.0)
+        } else {
+            Vec3::ZERO
+        };
+
         for (_e, (tag, t)) in self.world.ecs.query::<(&Tag, &Transform3D)>().iter() {
             if tag.0 == "Player" {
                 match self.world.mode {
                     SceneMode::D3 => {
-                        let desired_target = t.position + Vec3::new(0.0, 1.0, 0.0);
-                        let desired_pos = t.position + Vec3::new(0.0, 5.4, 9.6);
+                        let desired_target = t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec;
+                        let desired_pos = t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec;
                         let smooth = 1.0 - (-dt * 8.5).exp();
                         self.camera.target = self.camera.target.lerp(desired_target, smooth);
                         self.camera.position = self.camera.position.lerp(desired_pos, smooth);
                     }
                     SceneMode::D2 => {
                         let smooth = 1.0 - (-dt * 9.0).exp();
-                        self.camera.target.x += (t.position.x - self.camera.target.x) * smooth;
-                        self.camera.target.y += (t.position.y - self.camera.target.y) * smooth;
+                        self.camera.target.x += (t.position.x + shake_vec.x - self.camera.target.x) * smooth;
+                        self.camera.target.y += (t.position.y + shake_vec.y - self.camera.target.y) * smooth;
                     }
                 }
                 break;
@@ -3202,6 +3250,31 @@ impl LuroEditorApp {
                     );
                 }
 
+                // Floating 3D-Projected Damage / Score / Heal Popups ("Game Feel Juice")
+                for pop in &self.stdlib.floating_popups {
+                    if let Some((nx, ny)) = self.camera.world_to_screen_norm(pop.world_pos, self.world.mode) {
+                        if (0.0..=1.0).contains(&nx) && (0.0..=1.0).contains(&ny) {
+                            let sx = rect.min.x + nx * rect.width();
+                            let sy = rect.min.y + ny * rect.height();
+                            let alpha = ((pop.lifetime / pop.max_lifetime.max(0.01)).clamp(0.0, 1.0) * 255.0) as u8;
+                            ui.painter().text(
+                                egui::pos2(sx + 1.0, sy + 1.0),
+                                egui::Align2::CENTER_CENTER,
+                                &pop.text,
+                                egui::FontId::proportional(15.0),
+                                egui::Color32::from_rgba_unmultiplied(0, 0, 0, alpha),
+                            );
+                            ui.painter().text(
+                                egui::pos2(sx, sy),
+                                egui::Align2::CENTER_CENTER,
+                                &pop.text,
+                                egui::FontId::proportional(15.0),
+                                egui::Color32::from_rgba_unmultiplied(pop.color[0], pop.color[1], pop.color[2], alpha),
+                            );
+                        }
+                    }
+                }
+
                 // Boss Health Bar (top-center when fighting a Behavior Tree Boss Guardian)
                 if let Some((boss_name, b_hp, b_max, phase)) = &self.stdlib.active_boss_hud {
                     let bw = 340.0_f32.min(rect.width() * 0.52);
@@ -4513,6 +4586,10 @@ impl LuroEditorApp {
                         add_action = Some(14);
                         ui.close_menu();
                     }
+                    if ui.button("Script: Portal de Nivel [E]").clicked() {
+                        add_action = Some(15);
+                        ui.close_menu();
+                    }
                     if ui.button("Script: Coleccionable (+25 pts)").clicked() {
                         add_action = Some(12);
                         ui.close_menu();
@@ -4587,6 +4664,9 @@ impl LuroEditorApp {
                     14 => {
                         let _ = self.world.ecs.insert_one(entity, Tag("Npc".into()));
                         self.attach_script_to_selected("luro.npc.dialogue");
+                    }
+                    15 => {
+                        self.attach_script_to_selected("luro.gameplay.portal");
                     }
                     20 => {
                         let _ = self.world.ecs.insert_one(entity, Tag("Player".into()));
@@ -4713,6 +4793,27 @@ impl LuroEditorApp {
                     }
                 }
             }
+            ui.separator();
+            if ui.small_button("Guardar .lblueprint").clicked() {
+                match self.behavior_graph.save_to_file(&self.behavior_file_path) {
+                    Ok(()) => {
+                        self.behavior_status = format!("Guardado en {}", self.behavior_file_path);
+                        self.toast(format!("Blueprint guardado: {}", self.behavior_file_path));
+                    }
+                    Err(e) => self.behavior_status = format!("Error guardando: {e}"),
+                }
+            }
+            if ui.small_button("Cargar").clicked() {
+                match BehaviorGraph::load_from_file(&self.behavior_file_path) {
+                    Ok(loaded) => {
+                        self.behavior_graph = loaded;
+                        self.behavior_luau_preview = self.behavior_graph.compile_to_luau();
+                        self.behavior_status = format!("Cargado {}", self.behavior_file_path);
+                    }
+                    Err(e) => self.behavior_status = format!("Error cargando: {e}"),
+                }
+            }
+            ui.add(egui::TextEdit::singleline(&mut self.behavior_file_path).desired_width(170.0));
         });
 
         ui.horizontal(|ui| {
@@ -4721,13 +4822,25 @@ impl LuroEditorApp {
                     .size(11.0)
                     .color(egui::Color32::from_rgb(52, 211, 153)),
             );
+            if let Some(src) = self.behavior_link_source {
+                ui.label(
+                    egui::RichText::new(format!("· Conectando desde nodo #{src} (haz clic en otro nodo para unir)"))
+                        .size(11.0)
+                        .color(egui::Color32::from_rgb(250, 204, 21)),
+                );
+                if ui.small_button("Cancelar").clicked() {
+                    self.behavior_link_source = None;
+                }
+            }
         });
         ui.separator();
 
         let avail = ui.available_size();
+        let mut graph_mutated = false;
+        let mut pending_connect: Option<(u32, u32)> = None;
         ui.horizontal(|ui| {
             // Left: Draggable Blueprint Node Canvas with Bezier Execution Wires
-            let canvas_size = egui::vec2((avail.x * 0.62).max(260.0), (avail.y - 6.0).max(180.0));
+            let canvas_size = egui::vec2((avail.x * 0.56).max(260.0), (avail.y - 6.0).max(180.0));
             let (rect, _resp) = ui.allocate_exact_size(canvas_size, egui::Sense::hover());
             let painter = ui.painter_at(rect);
             painter.rect_filled(rect, 6.0, egui::Color32::from_rgb(13, 17, 26));
@@ -4786,28 +4899,42 @@ impl LuroEditorApp {
                 }
             }
 
-            // Draw draggable nodes
+            // Draw draggable + selectable nodes
             for node in &mut self.behavior_graph.nodes {
                 let nrect = egui::Rect::from_min_size(
                     rect.min + egui::vec2(node.pos[0], node.pos[1]),
                     egui::vec2(node_w, node_h),
                 );
-                let nresp = ui.interact(nrect, ui.id().with(("bp_node", node.id)), egui::Sense::drag());
+                let nresp = ui.interact(nrect, ui.id().with(("bp_node", node.id)), egui::Sense::click_and_drag());
+                if nresp.clicked() {
+                    if let Some(src) = self.behavior_link_source.take() {
+                        pending_connect = Some((src, node.id));
+                    } else {
+                        self.behavior_selected_node = Some(node.id);
+                    }
+                }
                 if nresp.dragged() {
+                    self.behavior_selected_node = Some(node.id);
                     let d = nresp.drag_delta();
                     node.pos[0] = (node.pos[0] + d.x).clamp(6.0, (canvas_size.x - node_w - 6.0).max(8.0));
                     node.pos[1] = (node.pos[1] + d.y).clamp(6.0, (canvas_size.y - node_h - 6.0).max(8.0));
                 }
+                let is_sel = self.behavior_selected_node == Some(node.id);
                 let [hr, hg, hb] = node.kind.category_color();
                 painter.rect_filled(nrect, 6.0, egui::Color32::from_rgb(24, 31, 46));
                 let header = egui::Rect::from_min_size(nrect.min, egui::vec2(node_w, 22.0));
                 painter.rect_filled(header, 6.0, egui::Color32::from_rgb(hr, hg, hb));
-                painter.rect_stroke(nrect, 6.0, egui::Stroke::new(1.2_f32, egui::Color32::from_rgb(71, 85, 105)));
+                let border_col = if is_sel {
+                    egui::Color32::from_rgb(250, 204, 21)
+                } else {
+                    egui::Color32::from_rgb(71, 85, 105)
+                };
+                painter.rect_stroke(nrect, 6.0, egui::Stroke::new(if is_sel { 2.0_f32 } else { 1.2_f32 }, border_col));
                 painter.text(
                     header.min + egui::vec2(8.0, 11.0),
                     egui::Align2::LEFT_CENTER,
-                    node.kind.title(),
-                    egui::FontId::proportional(10.5),
+                    format!("#{} {}", node.id, node.kind.title()),
+                    egui::FontId::proportional(10.0),
                     egui::Color32::WHITE,
                 );
                 painter.text(
@@ -4817,26 +4944,100 @@ impl LuroEditorApp {
                     egui::FontId::proportional(10.5),
                     egui::Color32::from_rgb(203, 213, 225),
                 );
-                // Input & Output exec pins
                 if !node.kind.is_event() {
                     painter.circle_filled(egui::pos2(nrect.min.x, nrect.min.y + 34.0), 4.5, egui::Color32::from_rgb(248, 250, 252));
                 }
                 painter.circle_filled(egui::pos2(nrect.max.x, nrect.min.y + 34.0), 4.5, egui::Color32::from_rgb(56, 189, 248));
             }
 
-            // Right: Live Generated --!strict Luau Preview
+            // Right: Selected Node Live Parameter Inspector + Generated --!strict Luau Preview
             ui.vertical(|ui| {
+                if let Some(sel_id) = self.behavior_selected_node {
+                    let mut remove_sel = false;
+                    if let Some(node) = self.behavior_graph.nodes.iter_mut().find(|n| n.id == sel_id) {
+                        ui.group(|ui| {
+                            ui.horizontal(|ui| {
+                                ui.strong(format!("Nodo #{sel_id}: {}", node.kind.title()));
+                                if ui.small_button("Conectar ->").clicked() {
+                                    self.behavior_link_source = Some(sel_id);
+                                }
+                                if ui.small_button("Borrar").clicked() {
+                                    remove_sel = true;
+                                }
+                            });
+                            match &mut node.kind {
+                                BehaviorNodeKind::OnInterval { seconds } => {
+                                    graph_mutated |= ui.add(egui::Slider::new(seconds, 0.2..=10.0).text("Segundos")).changed();
+                                }
+                                BehaviorNodeKind::MoveOffset { dx, dy, dz } => {
+                                    graph_mutated |= ui.add(egui::Slider::new(dx, -10.0..=10.0).text("dX")).changed();
+                                    graph_mutated |= ui.add(egui::Slider::new(dy, -10.0..=10.0).text("dY")).changed();
+                                    graph_mutated |= ui.add(egui::Slider::new(dz, -10.0..=10.0).text("dZ")).changed();
+                                }
+                                BehaviorNodeKind::OrbitMotion { radius, speed } => {
+                                    graph_mutated |= ui.add(egui::Slider::new(radius, 0.2..=12.0).text("Radio")).changed();
+                                    graph_mutated |= ui.add(egui::Slider::new(speed, 0.2..=8.0).text("Velocidad")).changed();
+                                }
+                                BehaviorNodeKind::RotateSpin { rx, ry, rz } => {
+                                    graph_mutated |= ui.add(egui::Slider::new(rx, -6.0..=6.0).text("Rot X")).changed();
+                                    graph_mutated |= ui.add(egui::Slider::new(ry, -6.0..=6.0).text("Rot Y")).changed();
+                                    graph_mutated |= ui.add(egui::Slider::new(rz, -6.0..=6.0).text("Rot Z")).changed();
+                                }
+                                BehaviorNodeKind::PulseScale { base, amp, speed } => {
+                                    graph_mutated |= ui.add(egui::Slider::new(base, 0.2..=4.0).text("Base")).changed();
+                                    graph_mutated |= ui.add(egui::Slider::new(amp, 0.0..=1.5).text("Amplitud")).changed();
+                                    graph_mutated |= ui.add(egui::Slider::new(speed, 0.2..=8.0).text("Velocidad")).changed();
+                                }
+                                BehaviorNodeKind::RainbowColor { speed } => {
+                                    graph_mutated |= ui.add(egui::Slider::new(speed, 0.2..=8.0).text("Velocidad RGB")).changed();
+                                }
+                                BehaviorNodeKind::PlaySfx { preset } => {
+                                    ui.horizontal(|ui| {
+                                        ui.label("SFX:");
+                                        graph_mutated |= ui.text_edit_singleline(preset).changed();
+                                    });
+                                }
+                                BehaviorNodeKind::SpawnEntity { name, mesh_uri, offset_y } => {
+                                    graph_mutated |= ui.text_edit_singleline(name).changed();
+                                    graph_mutated |= ui.text_edit_singleline(mesh_uri).changed();
+                                    graph_mutated |= ui.add(egui::Slider::new(offset_y, -2.0..=6.0).text("Offset Y")).changed();
+                                }
+                                BehaviorNodeKind::LogMessage { text } => {
+                                    graph_mutated |= ui.text_edit_singleline(text).changed();
+                                }
+                                _ => {
+                                    ui.label("Nodo de evento/condición (sin parámetros extra).");
+                                }
+                            }
+                        });
+                    }
+                    if remove_sel {
+                        self.behavior_graph.remove_node(sel_id);
+                        self.behavior_selected_node = None;
+                        graph_mutated = true;
+                    }
+                }
                 ui.label(egui::RichText::new("Luau --!strict generado en vivo:").size(11.0).strong());
                 egui::ScrollArea::vertical().id_salt("bp_luau_scroll").show(ui, |ui| {
                     ui.add(
                         egui::TextEdit::multiline(&mut self.behavior_luau_preview)
                             .code_editor()
                             .desired_width(f32::INFINITY)
-                            .desired_rows(12),
+                            .desired_rows(9),
                     );
                 });
             });
         });
+
+        if let Some((from, to)) = pending_connect {
+            if self.behavior_graph.connect(from, to) {
+                graph_mutated = true;
+                self.behavior_status = format!("Conectado nodo #{from} -> #{to}");
+            }
+        }
+        if graph_mutated {
+            self.behavior_luau_preview = self.behavior_graph.compile_to_luau();
+        }
     }
 
     fn ui_shader_graph(&mut self, ui: &mut egui::Ui) {
