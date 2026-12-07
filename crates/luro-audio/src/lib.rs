@@ -1,4 +1,7 @@
-//! 2D/3D Audio Engine (`rodio`) + Deterministic Procedural Retro SFX Synthesizer (0 AI tokens).
+//! 2D/3D Audio Engine (`rodio`) + Dark-Fantasy Acoustic `.wav` Bank + 3-Layer Adaptive Music Mixer.
+
+pub mod dark_fantasy_bank;
+pub use dark_fantasy_bank::{ensure_dark_fantasy_audio_bank, write_wav_pcm16};
 
 use glam::Vec3;
 use rodio::buffer::SamplesBuffer;
@@ -7,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::f32::consts::TAU;
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Cursor};
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AudioBus {
@@ -337,7 +341,10 @@ pub struct AudioEngine {
     _stream: Option<OutputStream>,
     handle: Option<OutputStreamHandle>,
     music_sink: Option<Sink>,
+    music_stem_sinks: [Option<Sink>; 3],
     voice_sink: Option<Sink>,
+    file_cache: HashMap<String, Arc<Vec<u8>>>,
+    pitch_rng: u32,
 }
 
 impl Default for AudioEngine {
@@ -371,7 +378,10 @@ impl AudioEngine {
                 _stream: Some(stream),
                 handle: Some(handle),
                 music_sink: None,
+                music_stem_sinks: [None, None, None],
                 voice_sink: None,
+                file_cache: HashMap::new(),
+                pitch_rng: 0x5EED_CAFE,
             },
             Err(_) => Self::new_silent(),
         }
@@ -388,7 +398,10 @@ impl AudioEngine {
             _stream: None,
             handle: None,
             music_sink: None,
+            music_stem_sinks: [None, None, None],
             voice_sink: None,
+            file_cache: HashMap::new(),
+            pitch_rng: 0x5EED_CAFE,
         }
     }
 
@@ -428,6 +441,91 @@ impl AudioEngine {
         if let Some(sink) = self.music_sink.take() {
             sink.stop();
         }
+        for slot in &mut self.music_stem_sinks {
+            if let Some(s) = slot.take() {
+                s.stop();
+            }
+        }
+    }
+
+    /// Starts synchronized 3-layer adaptive music stems (`.wav`/`.ogg`) mixed live by `AdaptiveAudioDirector`.
+    pub fn start_adaptive_music_stems(
+        &mut self,
+        base_pad_path: &str,
+        percussion_path: &str,
+        epic_lead_path: &str,
+    ) -> bool {
+        self.stop_music();
+        self.music_playing = true;
+        let Some(handle) = &self.handle else { return false };
+        let paths = [base_pad_path, percussion_path, epic_lead_path];
+        let gains = [
+            self.director.current_stems.base_pad,
+            self.director.current_stems.percussion_pulse,
+            self.director.current_stems.epic_lead,
+        ];
+        let bus_gain = self.effective_bus_gain(AudioBus::Music);
+        let mut loaded_any = false;
+        for i in 0..3 {
+            if let Ok(bytes) = std::fs::read(paths[i]) {
+                let arc = Arc::new(bytes);
+                if let Ok(source) = Decoder::new(Cursor::new(arc.as_ref().clone())) {
+                    if let Ok(sink) = Sink::try_new(handle) {
+                        sink.set_volume((gains[i] * bus_gain).clamp(0.0, 1.5));
+                        sink.append(source.repeat_infinite());
+                        self.music_stem_sinks[i] = Some(sink);
+                        loaded_any = true;
+                    }
+                }
+            }
+        }
+        loaded_any
+    }
+
+    /// Plays a `.wav`/`.ogg` audio clip with memory caching + subtle organic pitch/volume jitter
+    /// (`pitch_jitter = 0.06` varies playback speed in `0.94..=1.06` to eliminate ear fatigue!).
+    pub fn play_audio_file_pitched(
+        &mut self,
+        path: &str,
+        bus: AudioBus,
+        volume: f32,
+        pitch_jitter: f32,
+    ) -> bool {
+        self.played_count += 1;
+        if self.muted {
+            return false;
+        }
+        let Some(handle) = &self.handle else { return false };
+        let data = if let Some(cached) = self.file_cache.get(path) {
+            cached.clone()
+        } else {
+            let Ok(raw) = std::fs::read(path) else { return false };
+            let arc = Arc::new(raw);
+            self.file_cache.insert(path.to_string(), arc.clone());
+            arc
+        };
+        let Ok(source) = Decoder::new(Cursor::new(data.as_ref().clone())) else {
+            return false;
+        };
+        let Ok(sink) = Sink::try_new(handle) else { return false };
+
+        self.pitch_rng = self.pitch_rng.wrapping_mul(1664525).wrapping_add(1013904223);
+        let rand_unit = ((self.pitch_rng >> 16) as f32 / 32768.0) - 1.0; // -1..1
+        let speed = (1.0 + rand_unit * pitch_jitter.clamp(0.0, 0.25)).clamp(0.75, 1.25);
+        let vol_jitter = 1.0 + rand_unit * (pitch_jitter * 0.5).clamp(0.0, 0.12);
+        let gain = (volume * vol_jitter * self.effective_bus_gain(bus)).clamp(0.0, 1.5);
+        sink.set_speed(speed);
+        sink.set_volume(gain);
+        sink.append(source);
+        if bus == AudioBus::Voice {
+            if let Some(prev) = self.voice_sink.take() {
+                prev.stop();
+            }
+            self.voice_sink = Some(sink);
+        } else {
+            sink.detach();
+        }
+        true
     }
 
     pub fn play(&mut self, request: PlaySoundRequest) {
@@ -485,10 +583,21 @@ impl AudioEngine {
         }
     }
 
-    /// Advances the adaptive music stem controller and non-overlapping voice queue.
+    /// Advances the adaptive music stem controller, live 3-layer stem gains, and non-overlapping voice queue.
     pub fn tick_adaptive(&mut self, dt: f32, min_sovereign_hp_ratio: f32, turn_number: u32) {
         self.director
             .update_combat_state(min_sovereign_hp_ratio, turn_number, dt);
+        let bus_gain = self.effective_bus_gain(AudioBus::Music);
+        let gains = [
+            self.director.current_stems.base_pad,
+            self.director.current_stems.percussion_pulse,
+            self.director.current_stems.epic_lead,
+        ];
+        for i in 0..3 {
+            if let Some(sink) = &self.music_stem_sinks[i] {
+                sink.set_volume((gains[i] * bus_gain).clamp(0.0, 1.5));
+            }
+        }
         if let Some(next_voice) = self.director.tick_voices(dt) {
             if !next_voice.clip_uri.is_empty() {
                 self.play_audio_file(&next_voice.clip_uri, AudioBus::Voice, next_voice.volume);
@@ -662,5 +771,41 @@ mod tests {
         assert_eq!(engine.director.active_voice.as_ref().unwrap().0.cue_id, "legendary_high");
         assert_eq!(engine.director.intensity, Some(CombatIntensity::ClimaxLowHp));
         assert!(engine.director.current_stems.epic_lead > 0.5);
+    }
+
+    #[test]
+    fn dark_fantasy_wav_bank_generates_valid_decodable_sfx_and_music_stems() {
+        let tmp = std::env::temp_dir().join(format!("luro_v6_audio_bank_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        ensure_dark_fantasy_audio_bank(&tmp);
+
+        for rel in [
+            "sfx/card_hover.wav",
+            "sfx/card_drag.wav",
+            "sfx/card_place.wav",
+            "sfx/card_draw.wav",
+            "sfx/combat_hit_light.wav",
+            "sfx/combat_hit_medium.wav",
+            "sfx/combat_hit_heavy.wav",
+            "sfx/shield_break.wav",
+            "sfx/summon_legendary.wav",
+            "sfx/summon_legion.wav",
+            "sfx/mana_gain.wav",
+            "sfx/spell_cast.wav",
+            "sfx/sovereign_power.wav",
+            "sfx/turn_end.wav",
+            "sfx/victory_fanfare.wav",
+            "music/eternum_stem_base.wav",
+            "music/eternum_stem_percussion.wav",
+            "music/eternum_stem_lead.wav",
+        ] {
+            let p = tmp.join(rel);
+            assert!(p.exists(), "Missing audio clip {rel}");
+            let file = File::open(&p).expect("open wav");
+            let dec = Decoder::new(BufReader::new(file)).expect("rodio decodes wav");
+            assert!(dec.sample_rate() >= 22_050);
+        }
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

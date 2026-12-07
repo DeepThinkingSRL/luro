@@ -80,9 +80,9 @@ Cada fase deja `cargo run --bin luro-ccg` 100% jugable, compilando con **0 warni
 - [x] Renderizar **carta 3D texturizada (`card3d://<id>`)** sobre el recuadro físico debajo de cada bestia invocada + iconos gráficos vectoriales propios de Keywords (`paint_keyword_badges_row`) y tipografía serif con contorno oscuro.
 
 ### Fase 6.2 — Banco de Audio Dark-Fantasy Customizado & Música Adaptativa
-- [ ] Crear/integrar el banco completo `.wav`/`.ogg` en `examples/eternum_vertical_slice/assets/audio/` (`sfx/` + `music/`).
-- [ ] Extender `AudioEngine` / `luro_ccg.rs` para reproducir clips `.wav`/`.ogg` por categoría con ligera variación de pitch/volumen (evitando fatiga auditiva) y fallback seguro.
-- [ ] Conectar **música adaptativa en 3 capas** (`AdaptiveAudioDirector`) que escale con el turno y la vida de los Soberanos + soporte para subtítulos y cues de voz (`VoiceCueRequest`).
+- [x] Crear/integrar el banco completo `.wav` en `examples/eternum_vertical_slice/assets/audio/` (`sfx/` + `music/`, 15 SFX dark-fantasy acústicos + 3 stems musicales sincronizados a 120 BPM en Re menor vía `luro_audio::ensure_dark_fantasy_audio_bank`, sin sobrescribir grabaciones de artista).
+- [x] Extender `AudioEngine` (`play_audio_file_pitched` con caché en memoria + variación orgánica de pitch/volumen) y `luro_ccg.rs` (`DarkSfx`) para reproducir clips `.wav`/`.ogg` por categoría (hover, drag, place, draw, impactos escalados por daño, shield break, invocación Legendaria/Legión, maná, hechizos, poder de Soberano, fin de turno y fanfarria) con fallback procedural seguro.
+- [x] Conectar **música adaptativa en 3 capas** (`start_adaptive_music_stems` + `tick_adaptive` en `AdaptiveAudioDirector`) escalando con el turno y la vida de los Soberanos (`CalmMenu` → `Opening` → `MidBattle` → `ClimaxLowHp`) + cola priorizada no superpuesta de cues de voz de Soberanos (`VoiceCueRequest`) con banner de subtítulos estilizado no intrusivo y soporte de override `.ogg`/`.wav` en `assets/audio/voices/`.
 
 ### Fase 6.3 — VFX Cinematográficos, Parallax Foil & Game Feel
 - [ ] Integrar **sprites de partículas aditivos** (`assets/vfx/`: chispas, humo, anillo rúnico, destello, fragmentos de cristal) en `CcgVfxEngine`.

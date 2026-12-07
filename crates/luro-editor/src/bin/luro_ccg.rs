@@ -11,7 +11,8 @@
 use eframe::egui;
 use glam::{EulerRot, Quat, Vec3};
 use luro_audio::{
-    AdaptiveAudioDirector, AmbientMusicMood, AudioBus, AudioEngine, ProceduralSfxPreset,
+    ensure_dark_fantasy_audio_bank, AmbientMusicMood, AudioBus, AudioEngine, ProceduralSfxPreset,
+    VoiceCueRequest, VoicePriority,
 };
 use luro_core::{
     EntityBlueprint, LightComponent, LightKind, LuroWorld, MeshComponent, Name,
@@ -84,6 +85,47 @@ enum TargetingMode {
     ReorganizeHand,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DarkSfx {
+    CardHover,
+    CardDrag,
+    CardPlace,
+    CardDraw,
+    HitLight,
+    HitMedium,
+    HitHeavy,
+    ShieldBreak,
+    SummonLegendary,
+    SummonLegion,
+    ManaGain,
+    SpellCast,
+    SovereignPower,
+    TurnEnd,
+    VictoryFanfare,
+}
+
+impl DarkSfx {
+    fn spec(self) -> (&'static str, AudioBus, f32, f32, ProceduralSfxPreset) {
+        match self {
+            Self::CardHover => ("sfx/card_hover.wav", AudioBus::Ui, 0.34, 0.08, ProceduralSfxPreset::UiClick),
+            Self::CardDrag => ("sfx/card_drag.wav", AudioBus::Ui, 0.50, 0.07, ProceduralSfxPreset::UiClick),
+            Self::CardPlace => ("sfx/card_place.wav", AudioBus::Sfx, 0.72, 0.06, ProceduralSfxPreset::Footstep),
+            Self::CardDraw => ("sfx/card_draw.wav", AudioBus::Ui, 0.56, 0.07, ProceduralSfxPreset::UiClick),
+            Self::HitLight => ("sfx/combat_hit_light.wav", AudioBus::Sfx, 0.72, 0.08, ProceduralSfxPreset::SwordSlash),
+            Self::HitMedium => ("sfx/combat_hit_medium.wav", AudioBus::Sfx, 0.82, 0.07, ProceduralSfxPreset::EnemyHit),
+            Self::HitHeavy => ("sfx/combat_hit_heavy.wav", AudioBus::Sfx, 0.94, 0.05, ProceduralSfxPreset::PlayerHurt),
+            Self::ShieldBreak => ("sfx/shield_break.wav", AudioBus::Sfx, 0.86, 0.05, ProceduralSfxPreset::ShieldParry),
+            Self::SummonLegendary => ("sfx/summon_legendary.wav", AudioBus::Sfx, 0.92, 0.03, ProceduralSfxPreset::VictoryFanfare),
+            Self::SummonLegion => ("sfx/summon_legion.wav", AudioBus::Sfx, 0.84, 0.05, ProceduralSfxPreset::CrateBreak),
+            Self::ManaGain => ("sfx/mana_gain.wav", AudioBus::Ui, 0.62, 0.05, ProceduralSfxPreset::CoinPickup),
+            Self::SpellCast => ("sfx/spell_cast.wav", AudioBus::Sfx, 0.78, 0.06, ProceduralSfxPreset::LaserHit),
+            Self::SovereignPower => ("sfx/sovereign_power.wav", AudioBus::Sfx, 0.88, 0.04, ProceduralSfxPreset::LaserHit),
+            Self::TurnEnd => ("sfx/turn_end.wav", AudioBus::Ui, 0.74, 0.04, ProceduralSfxPreset::UiClick),
+            Self::VictoryFanfare => ("sfx/victory_fanfare.wav", AudioBus::Sfx, 0.92, 0.02, ProceduralSfxPreset::VictoryFanfare),
+        }
+    }
+}
+
 struct ArenaTarget3D {
     width: u32,
     height: u32,
@@ -151,8 +193,9 @@ struct LuroCcgApp {
     last_replay_saved: Option<String>,
 
     // Audio & timing
+    audio_root: PathBuf,
     audio: AudioEngine,
-    audio_director: AdaptiveAudioDirector,
+    last_hovered_hand_id: Option<EntityInstanceId>,
     last_frame: Instant,
 }
 
@@ -210,14 +253,18 @@ impl LuroCcgApp {
             .and_then(|s| I18nCatalog::from_json(&s).ok())
             .unwrap_or_else(I18nCatalog::with_default_ccg_keywords);
 
+        let audio_root = project_dir.join("assets/audio");
+        let _ = ensure_dark_fantasy_audio_bank(&audio_root);
         let mut audio = AudioEngine::new_with_hardware();
-        audio.set_bus_volume(AudioBus::Music, 0.32);
-        audio.set_bus_volume(AudioBus::Sfx, 0.72);
+        audio.set_bus_volume(AudioBus::Music, 0.42);
+        audio.set_bus_volume(AudioBus::Sfx, 0.78);
+        audio.set_bus_volume(AudioBus::Ui, 0.64);
+        audio.set_bus_volume(AudioBus::Voice, 0.90);
 
         let selected_bot_deck = if decks.len() > 1 { 1 } else { 0 };
         let seed = current_seed();
 
-        Self {
+        let mut app = Self {
             art: CardArtAtlas::new(project_dir.clone()),
             ui_sprites: UiSpriteAtlas::new(project_dir.clone()),
             pending_3d_card_uploads: Vec::new(),
@@ -268,10 +315,13 @@ impl LuroCcgApp {
             last_viewport: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1480.0, 880.0)),
             banner_msg: None,
             last_replay_saved: None,
+            audio_root,
             audio,
-            audio_director: AdaptiveAudioDirector::default(),
+            last_hovered_hand_id: None,
             last_frame: Instant::now(),
-        }
+        };
+        app.start_adaptive_soundtrack();
+        app
     }
 
     fn ensure_arena_target(
@@ -717,11 +767,19 @@ impl LuroCcgApp {
                     egui::Color32::from_rgb(245, 200, 82),
                     2.2,
                 );
-                self.play_sfx(ProceduralSfxPreset::UiClick);
+                self.play_dark_sfx(DarkSfx::CardDraw);
                 if self.sound_enabled && !self.music_started {
-                    self.audio.start_ambient_music(AmbientMusicMood::Dungeon);
-                    self.music_started = true;
+                    self.start_adaptive_soundtrack();
                 }
+                // Opening Sovereign voice duel banter (non-overlapping queue + optional .ogg/.wav override)
+                let p_sov = p_deck.sovereign_id.clone();
+                let b_sov = b_deck.sovereign_id.clone();
+                let (p_open, b_open) = (
+                    sovereign_quote(&p_sov, "intro"),
+                    sovereign_quote(&b_sov, "intro"),
+                );
+                self.queue_sovereign_voice(&p_sov, "intro", p_open, 3.2, VoicePriority::Normal);
+                self.queue_sovereign_voice(&b_sov, "intro", b_open, 3.2, VoicePriority::Normal);
                 self.screen = AppScreen::Match;
             }
             Err(e) => {
@@ -734,10 +792,111 @@ impl LuroCcgApp {
         }
     }
 
-    fn play_sfx(&mut self, preset: ProceduralSfxPreset) {
-        if self.sound_enabled {
-            self.audio.play_procedural(preset, 0.72);
+    fn start_adaptive_soundtrack(&mut self) {
+        let base = self.audio_root.join("music/eternum_stem_base.wav");
+        let perc = self.audio_root.join("music/eternum_stem_percussion.wav");
+        let lead = self.audio_root.join("music/eternum_stem_lead.wav");
+        let ok = self.audio.start_adaptive_music_stems(
+            &base.to_string_lossy(),
+            &perc.to_string_lossy(),
+            &lead.to_string_lossy(),
+        );
+        if !ok {
+            self.audio.start_ambient_music(AmbientMusicMood::Dungeon);
         }
+        self.music_started = true;
+    }
+
+    fn play_dark_sfx(&mut self, cue: DarkSfx) {
+        if !self.sound_enabled {
+            return;
+        }
+        let (rel_path, bus, volume, jitter, fallback) = cue.spec();
+        let full_path = self.audio_root.join(rel_path);
+        if !self.audio.play_audio_file_pitched(
+            &full_path.to_string_lossy(),
+            bus,
+            volume,
+            jitter,
+        ) {
+            self.audio.play_procedural(fallback, volume);
+        }
+    }
+
+    fn queue_sovereign_voice(
+        &mut self,
+        sovereign_id: &str,
+        event_tag: &str,
+        quote: impl Into<String>,
+        duration_secs: f32,
+        priority: VoicePriority,
+    ) {
+        let voices_dir = self.audio_root.join("voices");
+        let ogg = voices_dir.join(format!("{sovereign_id}_{event_tag}.ogg"));
+        let wav = voices_dir.join(format!("{sovereign_id}_{event_tag}.wav"));
+        let clip_uri = if ogg.is_file() {
+            ogg.to_string_lossy().to_string()
+        } else if wav.is_file() {
+            wav.to_string_lossy().to_string()
+        } else {
+            String::new()
+        };
+        self.audio.enqueue_voice_cue(VoiceCueRequest {
+            cue_id: format!("{sovereign_id}|{event_tag}"),
+            clip_uri,
+            subtitle_key: quote.into(),
+            duration_secs,
+            priority,
+            volume: 0.95,
+        });
+    }
+
+    fn paint_sovereign_voice_subtitle(&self, ctx: &egui::Context, full_rect: egui::Rect) {
+        let Some((ref cue, elapsed)) = self.audio.director.active_voice else {
+            return;
+        };
+        let dur = cue.duration_secs.max(0.5);
+        let fade_in = (elapsed / 0.22).clamp(0.0, 1.0);
+        let fade_out = ((dur - elapsed) / 0.45).clamp(0.0, 1.0);
+        let alpha_f = (fade_in * fade_out).clamp(0.0, 1.0);
+        if alpha_f <= 0.02 {
+            return;
+        }
+        let alpha = (alpha_f * 245.0) as u8;
+        let sov_id = cue.cue_id.split('|').next().unwrap_or("");
+        let speaker = short_sovereign_name(sov_id);
+        let is_legion = sov_id.contains("malachar") || sov_id.starts_with("leg_");
+        let accent = if is_legion {
+            egui::Color32::from_rgba_unmultiplied(244, 88, 98, alpha)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(245, 206, 98, alpha)
+        };
+        let text_col = egui::Color32::from_rgba_unmultiplied(242, 238, 228, alpha);
+        let bg_col = egui::Color32::from_rgba_unmultiplied(10, 13, 22, (alpha_f * 212.0) as u8);
+
+        let fg = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("sovereign_voice_subtitle"),
+        ));
+        let center = egui::pos2(full_rect.center().x, full_rect.min.y + 132.0);
+        let plaque_w = (cue.subtitle_key.chars().count() as f32 * 7.6 + 150.0).clamp(320.0, 660.0);
+        let box_r = egui::Rect::from_center_size(center, egui::vec2(plaque_w, 44.0));
+        fg.rect_filled(box_r, 12.0, bg_col);
+        fg.rect_stroke(box_r, 12.0, egui::Stroke::new(1.5_f32, accent));
+        fg.text(
+            egui::pos2(center.x, box_r.min.y + 13.0),
+            egui::Align2::CENTER_CENTER,
+            format!("◈ {speaker} ◈"),
+            egui::FontId::proportional(11.0),
+            accent,
+        );
+        fg.text(
+            egui::pos2(center.x, box_r.min.y + 30.0),
+            egui::Align2::CENTER_CENTER,
+            format!("«{}»", cue.subtitle_key),
+            egui::FontId::proportional(13.5),
+            text_col,
+        );
     }
 
     fn show_banner(&mut self, msg: &str, color: egui::Color32, secs: f32) {
@@ -892,7 +1051,7 @@ impl LuroCcgApp {
                         egui::Color32::from_rgb(248, 113, 113),
                         1.8,
                     );
-                    self.play_sfx(ProceduralSfxPreset::UiClick);
+                    self.play_dark_sfx(DarkSfx::CardHover);
                 }
                 false
             }
@@ -929,9 +1088,10 @@ impl LuroCcgApp {
                         },
                         1.45,
                     );
-                    self.play_sfx(ProceduralSfxPreset::CoinPickup);
+                    self.play_dark_sfx(DarkSfx::ManaGain);
                 }
                 RuleEventKind::CardDrawn { player, .. } => {
+                    self.play_dark_sfx(DarkSfx::CardDraw);
                     let deck_p = self
                         .deck_rects
                         .get(*player as usize)
@@ -1002,9 +1162,15 @@ impl LuroCcgApp {
                         burst_color: Some(burst_col),
                         burst_done: false,
                     });
+                    let is_spell_like = def
+                        .is_some_and(|d| matches!(d.card_type, CardType::Spell | CardType::Reaction));
                     self.vfx
                         .push_floating_log(format!("{name} ({energy_spent}⚡)"), is_enemy);
-                    self.play_sfx(ProceduralSfxPreset::Jump);
+                    self.play_dark_sfx(if is_spell_like {
+                        DarkSfx::SpellCast
+                    } else {
+                        DarkSfx::CardPlace
+                    });
                 }
                 RuleEventKind::CreatureSummoned {
                     player,
@@ -1017,6 +1183,7 @@ impl LuroCcgApp {
                         .catalog
                         .get_card(def_id)
                         .is_ok_and(|d| d.rarity == Rarity::Legendary);
+                    let is_legion = def_id.starts_with("leg_");
                     let col = if is_leg {
                         egui::Color32::from_rgb(255, 224, 92)
                     } else if *player == HUMAN_PLAYER {
@@ -1028,6 +1195,28 @@ impl LuroCcgApp {
                     self.vfx.spawn_summon_ritual(pos, col, is_leg);
                     self.vfx
                         .spawn_popup(pos, pretty_card_name(def_id), col, is_leg);
+                    if is_leg {
+                        self.play_dark_sfx(DarkSfx::SummonLegendary);
+                        let sov_id = self
+                            .engine
+                            .as_ref()
+                            .and_then(|e| e.state.players.get(*player as usize))
+                            .map(|p| p.sovereign_id.clone())
+                            .unwrap_or_else(|| "sov_aurelia".into());
+                        let line = format!(
+                            "¡{}, responde al llamado de Eternum!",
+                            pretty_card_name(def_id)
+                        );
+                        self.queue_sovereign_voice(
+                            &sov_id,
+                            "legendary",
+                            line,
+                            3.0,
+                            VoicePriority::High,
+                        );
+                    } else if is_legion {
+                        self.play_dark_sfx(DarkSfx::SummonLegion);
+                    }
                 }
                 RuleEventKind::AttackDeclared { attacker, target } => {
                     let a_pos = self.target_pos(*attacker);
@@ -1083,10 +1272,10 @@ impl LuroCcgApp {
                         impact_col,
                         mult,
                     );
-                    self.play_sfx(if is_seraph {
-                        ProceduralSfxPreset::LaserHit
+                    self.play_dark_sfx(if is_seraph {
+                        DarkSfx::SpellCast
                     } else {
-                        ProceduralSfxPreset::SwordSlash
+                        DarkSfx::HitLight
                     });
                 }
                 RuleEventKind::ReactionWindowOpened { responder, trigger } => {
@@ -1102,7 +1291,7 @@ impl LuroCcgApp {
                             egui::Color32::from_rgb(168, 85, 247),
                             2.2,
                         );
-                        self.play_sfx(ProceduralSfxPreset::ShieldParry);
+                        self.play_dark_sfx(DarkSfx::SpellCast);
                     }
                 }
                 RuleEventKind::ReactionPlayed {
@@ -1123,7 +1312,7 @@ impl LuroCcgApp {
                         format!("Reacción: {name}"),
                         *responder == BOT_PLAYER,
                     );
-                    self.play_sfx(ProceduralSfxPreset::ShieldParry);
+                    self.play_dark_sfx(DarkSfx::SpellCast);
                 }
                 RuleEventKind::DamagePrevented { target, amount, .. } => {
                     let pos = self.target_pos(*target);
@@ -1132,7 +1321,7 @@ impl LuroCcgApp {
                     self.vfx.spawn_burst(pos, cyan, 26, 1.0);
                     self.vfx
                         .spawn_popup(pos, format!("ESCUDO -{amount}"), cyan, true);
-                    self.play_sfx(ProceduralSfxPreset::ShieldParry);
+                    self.play_dark_sfx(DarkSfx::ShieldBreak);
                 }
                 RuleEventKind::DamageDealt {
                     source,
@@ -1166,10 +1355,12 @@ impl LuroCcgApp {
                             egui::Color32::from_rgb(255, 82, 82),
                             true,
                         );
-                        if matches!(target, TargetRef::Sovereign(HUMAN_PLAYER)) {
-                            self.play_sfx(ProceduralSfxPreset::PlayerHurt);
+                        if *effective_amount >= 5 || matches!(target, TargetRef::Sovereign(_)) {
+                            self.play_dark_sfx(DarkSfx::HitHeavy);
+                        } else if *effective_amount >= 3 {
+                            self.play_dark_sfx(DarkSfx::HitMedium);
                         } else {
-                            self.play_sfx(ProceduralSfxPreset::EnemyHit);
+                            self.play_dark_sfx(DarkSfx::HitLight);
                         }
                     }
                 }
@@ -1209,7 +1400,7 @@ impl LuroCcgApp {
                         format!("KO: {}", pretty_card_name(def_id)),
                         *owner == BOT_PLAYER,
                     );
-                    self.play_sfx(ProceduralSfxPreset::CrateBreak);
+                    self.play_dark_sfx(DarkSfx::HitMedium);
                 }
                 RuleEventKind::SovereignPowerUsed { player, .. } => {
                     let s_pos = self.target_pos(TargetRef::Sovereign(*player));
@@ -1228,10 +1419,40 @@ impl LuroCcgApp {
                         "Poder de Soberano",
                         *player == BOT_PLAYER,
                     );
-                    self.play_sfx(ProceduralSfxPreset::LaserHit);
+                    self.play_dark_sfx(DarkSfx::SovereignPower);
+                    let sov_id = self
+                        .engine
+                        .as_ref()
+                        .and_then(|e| e.state.players.get(*player as usize))
+                        .map(|p| p.sovereign_id.clone())
+                        .unwrap_or_else(|| "sov_aurelia".into());
+                    self.queue_sovereign_voice(
+                        &sov_id,
+                        "power",
+                        sovereign_quote(&sov_id, "power"),
+                        2.8,
+                        VoicePriority::Normal,
+                    );
                 }
-                RuleEventKind::MatchEnded { .. } => {
-                    self.play_sfx(ProceduralSfxPreset::VictoryFanfare);
+                RuleEventKind::MatchEnded { outcome } => {
+                    self.play_dark_sfx(DarkSfx::VictoryFanfare);
+                    let (winner_pid, tag) = match outcome {
+                        MatchOutcome::Winner { player, .. } => (*player, "victory"),
+                        MatchOutcome::Draw { .. } => (HUMAN_PLAYER, "victory"),
+                    };
+                    let sov_id = self
+                        .engine
+                        .as_ref()
+                        .and_then(|e| e.state.players.get(winner_pid as usize))
+                        .map(|p| p.sovereign_id.clone())
+                        .unwrap_or_else(|| "sov_aurelia".into());
+                    self.queue_sovereign_voice(
+                        &sov_id,
+                        tag,
+                        sovereign_quote(&sov_id, tag),
+                        4.2,
+                        VoicePriority::Interrupt,
+                    );
                 }
                 _ => {}
             }
@@ -1253,18 +1474,28 @@ impl LuroCcgApp {
             }
         }
 
+        // Keep hardware audio engine synchronized with mute toggle & 3-layer adaptive music mixer
+        self.audio.muted = !self.sound_enabled;
+        let (min_hp_ratio, turn_num) = if self.screen == AppScreen::Match {
+            if let Some(eng) = &self.engine {
+                let ratio = eng
+                    .state
+                    .players
+                    .iter()
+                    .map(|p| (p.health.max(0) as f32) / (p.max_health.max(1) as f32))
+                    .fold(1.0_f32, f32::min);
+                (ratio, eng.state.turn_number)
+            } else {
+                (1.0, 0)
+            }
+        } else {
+            (1.0, 0)
+        };
+        self.audio.tick_adaptive(dt, min_hp_ratio, turn_num);
+
         let Some(eng) = &self.engine else {
             return;
         };
-
-        let min_hp_ratio = eng
-            .state
-            .players
-            .iter()
-            .map(|p| (p.health.max(0) as f32) / (p.max_health.max(1) as f32))
-            .fold(1.0_f32, f32::min);
-        self.audio_director
-            .update_combat_state(min_hp_ratio, eng.state.turn_number, dt);
 
         if matches!(eng.state.status, MatchStatus::Finished(_)) {
             return;
@@ -1978,6 +2209,9 @@ impl LuroCcgApp {
             );
         }
 
+        // 6b. NON-INTRUSIVE SOVEREIGN VOICE SUBTITLE OVERLAY
+        self.paint_sovereign_voice_subtitle(ctx, full_rect);
+
         // 7. MULLIGAN & VICTORY OVERLAYS
         if view.status == MatchStatus::Mulligan {
             let my_done = self
@@ -2121,6 +2355,7 @@ impl LuroCcgApp {
                         txt_col,
                     );
                     if my_turn && btn_resp.clicked() {
+                        self.play_dark_sfx(DarkSfx::TurnEnd);
                         *pending_cmd = Some(RuleCommand::EndTurn);
                     }
 
@@ -2675,7 +2910,7 @@ impl LuroCcgApp {
                 source_pos: plinth_screen,
                 is_drag: false,
             });
-            self.play_sfx(ProceduralSfxPreset::UiClick);
+            self.play_dark_sfx(DarkSfx::CardDrag);
             return;
         }
 
@@ -2899,7 +3134,7 @@ impl LuroCcgApp {
                         source_pos: body_screen,
                         is_drag: resp.drag_started(),
                     });
-                    self.play_sfx(ProceduralSfxPreset::UiClick);
+                    self.play_dark_sfx(DarkSfx::CardDrag);
                 }
             }
         }
@@ -2957,6 +3192,7 @@ impl LuroCcgApp {
         let card_w = 104.0;
         let card_h = 142.0;
         let overlap = if hand.len() > 6 { -20.0 } else { -8.0 };
+        let mut hovered_hand_this_frame: Option<EntityInstanceId> = None;
 
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
@@ -3057,6 +3293,7 @@ impl LuroCcgApp {
                 }
 
                 if hovered {
+                    hovered_hand_this_frame = Some(card.instance_id);
                     self.hovered_card = Some((
                         def.clone(),
                         Some((card.attack, card.health, card.max_health)),
@@ -3084,7 +3321,7 @@ impl LuroCcgApp {
                                 source_pos: rect.center(),
                                 is_drag: true,
                             });
-                            self.play_sfx(ProceduralSfxPreset::UiClick);
+                            self.play_dark_sfx(DarkSfx::CardDrag);
                         } else if needs_manual_target(def.play_target) {
                             *new_targeting = Some(TargetingMode::PlayCard {
                                 instance_id: card.instance_id,
@@ -3094,7 +3331,7 @@ impl LuroCcgApp {
                                 source_pos: rect.center(),
                                 is_drag: true,
                             });
-                            self.play_sfx(ProceduralSfxPreset::UiClick);
+                            self.play_dark_sfx(DarkSfx::CardDrag);
                         } else {
                             *new_targeting = Some(TargetingMode::DragUntargetedCard {
                                 instance_id: card.instance_id,
@@ -3102,7 +3339,7 @@ impl LuroCcgApp {
                                 cost: card.cost,
                                 rarity: def.rarity,
                             });
-                            self.play_sfx(ProceduralSfxPreset::UiClick);
+                            self.play_dark_sfx(DarkSfx::CardDrag);
                         }
                     } else if resp.clicked() {
                         if is_reorg {
@@ -3127,7 +3364,7 @@ impl LuroCcgApp {
                                     is_drag: false,
                                 });
                             }
-                            self.play_sfx(ProceduralSfxPreset::UiClick);
+                            self.play_dark_sfx(DarkSfx::CardDrag);
                         } else if needs_manual_target(def.play_target) {
                             *new_targeting = Some(TargetingMode::PlayCard {
                                 instance_id: card.instance_id,
@@ -3137,7 +3374,7 @@ impl LuroCcgApp {
                                 source_pos: rect.center(),
                                 is_drag: false,
                             });
-                            self.play_sfx(ProceduralSfxPreset::UiClick);
+                            self.play_dark_sfx(DarkSfx::CardDrag);
                         } else {
                             let auto_t = match def.play_target {
                                 TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(HUMAN_PLAYER)),
@@ -3156,6 +3393,13 @@ impl LuroCcgApp {
                 ui.add_space(overlap);
             }
         });
+
+        if hovered_hand_this_frame != self.last_hovered_hand_id {
+            if hovered_hand_this_frame.is_some() {
+                self.play_dark_sfx(DarkSfx::CardHover);
+            }
+            self.last_hovered_hand_id = hovered_hand_this_frame;
+        }
     }
 
     fn ui_floating_cursor_tooltip(
@@ -3304,7 +3548,7 @@ impl LuroCcgApp {
                                         } else {
                                             self.mulligan_marks.insert(card.instance_id);
                                         }
-                                        self.play_sfx(ProceduralSfxPreset::UiClick);
+                                        self.play_dark_sfx(DarkSfx::CardHover);
                                     }
                                     ui.add_space(12.0);
                                 }
@@ -4114,6 +4358,20 @@ fn short_sovereign_name(id: &str) -> String {
         "sov_aurelia" => "AURELIA".into(),
         "sov_malachar" => "MALACHAR".into(),
         other => pretty_card_name(other).to_uppercase(),
+    }
+}
+
+fn sovereign_quote(sovereign_id: &str, event_tag: &str) -> &'static str {
+    let is_malachar = sovereign_id.contains("malachar") || sovereign_id.starts_with("leg_");
+    match (is_malachar, event_tag) {
+        (false, "intro") => "Por el Alba Sagrada, la luz purificará este tablero.",
+        (true, "intro") => "Tus plegarias arderán entre las cenizas de Eternum.",
+        (false, "power") => "¡Que el resplandor dorado fortalezca nuestra vanguardia!",
+        (true, "power") => "¡Siente el peso de la ceniza y el sacrificio!",
+        (false, "victory") => "El amanecer prevalece. Eternum recuerda a sus guardianes.",
+        (true, "victory") => "La Legión reclama el trono. Nada escapa a la llama.",
+        (false, _) => "¡La luz responde a mi llamado!",
+        (true, _) => "¡La oscuridad exige su tributo!",
     }
 }
 
