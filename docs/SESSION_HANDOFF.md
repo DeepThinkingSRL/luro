@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `87/87` tests en verde (`cargo test --workspace`), **14 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS AL 100%**: servidor **Luro MCP (`crates/luro-mcp` + `luro mcp`)** con **17 tools MCP** (`luro_generate_2d_sprite`, capturas PNG reales en GPU `luro_render_screenshot`, Live-Link TCP `127.0.0.1:7799`), **Modo Editor 2D Limpio aislado** (layout 2D Studio, Content Browser de sprites PNG del proyecto, viewport/menús 2D sin mezcla 3D y cámara fija 2D con auto-encuadre en Play Mode), y juego arcade 2D completo creado vía `luro-mcp`: [`examples/picapiedras_egg_defense/`](../examples/picapiedras_egg_defense/README.md).
+> **Estado del workspace:** Limpio, compila con 0 warnings, `94/94` tests en verde (`cargo test --workspace`), **15 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprint v5.1 COMPLETADO ✅**: nuevo addon genérico **`crates/luro-rules`** (motor determinista puro de reglas para CCG/turnos con 26 operaciones atómicas, pipeline en 6 fases, ventanas de reacción táctica, proyección parcial antitrampas `PlayerView`/`SpectatorView`, RNG auditable, replays deterministas y 7 tests exhaustivos de bordes del Cap. 25).
 
 ---
 

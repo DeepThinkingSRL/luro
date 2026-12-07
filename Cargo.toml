@@ -15,6 +15,7 @@ members = [
     "crates/luro-runtime",
     "crates/luro-cli",
     "crates/luro-mcp",
+    "crates/luro-rules",
 ]
 
 [workspace.package]

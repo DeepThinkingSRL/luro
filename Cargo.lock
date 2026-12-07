@@ -1838,6 +1838,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "luro-rules"
+version = "0.2.0-alpha.1"
+dependencies = [
+ "ron",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "luro-runtime"
 version = "0.2.0-alpha.1"
 dependencies = [
