@@ -126,6 +126,7 @@ struct LuroCcgApp {
     entity_rects: HashMap<EntityInstanceId, egui::Rect>,
     sovereign_rects: [Option<egui::Rect>; 2],
     deck_rects: [Option<egui::Rect>; 2],
+    last_viewport: egui::Rect,
     banner_msg: Option<(String, egui::Color32, f32, f32)>,
     last_replay_saved: Option<String>,
 
@@ -233,6 +234,7 @@ impl LuroCcgApp {
             entity_rects: HashMap::new(),
             sovereign_rects: [None, None],
             deck_rects: [None, None],
+            last_viewport: egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1480.0, 880.0)),
             banner_msg: None,
             last_replay_saved: None,
             audio,
@@ -334,18 +336,18 @@ impl LuroCcgApp {
             }
         }
 
-        // Sync LIVE SCULPTED 3D BEASTS on the obsidian battlefield with 3D Emergence, Breathing & 3D LungeSmash!
+        // Sync LIVE SCULPTED 3D BEASTS on the EXACT 7 3D obsidian board plinths!
         let mut active_ids: BTreeSet<EntityInstanceId> = BTreeSet::new();
         let mut base_slots_3d: HashMap<EntityInstanceId, Vec3> = HashMap::new();
         if let Some(eng) = &self.engine {
             for (side_idx, player) in eng.state.players.iter().enumerate() {
                 let is_enemy = side_idx == BOT_PLAYER as usize;
-                let slots =
-                    Tabletop25DLayout::compute_board_slots(player.board.len(), 7, None, is_enemy);
+                let count = player.board.len();
                 for (slot_i, inst) in player.board.iter().enumerate() {
-                    let x = slots.get(slot_i).map(|s| s.position.x * 1.22).unwrap_or(0.0);
-                    let z = if is_enemy { -1.80 } else { 1.80 };
-                    base_slots_3d.insert(inst.instance_id, Vec3::new(x, 0.38, z));
+                    base_slots_3d.insert(
+                        inst.instance_id,
+                        board_slot_world_pos(slot_i, count, is_enemy),
+                    );
                 }
             }
         }
@@ -682,11 +684,27 @@ impl LuroCcgApp {
                 .and_then(|r| *r)
                 .map(|r| r.center())
                 .unwrap_or(egui::pos2(720.0, if pid == 0 { 640.0 } else { 115.0 })),
-            TargetRef::Entity(eid) => self
-                .entity_rects
-                .get(&eid)
-                .map(|r| r.center())
-                .unwrap_or(egui::pos2(720.0, 380.0)),
+            TargetRef::Entity(eid) => {
+                if let Some(r) = self.entity_rects.get(&eid) {
+                    return r.center();
+                }
+                if let Some(eng) = &self.engine {
+                    let vp = self.arena_camera.view_projection();
+                    for (side_idx, p) in eng.state.players.iter().enumerate() {
+                        if let Some(slot_i) = p.board.iter().position(|c| c.instance_id == eid) {
+                            let wpos = board_slot_world_pos(
+                                slot_i,
+                                p.board.len(),
+                                side_idx == BOT_PLAYER as usize,
+                            );
+                            if let Some(sp) = project_world_to_screen(vp, wpos, self.last_viewport) {
+                                return sp;
+                            }
+                        }
+                    }
+                }
+                self.last_viewport.center()
+            }
         }
     }
 
@@ -1164,6 +1182,7 @@ impl eframe::App for LuroCcgApp {
         self.last_frame = now;
 
         let viewport = ctx.screen_rect();
+        self.last_viewport = viewport;
         self.tick_bot_and_timers(dt, viewport);
         self.animate_and_sync_3d_arena(dt, ctx, viewport);
 
@@ -2051,7 +2070,7 @@ impl LuroCcgApp {
         for owner in [BOT_PLAYER, HUMAN_PLAYER] {
             let is_friendly = owner == HUMAN_PLAYER;
             let board = &view.players[owner as usize].board;
-            let slots = Tabletop25DLayout::compute_board_slots(board.len(), 7, None, !is_friendly);
+            let count = board.len();
 
             for (slot_i, inst) in board.iter().enumerate() {
                 let Ok(def) = self.catalog.get_card(&inst.def_id).cloned() else {
@@ -2061,11 +2080,7 @@ impl LuroCcgApp {
                     .live_3d_world_pos
                     .get(&inst.instance_id)
                     .copied()
-                    .unwrap_or_else(|| {
-                        let x = slots.get(slot_i).map(|s| s.position.x * 1.22).unwrap_or(0.0);
-                        let z = if is_friendly { 1.80 } else { -1.80 };
-                        Vec3::new(x, 0.38, z)
-                    });
+                    .unwrap_or_else(|| board_slot_world_pos(slot_i, count, !is_friendly));
 
                 let Some(foot_screen) = project_world_to_screen(vp, world_base, full_rect) else {
                     continue;
@@ -2806,6 +2821,31 @@ impl LuroCcgApp {
 // ============================================================================
 // 3D WORLD-TO-SCREEN PROJECTION & BEAST SELECTION HELPERS
 // ============================================================================
+
+/// Returns the EXACT 3D world center of the physical board plinth (`CelestialSlot_1..7` / `LegionSlot_1..7`)
+/// so every summoned 3D card & 3D beast lands squarely ON a board plinth (never between two squares!).
+fn board_slot_world_pos(slot_i: usize, total_on_board: usize, is_enemy: bool) -> Vec3 {
+    let all_7 = Tabletop25DLayout::compute_board_slots(7, 7, None, false);
+    let mapping: &[usize] = match total_on_board.min(7) {
+        0 | 1 => &[3],
+        2 => &[2, 4],
+        3 => &[2, 3, 4],
+        4 => &[1, 2, 4, 5],
+        5 => &[1, 2, 3, 4, 5],
+        6 => &[0, 1, 2, 4, 5, 6],
+        _ => &[0, 1, 2, 3, 4, 5, 6],
+    };
+    let plinth_idx = mapping
+        .get(slot_i)
+        .copied()
+        .unwrap_or(slot_i.min(6));
+    let x = all_7
+        .get(plinth_idx)
+        .map(|s| s.position.x * 1.15)
+        .unwrap_or(0.0);
+    let z = if is_enemy { -1.75 } else { 1.75 };
+    Vec3::new(x, 0.42, z)
+}
 
 fn pick_beast_3d_mesh(def: &CardDefinition) -> &'static str {
     let id = def.id.to_lowercase();
