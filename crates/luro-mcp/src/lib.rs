@@ -90,7 +90,7 @@ impl McpServer {
                     "name": "luro-mcp",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": "Luro Engine MCP server. Use luro_new_project, luro_inspect_scene, luro_apply_ai_tools, luro_spawn_entity, luro_sculpt_or_paint_terrain, luro_create_blueprint, luro_render_screenshot, luro_run_qa_and_smoke, and luro_export_game to build, visually verify, and ship 2D/3D games."
+                "instructions": "Luro Engine MCP server. Always start clean projects from blank_2d/blank_3d (never mix 2D and 3D assets). For fixed-screen 2D games, fit art inside the 16:9 orthographic world x=[-7.11..+7.11], y=[-4.0..+4.0], set explicit sorting_layer values, and tag FixedCamera (or use luro.arcade.cannon_defense_2d) so Play Mode keeps the camera centered at (0,0) with automatic 16:9 fit. Always inspect luro_render_screenshot visually and run luro_run_qa_and_smoke before calling luro_export_game."
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tool_definitions() })),

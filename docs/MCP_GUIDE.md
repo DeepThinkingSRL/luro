@@ -77,3 +77,12 @@ Copia esto en la configuración MCP de **Antigravity**, **Claude Desktop** (`cla
 - `luro://vault/catalog` — Catálogo del Luro Vault local.
 - `luro://templates/list` — Plantillas jugables disponibles.
 - `luro://editor/status` — Estado en vivo del puente Live-Link del Editor.
+
+---
+
+## 5. Estándares de Calidad para Futuros Proyectos (2D y 3D)
+
+1. **Proyectos 100% limpios y aislados:** Inicia siempre desde `blank_2d` (2D) o `blank_3d` (3D) dentro de su propia carpeta (`luro.toml` + `scenes/main.lscene` + `assets/sprites/` o `assets/models/`). El Editor detecta automáticamente el modo 2D/3D, aísla el Content Browser al proyecto abierto y oculta herramientas del modo contrario.
+2. **Encuadre 2D exacto y cámara fija en Play Mode:** El lienzo ortográfico 2D estándar 16:9 cubre `x ∈ [-7.11, +7.11]` y `y ∈ [-4.0, +4.0]` (`ortho_size = 8.0`). Para juegos 2D de pantalla fija, etiqueta una entidad con `FixedCamera` (o usa controladores arcade como `luro.arcade.cannon_defense_2d`) para que Play Mode mantenga la cámara centrada en `(0, 0)` con auto-encuadre 16:9 sin seguir al jugador.
+3. **Capas 2D deterministas (`sorting_layer`):** Asigna siempre `sorting_layer` explícito (fondo `-10`, decoración `-5`, entidades `2..7`) y guarda los sprites PNG en `<proyecto>/assets/sprites/`.
+4. **Verificación obligatoria antes de entregar:** Renderiza siempre una captura real en GPU con `luro_render_screenshot`, inspecciónala visualmente y valida `luro_run_qa_and_smoke` + `luro_export_game` (`web` / `steam-windows` / móvil).
