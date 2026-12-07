@@ -461,6 +461,7 @@ impl ApplicationHandler for StandaloneApp {
                         KeyCode::ShiftLeft | KeyCode::ShiftRight => Some("Shift"),
                         KeyCode::KeyF => Some("F"),
                         KeyCode::KeyE => Some("E"),
+                        KeyCode::KeyQ => Some("Q"),
                         KeyCode::F5 if down => {
                             let _ = self.runtime.save_game_slot("quicksave.json");
                             None

@@ -120,6 +120,115 @@ pub struct ScriptAttachment {
     pub params: BTreeMap<String, String>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ParticlePreset {
+    #[default]
+    Fire,
+    Magic,
+    Sparks,
+    Smoke,
+    Rain,
+}
+
+impl ParticlePreset {
+    pub fn label(&self) -> &'static str {
+        match self {
+            ParticlePreset::Fire => "Fuego",
+            ParticlePreset::Magic => "Magia",
+            ParticlePreset::Sparks => "Chispas",
+            ParticlePreset::Smoke => "Humo",
+            ParticlePreset::Rain => "Lluvia",
+        }
+    }
+}
+
+/// Per-entity configurable 3D GPU particle emitter serialized inside `.lscene` and `.lprefab`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ParticleEmitterComponent {
+    pub enabled: bool,
+    pub preset: ParticlePreset,
+    pub count: u32,
+    pub color: [f32; 4],
+    pub size: f32,
+    pub spread: f32,
+    pub speed: f32,
+    pub rise_height: f32,
+}
+
+impl Default for ParticleEmitterComponent {
+    fn default() -> Self {
+        Self::fire()
+    }
+}
+
+impl ParticleEmitterComponent {
+    pub fn fire() -> Self {
+        Self {
+            enabled: true,
+            preset: ParticlePreset::Fire,
+            count: 20,
+            color: [1.0, 0.52, 0.14, 0.95],
+            size: 0.18,
+            spread: 0.48,
+            speed: 1.8,
+            rise_height: 2.2,
+        }
+    }
+
+    pub fn magic() -> Self {
+        Self {
+            enabled: true,
+            preset: ParticlePreset::Magic,
+            count: 18,
+            color: [0.35, 0.85, 1.0, 0.95],
+            size: 0.15,
+            spread: 1.15,
+            speed: 1.35,
+            rise_height: 2.6,
+        }
+    }
+
+    pub fn sparks() -> Self {
+        Self {
+            enabled: true,
+            preset: ParticlePreset::Sparks,
+            count: 22,
+            color: [1.0, 0.88, 0.30, 1.0],
+            size: 0.10,
+            spread: 1.4,
+            speed: 2.4,
+            rise_height: 1.8,
+        }
+    }
+
+    pub fn smoke() -> Self {
+        Self {
+            enabled: true,
+            preset: ParticlePreset::Smoke,
+            count: 14,
+            color: [0.62, 0.65, 0.72, 0.55],
+            size: 0.34,
+            spread: 0.75,
+            speed: 0.75,
+            rise_height: 3.4,
+        }
+    }
+
+    pub fn rain() -> Self {
+        Self {
+            enabled: true,
+            preset: ParticlePreset::Rain,
+            count: 36,
+            color: [0.65, 0.82, 1.0, 0.72],
+            size: 0.08,
+            spread: 8.0,
+            speed: 4.5,
+            rise_height: 7.0,
+        }
+    }
+}
+
 /// Declarative, human-readable entity representation stored inside `.lscene` and `.lprefab`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EntityBlueprint {
@@ -137,6 +246,8 @@ pub struct EntityBlueprint {
     pub scripts: Vec<ScriptAttachment>,
     #[serde(default)]
     pub prefab_source: Option<String>,
+    #[serde(default)]
+    pub particle_emitter: Option<ParticleEmitterComponent>,
 }
 
 impl EntityBlueprint {
@@ -155,6 +266,7 @@ impl EntityBlueprint {
             collider: None,
             scripts: Vec::new(),
             prefab_source: None,
+            particle_emitter: None,
         }
     }
 }

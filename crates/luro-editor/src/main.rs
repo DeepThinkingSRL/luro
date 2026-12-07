@@ -17,12 +17,12 @@ use luro_ai::{
     AiSceneAgent, MultimodalBackend, MultimodalConfig, OllamaProvider, OpenAiCompatibleProvider,
     QaReport, TerrainAiOp,
 };
-use luro_audio::{AmbientMusicMood, AudioEngine, ProceduralSfxPreset};
+use luro_audio::{AmbientMusicMood, AudioBus, AudioEngine, ProceduralSfxPreset};
 use luro_core::{
     AiBudgetMode, ColliderShape, EntityBlueprint, Hierarchy, LightComponent, LightKind, LuroWorld,
-    MaterialDocument, MeshComponent, Name, PrefabDocument, PrefabOverride, RigidBodyKind,
-    SceneDocument, SceneMode, ScriptAttachment, ScriptList, SpriteComponent, Tag, Transform3D,
-    UiAnchor, UiCanvas, UiWidget, UiWidgetKind,
+    MaterialDocument, MeshComponent, Name, ParticleEmitterComponent, ParticlePreset,
+    PrefabDocument, PrefabOverride, RigidBodyKind, SceneDocument, SceneMode, ScriptAttachment,
+    ScriptList, SpriteComponent, Tag, Transform3D, UiAnchor, UiCanvas, UiWidget, UiWidgetKind,
 };
 use luro_editor::{
     EditorCommand, EditorPlayState, EditorSession, GizmoMode, UiPreviewDevice,
@@ -767,6 +767,7 @@ impl LuroEditorApp {
             self.input.set_source(InputSource::Key("Shift".into()), i.modifiers.shift);
             self.input.set_source(InputSource::Key("F".into()), i.key_down(egui::Key::F));
             self.input.set_source(InputSource::Key("E".into()), i.key_down(egui::Key::E));
+            self.input.set_source(InputSource::Key("Q".into()), i.key_down(egui::Key::Q));
             if i.key_pressed(egui::Key::F) && self.skinned_rig.clips.len() >= 3 && self.anim_attack_timer <= 0.0 {
                 self.anim_attack_timer = self.skinned_rig.clips[2].duration;
                 self.anim_clip_idx = 2;
@@ -2854,6 +2855,37 @@ impl LuroEditorApp {
                     if toggle_chip(ui, self.mobile_touch_preview, "Touch", "Previsualizar Controles Táctiles") {
                         self.mobile_touch_preview = !self.mobile_touch_preview;
                     }
+                    ui.menu_button(egui::RichText::new("Audio").size(10.5), |ui| {
+                        ui.label(egui::RichText::new("AUDIO MIXER & MÚSICA (0 TOKENS)").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
+                        ui.checkbox(&mut self.audio.muted, "Silenciar Todo (Mute)");
+                        let mut master = self.audio.master_volume;
+                        if ui.add(egui::Slider::new(&mut master, 0.0..=1.2).text("Master")).changed() {
+                            self.audio.set_bus_volume(AudioBus::Master, master);
+                        }
+                        let mut music_v = *self.audio.bus_volumes.get(&AudioBus::Music).unwrap_or(&0.45);
+                        if ui.add(egui::Slider::new(&mut music_v, 0.0..=1.2).text("Música")).changed() {
+                            self.audio.set_bus_volume(AudioBus::Music, music_v);
+                        }
+                        let mut sfx_v = *self.audio.bus_volumes.get(&AudioBus::Sfx).unwrap_or(&0.85);
+                        if ui.add(egui::Slider::new(&mut sfx_v, 0.0..=1.2).text("SFX 3D")).changed() {
+                            self.audio.set_bus_volume(AudioBus::Sfx, sfx_v);
+                        }
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Aventura").clicked() {
+                                self.audio.start_ambient_music(AmbientMusicMood::Adventure);
+                            }
+                            if ui.small_button("Neon").clicked() {
+                                self.audio.start_ambient_music(AmbientMusicMood::NeonArena);
+                            }
+                            if ui.small_button("Dungeon").clicked() {
+                                self.audio.start_ambient_music(AmbientMusicMood::Dungeon);
+                            }
+                            if ui.small_button("Stop").clicked() {
+                                self.audio.stop_music();
+                            }
+                        });
+                    });
                     ui.menu_button(egui::RichText::new("Sky/AA").size(10.5), |ui| {
                         ui.label(egui::RichText::new("SKYBOX & HDRI IBL").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
                         for &preset in HdriPreset::all() {
@@ -3154,6 +3186,115 @@ impl LuroEditorApp {
                         format!("HP {:.0} | Pts {}", self.stdlib.player_hp, self.stdlib.score),
                         egui::FontId::proportional(13.5),
                         egui::Color32::WHITE,
+                    );
+                }
+
+                // Boss Health Bar (top-center when fighting a Behavior Tree Boss Guardian)
+                if let Some((boss_name, b_hp, b_max, phase)) = &self.stdlib.active_boss_hud {
+                    let bw = 340.0_f32.min(rect.width() * 0.52);
+                    let boss_rect = egui::Rect::from_center_size(
+                        egui::pos2(rect.center().x, rect.min.y + 52.0),
+                        egui::vec2(bw, 34.0),
+                    );
+                    ui.painter().rect_filled(boss_rect, 6.0, egui::Color32::from_rgba_unmultiplied(15, 18, 28, 224));
+                    let frac = (*b_hp / b_max.max(1.0)).clamp(0.0, 1.0);
+                    let fill_rect = egui::Rect::from_min_size(
+                        boss_rect.min + egui::vec2(3.0, 18.0),
+                        egui::vec2((boss_rect.width() - 6.0) * frac, 12.0),
+                    );
+                    let bar_col = if frac < 0.5 {
+                        egui::Color32::from_rgb(239, 68, 68)
+                    } else {
+                        egui::Color32::from_rgb(217, 119, 6)
+                    };
+                    ui.painter().rect_filled(fill_rect, 4.0, bar_col);
+                    ui.painter().text(
+                        boss_rect.min + egui::vec2(8.0, 9.0),
+                        egui::Align2::LEFT_CENTER,
+                        format!("{}  [{}]", boss_name, phase.label()),
+                        egui::FontId::proportional(11.0),
+                        egui::Color32::from_rgb(254, 226, 226),
+                    );
+                    ui.painter().text(
+                        egui::pos2(boss_rect.max.x - 8.0, boss_rect.min.y + 9.0),
+                        egui::Align2::RIGHT_CENTER,
+                        format!("{:.0}/{:.0}", b_hp, b_max),
+                        egui::FontId::proportional(10.5),
+                        egui::Color32::from_rgb(226, 232, 240),
+                    );
+                }
+
+                // Live Quest Tracker & Inventory Bar (top-left below Play pill)
+                if !self.stdlib.quests.is_empty() {
+                    let potions = *self.stdlib.inventory.get("HealthPotion").unwrap_or(&0);
+                    let crystals = *self.stdlib.inventory.get("EnergyCrystal").unwrap_or(&0);
+                    let q_h = 34.0 + (self.stdlib.quests.len() as f32) * 18.0;
+                    let q_rect = egui::Rect::from_min_size(
+                        egui::pos2(rect.min.x + 12.0, rect.min.y + 44.0),
+                        egui::vec2(236.0, q_h),
+                    );
+                    ui.painter().rect_filled(q_rect, 6.0, egui::Color32::from_rgba_unmultiplied(12, 16, 26, 200));
+                    ui.painter().rect_stroke(q_rect, 6.0, egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(71, 85, 105, 140)));
+                    ui.painter().text(
+                        q_rect.min + egui::vec2(10.0, 12.0),
+                        egui::Align2::LEFT_CENTER,
+                        format!("MISIONES  |  [Q] Pociones: {potions}  |  Cristales: {crystals}"),
+                        egui::FontId::proportional(10.0),
+                        egui::Color32::from_rgb(125, 211, 252),
+                    );
+                    for (idx, q) in self.stdlib.quests.iter().enumerate() {
+                        let y = q_rect.min.y + 28.0 + (idx as f32) * 18.0;
+                        let mark = if q.is_complete() { "[OK]" } else { "[  ]" };
+                        let col = if q.is_complete() {
+                            egui::Color32::from_rgb(52, 211, 153)
+                        } else {
+                            egui::Color32::from_rgb(226, 232, 240)
+                        };
+                        ui.painter().text(
+                            egui::pos2(q_rect.min.x + 10.0, y),
+                            egui::Align2::LEFT_CENTER,
+                            format!("{mark} {} ({}/{})", q.title, q.current, q.target),
+                            egui::FontId::proportional(10.5),
+                            col,
+                        );
+                    }
+                }
+
+                // NPC Interaction Hint & Dialogue Box (bottom-center)
+                if let Some(dlg) = &self.stdlib.active_dialogue {
+                    let dw = 460.0_f32.min(rect.width() - 32.0);
+                    let d_rect = egui::Rect::from_center_size(
+                        egui::pos2(rect.center().x, rect.max.y - 54.0),
+                        egui::vec2(dw, 68.0),
+                    );
+                    ui.painter().rect_filled(d_rect, 8.0, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 236));
+                    ui.painter().rect_stroke(d_rect, 8.0, egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(56, 189, 248)));
+                    ui.painter().text(
+                        d_rect.min + egui::vec2(12.0, 14.0),
+                        egui::Align2::LEFT_CENTER,
+                        &dlg.speaker,
+                        egui::FontId::proportional(12.0),
+                        egui::Color32::from_rgb(56, 189, 248),
+                    );
+                    ui.painter().text(
+                        d_rect.min + egui::vec2(12.0, 38.0),
+                        egui::Align2::LEFT_CENTER,
+                        &dlg.text,
+                        egui::FontId::proportional(11.5),
+                        egui::Color32::from_rgb(241, 245, 249),
+                    );
+                } else if let Some(hint) = &self.stdlib.nearby_npc_prompt {
+                    let h_rect = egui::Rect::from_center_size(
+                        egui::pos2(rect.center().x, rect.max.y - 40.0),
+                        egui::vec2(280.0, 28.0),
+                    );
+                    ui.painter().rect_filled(h_rect, 6.0, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 220));
+                    ui.painter().text(
+                        h_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        hint,
+                        egui::FontId::proportional(11.5),
+                        egui::Color32::from_rgb(253, 224, 71),
                     );
                 }
 
@@ -4238,6 +4379,48 @@ impl LuroEditorApp {
                 });
             }
 
+            let has_particles = self.world.ecs.get::<&ParticleEmitterComponent>(entity).is_ok();
+            if has_particles {
+                ui.add_space(6.0);
+                card_frame.show(ui, |ui| {
+                    egui::CollapsingHeader::new(egui::RichText::new("Emisor de Partículas GPU").strong()).default_open(true).show(ui, |ui| {
+                        if let Ok(mut em) = self.world.ecs.get::<&mut ParticleEmitterComponent>(entity) {
+                            ui.checkbox(&mut em.enabled, "Activo");
+                            ui.horizontal_wrapped(|ui| {
+                                for (lbl, preset_fn) in [
+                                    ("Fuego", ParticleEmitterComponent::fire as fn() -> ParticleEmitterComponent),
+                                    ("Magia", ParticleEmitterComponent::magic),
+                                    ("Chispas", ParticleEmitterComponent::sparks),
+                                    ("Humo", ParticleEmitterComponent::smoke),
+                                    ("Lluvia", ParticleEmitterComponent::rain),
+                                ] {
+                                    let is_cur = matches!(
+                                        (lbl, em.preset),
+                                        ("Fuego", ParticlePreset::Fire)
+                                            | ("Magia", ParticlePreset::Magic)
+                                            | ("Chispas", ParticlePreset::Sparks)
+                                            | ("Humo", ParticlePreset::Smoke)
+                                            | ("Lluvia", ParticlePreset::Rain)
+                                    );
+                                    if ui.selectable_label(is_cur, lbl).clicked() {
+                                        *em = preset_fn();
+                                    }
+                                }
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Color:");
+                                ui.color_edit_button_rgba_unmultiplied(&mut em.color);
+                            });
+                            ui.add(egui::Slider::new(&mut em.count, 4..=96).text("Cantidad"));
+                            ui.add(egui::Slider::new(&mut em.size, 0.04..=0.8).text("Tamaño"));
+                            ui.add(egui::Slider::new(&mut em.spread, 0.1..=10.0).text("Dispersión"));
+                            ui.add(egui::Slider::new(&mut em.speed, 0.2..=6.0).text("Velocidad"));
+                            ui.add(egui::Slider::new(&mut em.rise_height, 0.4..=10.0).text("Altura"));
+                        }
+                    });
+                });
+            }
+
             // --- Unity / Unreal Engine "+ Add Component" Menu ---
             ui.add_space(8.0);
             let mut add_action: Option<u8> = None;
@@ -4249,6 +4432,14 @@ impl LuroEditorApp {
                     }
                     if self.world.ecs.get::<&LightComponent>(entity).is_err() && ui.button("Luz Puntual").clicked() {
                         add_action = Some(2);
+                        ui.close_menu();
+                    }
+                    if !has_particles && ui.button("Partículas GPU (Fuego)").clicked() {
+                        add_action = Some(5);
+                        ui.close_menu();
+                    }
+                    if !has_particles && ui.button("Partículas GPU (Magia)").clicked() {
+                        add_action = Some(6);
                         ui.close_menu();
                     }
                     if !has_rb && ui.button("Física Estática (Collider Box)").clicked() {
@@ -4266,6 +4457,14 @@ impl LuroEditorApp {
                     }
                     if ui.button("Script: Enemigo Patrulla A*").clicked() {
                         add_action = Some(11);
+                        ui.close_menu();
+                    }
+                    if ui.button("Script: Jefe Guardián (Behavior Tree)").clicked() {
+                        add_action = Some(13);
+                        ui.close_menu();
+                    }
+                    if ui.button("Script: NPC con Diálogo [E]").clicked() {
+                        add_action = Some(14);
                         ui.close_menu();
                     }
                     if ui.button("Script: Coleccionable (+25 pts)").clicked() {
@@ -4326,9 +4525,23 @@ impl LuroEditorApp {
                             ),
                         );
                     }
+                    5 => {
+                        let _ = self.world.ecs.insert_one(entity, ParticleEmitterComponent::fire());
+                    }
+                    6 => {
+                        let _ = self.world.ecs.insert_one(entity, ParticleEmitterComponent::magic());
+                    }
                     10 => self.attach_script_to_selected("luro.movement.tps_3d"),
                     11 => self.attach_script_to_selected("luro.ai.patrol_enemy"),
                     12 => self.attach_script_to_selected("luro.gameplay.collectible"),
+                    13 => {
+                        let _ = self.world.ecs.insert_one(entity, Tag("Enemy".into()));
+                        self.attach_script_to_selected("luro.ai.boss_guardian");
+                    }
+                    14 => {
+                        let _ = self.world.ecs.insert_one(entity, Tag("Npc".into()));
+                        self.attach_script_to_selected("luro.npc.dialogue");
+                    }
                     20 => {
                         let _ = self.world.ecs.insert_one(entity, Tag("Player".into()));
                     }

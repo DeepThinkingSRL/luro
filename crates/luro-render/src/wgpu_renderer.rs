@@ -6,8 +6,8 @@ use crate::{FrameStats, Frustum, GraphicsQuality, ViewportCamera};
 use bytemuck::{Pod, Zeroable};
 use glam::{Mat4, Vec3};
 use luro_core::{
-    ColliderShape, GlobalTransform, LightComponent, LightKind, LuroWorld, MeshComponent, SceneMode,
-    SpriteComponent, StableId,
+    ColliderShape, GlobalTransform, LightComponent, LightKind, LuroWorld, MeshComponent,
+    ParticleEmitterComponent, ParticlePreset, SceneMode, SpriteComponent, StableId,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
@@ -2338,6 +2338,80 @@ impl WgpuSceneRenderer {
                         phase.sin() * 0.75,
                     );
                     push_particle_quad(&mut particle_verts, *center + offset, right, up, 0.14, *color);
+                }
+            }
+
+            // Per-entity configurable GPU ParticleEmitterComponent (Fire, Magic, Sparks, Smoke, Rain)
+            for (em_idx, (_e, (global, emitter))) in world
+                .ecs
+                .query::<(&GlobalTransform, &ParticleEmitterComponent)>()
+                .iter()
+                .enumerate()
+            {
+                if !emitter.enabled || emitter.count == 0 {
+                    continue;
+                }
+                let origin = global.0.transform_point3(Vec3::ZERO);
+                let count = emitter.count.min(96);
+                let base_size = emitter.size.clamp(0.03, 1.2);
+                for i in 0..count {
+                    let seed = (em_idx as f32) * 19.37 + (i as f32) * 2.399_963_2; // golden angle
+                    let life = (elapsed * emitter.speed.max(0.1) * 0.45 + (i as f32) / (count as f32)).fract();
+                    let (offset, size, mut col) = match emitter.preset {
+                        ParticlePreset::Fire => {
+                            let ang = seed + elapsed * 2.2;
+                            let r = emitter.spread * (1.0 - life * 0.65) * (0.25 + 0.75 * ((i * 7) % 10) as f32 / 10.0);
+                            let pos = Vec3::new(ang.cos() * r, life * emitter.rise_height, ang.sin() * r);
+                            let s = base_size * (1.15 - life * 0.75);
+                            let c = [
+                                (emitter.color[0] * (1.15 - life * 0.25)).min(1.5),
+                                emitter.color[1] * (1.0 - life * 0.65),
+                                emitter.color[2] * (1.0 - life * 0.9),
+                                emitter.color[3] * (1.0 - life),
+                            ];
+                            (pos, s, c)
+                        }
+                        ParticlePreset::Magic => {
+                            let ang = seed + elapsed * emitter.speed * 1.6 + life * 4.0;
+                            let r = emitter.spread * (0.55 + 0.45 * (life * std::f32::consts::PI).sin());
+                            let pos = Vec3::new(ang.cos() * r, life * emitter.rise_height, ang.sin() * r);
+                            let s = base_size * (0.7 + 0.5 * (life * std::f32::consts::PI).sin());
+                            let c = [
+                                emitter.color[0],
+                                emitter.color[1],
+                                emitter.color[2],
+                                emitter.color[3] * (life * std::f32::consts::PI).sin(),
+                            ];
+                            (pos, s, c)
+                        }
+                        ParticlePreset::Sparks => {
+                            let ang = seed;
+                            let horiz = emitter.spread * life;
+                            let y = (life * 2.2 - life * life * 2.2).max(0.0) * emitter.rise_height;
+                            let pos = Vec3::new(ang.cos() * horiz, y, ang.sin() * horiz);
+                            let s = base_size * (1.0 - life * 0.6);
+                            let c = [emitter.color[0] * 1.2, emitter.color[1] * 1.1, emitter.color[2], emitter.color[3] * (1.0 - life)];
+                            (pos, s, c)
+                        }
+                        ParticlePreset::Smoke => {
+                            let ang = seed + life * 1.2;
+                            let r = emitter.spread * (0.3 + life * 1.2);
+                            let pos = Vec3::new(ang.cos() * r, life * emitter.rise_height, ang.sin() * r);
+                            let s = base_size * (0.65 + life * 1.35);
+                            let c = [emitter.color[0], emitter.color[1], emitter.color[2], emitter.color[3] * (1.0 - life) * 0.75];
+                            (pos, s, c)
+                        }
+                        ParticlePreset::Rain => {
+                            let rx = ((seed * 13.7).sin()) * emitter.spread;
+                            let rz = ((seed * 29.3).cos()) * emitter.spread;
+                            let y = (1.0 - life) * emitter.rise_height;
+                            let pos = Vec3::new(rx, y, rz);
+                            let c = [emitter.color[0], emitter.color[1], emitter.color[2], emitter.color[3] * (1.0 - (life - 0.5).abs() * 1.4).max(0.15)];
+                            (pos, base_size, c)
+                        }
+                    };
+                    col[3] = col[3].clamp(0.05, 1.0);
+                    push_particle_quad(&mut particle_verts, origin + offset, right, up, size, col);
                 }
             }
             if !particle_verts.is_empty() {

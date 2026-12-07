@@ -4,15 +4,155 @@
 
 use glam::{Quat, Vec3};
 use luro_core::{
-    ColliderShape, EntityBlueprint, LightComponent, LightKind, LuroWorld, MeshComponent,
-    RigidBodyKind, SceneDocument, SceneMode, ScriptAttachment, ScriptList, SpriteComponent,
-    StableId, Tag, Transform3D, UiAnchor, UiCanvas, UiWidget, UiWidgetKind,
+    ColliderShape, EntityBlueprint, LightComponent, LightKind, LuroWorld, MeshComponent, Name,
+    ParticleEmitterComponent, RigidBodyKind, SceneDocument, SceneMode, ScriptAttachment,
+    ScriptList, SpriteComponent, StableId, Tag, Transform3D, UiAnchor, UiCanvas, UiWidget,
+    UiWidgetKind,
 };
 use luro_input::InputState;
 use luro_physics::{resolve_horizontal_collision_3d, NavGrid, PhysicsWorld};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
+
+// ============================================================================
+// Composable Behavior Tree Engine (Selector / Sequence / Condition / Action)
+// ============================================================================
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BehaviorStatus {
+    Success,
+    Failure,
+    Running,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BossPhase {
+    Patrol,
+    Chase,
+    ChargeDash,
+    RadialNova,
+    Enraged,
+}
+
+impl BossPhase {
+    pub fn label(&self) -> &'static str {
+        match self {
+            BossPhase::Patrol => "Patrulla",
+            BossPhase::Chase => "Persecución A*",
+            BossPhase::ChargeDash => "Embestida",
+            BossPhase::RadialNova => "Nova Radial",
+            BossPhase::Enraged => "Furioso (<50% HP)",
+        }
+    }
+}
+
+pub enum BehaviorNode<C> {
+    Selector(Vec<BehaviorNode<C>>),
+    Sequence(Vec<BehaviorNode<C>>),
+    Condition(fn(&C) -> bool),
+    Action(fn(&mut C) -> BehaviorStatus),
+}
+
+impl<C> BehaviorNode<C> {
+    pub fn tick(&self, ctx: &mut C) -> BehaviorStatus {
+        match self {
+            BehaviorNode::Selector(children) => {
+                for child in children {
+                    match child.tick(ctx) {
+                        BehaviorStatus::Failure => continue,
+                        other => return other,
+                    }
+                }
+                BehaviorStatus::Failure
+            }
+            BehaviorNode::Sequence(children) => {
+                for child in children {
+                    match child.tick(ctx) {
+                        BehaviorStatus::Success => continue,
+                        other => return other,
+                    }
+                }
+                BehaviorStatus::Success
+            }
+            BehaviorNode::Condition(pred) => {
+                if pred(ctx) {
+                    BehaviorStatus::Success
+                } else {
+                    BehaviorStatus::Failure
+                }
+            }
+            BehaviorNode::Action(act) => act(ctx),
+        }
+    }
+}
+
+struct BossBtContext {
+    dist_to_player: f32,
+    hp_ratio: f32,
+    dash_cd: f32,
+    nova_cd: f32,
+    chosen_phase: BossPhase,
+}
+
+fn build_boss_behavior_tree() -> BehaviorNode<BossBtContext> {
+    BehaviorNode::Selector(vec![
+        // Phase 1 priority: Enraged Radial Nova when < 50% HP and player is close
+        BehaviorNode::Sequence(vec![
+            BehaviorNode::Condition(|c| c.hp_ratio < 0.5 && c.nova_cd <= 0.0 && c.dist_to_player < 6.5),
+            BehaviorNode::Action(|c| {
+                c.chosen_phase = BossPhase::RadialNova;
+                BehaviorStatus::Success
+            }),
+        ]),
+        // Phase 2 priority: High-speed Charge Dash at mid-range
+        BehaviorNode::Sequence(vec![
+            BehaviorNode::Condition(|c| c.dash_cd <= 0.0 && c.dist_to_player > 2.8 && c.dist_to_player < 9.5),
+            BehaviorNode::Action(|c| {
+                c.chosen_phase = BossPhase::ChargeDash;
+                BehaviorStatus::Success
+            }),
+        ]),
+        // Phase 3: Enraged or normal A* chase
+        BehaviorNode::Sequence(vec![
+            BehaviorNode::Condition(|c| c.dist_to_player < 15.0),
+            BehaviorNode::Action(|c| {
+                c.chosen_phase = if c.hp_ratio < 0.5 {
+                    BossPhase::Enraged
+                } else {
+                    BossPhase::Chase
+                };
+                BehaviorStatus::Running
+            }),
+        ]),
+        // Fallback: Patrol
+        BehaviorNode::Action(|c| {
+            c.chosen_phase = BossPhase::Patrol;
+            BehaviorStatus::Running
+        }),
+    ])
+}
+
+#[derive(Debug, Clone)]
+pub struct QuestEntry {
+    pub id: String,
+    pub title: String,
+    pub current: u32,
+    pub target: u32,
+}
+
+impl QuestEntry {
+    pub fn is_complete(&self) -> bool {
+        self.current >= self.target.max(1)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveDialogue {
+    pub speaker: String,
+    pub text: String,
+    pub remaining_time: f32,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -83,7 +223,16 @@ pub struct StdlibRuntimeState {
     pub player_max_ammo: u32,
     pub ammo_regen_timer: f32,
     pub enemy_hp: HashMap<Uuid, f32>,
+    pub boss_dash_cd: HashMap<Uuid, f32>,
+    pub boss_nova_cd: HashMap<Uuid, f32>,
+    pub active_boss_hud: Option<(String, f32, f32, BossPhase)>,
     pub projectiles: Vec<ActiveProjectile>,
+    pub inventory: BTreeMap<String, u32>,
+    pub quests: Vec<QuestEntry>,
+    quests_initialized: bool,
+    pub talked_npcs: HashSet<Uuid>,
+    pub active_dialogue: Option<ActiveDialogue>,
+    pub nearby_npc_prompt: Option<String>,
     pub game_status: GamePlayStatus,
     pub elapsed: f32,
     pub events_emitted: Vec<String>,
@@ -109,7 +258,16 @@ impl Default for StdlibRuntimeState {
             player_max_ammo: 30,
             ammo_regen_timer: 0.0,
             enemy_hp: HashMap::new(),
+            boss_dash_cd: HashMap::new(),
+            boss_nova_cd: HashMap::new(),
+            active_boss_hud: None,
             projectiles: Vec::new(),
+            inventory: BTreeMap::from([("HealthPotion".into(), 2)]),
+            quests: Vec::new(),
+            quests_initialized: false,
+            talked_npcs: HashSet::new(),
+            active_dialogue: None,
+            nearby_npc_prompt: None,
             game_status: GamePlayStatus::Playing,
             elapsed: 0.0,
             events_emitted: Vec::new(),
@@ -134,7 +292,16 @@ impl StdlibRuntimeState {
         self.player_ammo = self.player_max_ammo;
         self.ammo_regen_timer = 0.0;
         self.enemy_hp.clear();
+        self.boss_dash_cd.clear();
+        self.boss_nova_cd.clear();
+        self.active_boss_hud = None;
         self.projectiles.clear();
+        self.inventory = BTreeMap::from([("HealthPotion".into(), 2)]);
+        self.quests.clear();
+        self.quests_initialized = false;
+        self.talked_npcs.clear();
+        self.active_dialogue = None;
+        self.nearby_npc_prompt = None;
         self.game_status = GamePlayStatus::Playing;
         self.elapsed = 0.0;
         self.events_emitted.clear();
@@ -142,6 +309,64 @@ impl StdlibRuntimeState {
         self.nav_built_for_count = 0;
         self.nav_repath_timer = 0.0;
         self.enemy_paths.clear();
+    }
+
+    fn init_quests_from_world(&mut self, world: &LuroWorld) {
+        self.quests.clear();
+        let collectibles = world
+            .ecs
+            .query::<&Tag>()
+            .iter()
+            .filter(|(_, t)| t.0 == "Collectible")
+            .count() as u32;
+        let enemies = world
+            .ecs
+            .query::<&Tag>()
+            .iter()
+            .filter(|(_, t)| t.0 == "Enemy")
+            .count() as u32;
+        let has_npc = world
+            .ecs
+            .query::<&ScriptList>()
+            .iter()
+            .any(|(_, s)| s.0.iter().any(|a| a.script_uri == "luro.npc.dialogue"));
+
+        if has_npc {
+            self.quests.push(QuestEntry {
+                id: "talk_npc".into(),
+                title: "Hablar con el Aldeano [E]".into(),
+                current: 0,
+                target: 1,
+            });
+        }
+        if collectibles > 0 {
+            self.quests.push(QuestEntry {
+                id: "collect_all".into(),
+                title: "Recolectar Cristales / Tesoros".into(),
+                current: 0,
+                target: collectibles,
+            });
+        }
+        if enemies > 0 {
+            self.quests.push(QuestEntry {
+                id: "defeat_enemies".into(),
+                title: "Derrotar Guardianes".into(),
+                current: 0,
+                target: enemies,
+            });
+        }
+        self.quests_initialized = true;
+    }
+
+    fn update_quest_progress(&mut self) {
+        for q in &mut self.quests {
+            match q.id.as_str() {
+                "talk_npc" => q.current = (!self.talked_npcs.is_empty()) as u32,
+                "collect_all" => q.current = self.collected_count.min(q.target),
+                "defeat_enemies" => q.current = self.enemies_defeated.min(q.target),
+                _ => {}
+            }
+        }
     }
 
     /// Synchronizes live HP, score, and ammo into the active `UiCanvas` HUD widgets.
@@ -253,8 +478,32 @@ impl StdlibRuntimeState {
             return;
         }
 
+        if !self.quests_initialized {
+            self.init_quests_from_world(world);
+        }
+        if let Some(dlg) = &mut self.active_dialogue {
+            dlg.remaining_time -= dt;
+            if dlg.remaining_time <= 0.0 {
+                self.active_dialogue = None;
+            }
+        }
+        self.nearby_npc_prompt = None;
+        self.active_boss_hud = None;
+
         if self.nav_built_for_count != world.entity_count() {
             self.rebuild_navgrid(world, &ground_height);
+        }
+
+        // Health Potion consumption on Q
+        if input.is_action_just_pressed("use_potion") && self.player_hp < self.player_max_hp {
+            if let Some(pots) = self.inventory.get_mut("HealthPotion") {
+                if *pots > 0 {
+                    *pots -= 1;
+                    self.player_hp = (self.player_hp + 35.0).min(self.player_max_hp);
+                    self.events_emitted.push("sfx:coin".into());
+                    self.events_emitted.push("ui:healed".into());
+                }
+            }
         }
 
         let move_x = (input.is_action_pressed("move_right") as i32
@@ -501,6 +750,144 @@ impl StdlibRuntimeState {
                         t.position.y = g + 1.25 + (self.elapsed * 3.0).sin() * 0.16;
                     }
                 }
+                "luro.ai.boss_guardian" => {
+                    let max_hp = parse_f32(params, "max_hp", 180.0);
+                    let cur_hp = *self.enemy_hp.entry(*uuid).or_insert(max_hp);
+                    let dash_cd = self.boss_dash_cd.entry(*uuid).or_insert(1.5);
+                    *dash_cd = (*dash_cd - dt).max(0.0);
+                    let nova_cd = self.boss_nova_cd.entry(*uuid).or_insert(2.0);
+                    *nova_cd = (*nova_cd - dt).max(0.0);
+
+                    let cur_pos = world
+                        .ecs
+                        .get::<&Transform3D>(entity)
+                        .ok()
+                        .map(|t| t.position);
+                    let boss_name = world
+                        .ecs
+                        .get::<&Name>(entity)
+                        .ok()
+                        .map(|n| n.0.clone())
+                        .unwrap_or_else(|| "Boss Guardian".into());
+                    let Some(cur_pos) = cur_pos else { continue };
+
+                    let dist_to_player = player_pos
+                        .map(|p| Vec3::new(p.x - cur_pos.x, 0.0, p.z - cur_pos.z).length())
+                        .unwrap_or(99.0);
+
+                    let mut bt_ctx = BossBtContext {
+                        dist_to_player,
+                        hp_ratio: (cur_hp / max_hp.max(1.0)).clamp(0.0, 1.0),
+                        dash_cd: *self.boss_dash_cd.get(uuid).unwrap_or(&0.0),
+                        nova_cd: *self.boss_nova_cd.get(uuid).unwrap_or(&0.0),
+                        chosen_phase: BossPhase::Patrol,
+                    };
+                    let tree = build_boss_behavior_tree();
+                    tree.tick(&mut bt_ctx);
+
+                    let mut desired_pos = cur_pos;
+                    let mut target_yaw: Option<f32> = None;
+
+                    match bt_ctx.chosen_phase {
+                        BossPhase::RadialNova => {
+                            self.boss_nova_cd.insert(*uuid, 4.2);
+                            self.events_emitted.push("sfx:laser".into());
+                            if dist_to_player < 4.5 && self.player_invuln_timer <= 0.0 {
+                                self.player_hp = (self.player_hp - 22.0).max(0.0);
+                                self.player_invuln_timer = 0.9;
+                                self.events_emitted.push("sfx:player_hurt".into());
+                                if self.player_hp <= 0.0 {
+                                    self.game_status = GamePlayStatus::Defeated;
+                                    self.events_emitted.push("game:defeated".into());
+                                }
+                            }
+                        }
+                        BossPhase::ChargeDash => {
+                            self.boss_dash_cd.insert(*uuid, 3.0);
+                            if let Some(p_pos) = player_pos {
+                                let dir = Vec3::new(p_pos.x - cur_pos.x, 0.0, p_pos.z - cur_pos.z).normalize_or_zero();
+                                desired_pos += dir * (12.5 * dt);
+                                target_yaw = Some(dir.x.atan2(dir.z));
+                                self.events_emitted.push("sfx:slash".into());
+                            }
+                        }
+                        BossPhase::Chase | BossPhase::Enraged => {
+                            if let Some(p_pos) = player_pos {
+                                let mult = if bt_ctx.chosen_phase == BossPhase::Enraged { 4.2 } else { 2.9 };
+                                let needs_path = should_repath
+                                    || self.enemy_paths.get(uuid).map(|p| p.is_empty()).unwrap_or(true);
+                                if needs_path {
+                                    if let Some(new_path) = self.nav_grid.find_path(cur_pos, p_pos) {
+                                        self.enemy_paths.insert(*uuid, new_path);
+                                    }
+                                }
+                                let mut target = p_pos;
+                                if let Some(path) = self.enemy_paths.get_mut(uuid) {
+                                    while let Some(&wp) = path.first() {
+                                        if Vec3::new(wp.x - cur_pos.x, 0.0, wp.z - cur_pos.z).length() < 0.7 && path.len() > 1 {
+                                            path.remove(0);
+                                        } else {
+                                            target = wp;
+                                            break;
+                                        }
+                                    }
+                                }
+                                let dir = Vec3::new(target.x - cur_pos.x, 0.0, target.z - cur_pos.z).normalize_or_zero();
+                                desired_pos += dir * (mult * dt);
+                                target_yaw = Some(dir.x.atan2(dir.z));
+                            }
+                        }
+                        BossPhase::Patrol => {
+                            let vx = (self.elapsed * 1.4).cos() * 2.0;
+                            desired_pos.x += vx * dt;
+                            target_yaw = Some(if vx >= 0.0 { 1.4 } else { -1.4 });
+                        }
+                    }
+
+                    let resolved = resolve_horizontal_collision_3d(world, *uuid, cur_pos, desired_pos, 0.72);
+                    if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
+                        t.position.x = resolved.x.clamp(-22.0, 22.0);
+                        t.position.z = resolved.z.clamp(-22.0, 22.0);
+                        if let Some(yaw) = target_yaw {
+                            t.rotation = t.rotation.slerp(Quat::from_rotation_y(yaw), (dt * 7.0).min(1.0));
+                        }
+                        let g = ground_height(t.position.x, t.position.z);
+                        t.position.y = g + 1.55 + (self.elapsed * 2.4).sin() * 0.14;
+                    }
+                    self.active_boss_hud = Some((boss_name, cur_hp.max(0.0), max_hp, bt_ctx.chosen_phase));
+                }
+                "luro.npc.dialogue" => {
+                    if let Some(p_pos) = player_pos {
+                        let npc_pos = world.ecs.get::<&Transform3D>(entity).ok().map(|t| t.position);
+                        let npc_name = world
+                            .ecs
+                            .get::<&Name>(entity)
+                            .ok()
+                            .map(|n| n.0.clone())
+                            .unwrap_or_else(|| "Aldeano".into());
+                        if let Some(np) = npc_pos {
+                            if (np - p_pos).length() < 3.4 {
+                                self.nearby_npc_prompt = Some(format!("Presiona [E] para hablar con {npc_name}"));
+                                if input.is_action_just_pressed("interact") {
+                                    let text = params
+                                        .get("dialogue")
+                                        .cloned()
+                                        .unwrap_or_else(|| "Bienvenido al Valle! Recolecta los cristales y derrota a los guardianes. Usa [F] para atacar y [Q] para pociones.".into());
+                                    if self.talked_npcs.insert(*uuid) {
+                                        *self.inventory.entry("HealthPotion".into()).or_insert(0) += 1;
+                                        self.score += 20;
+                                    }
+                                    self.active_dialogue = Some(ActiveDialogue {
+                                        speaker: npc_name,
+                                        text,
+                                        remaining_time: 6.0,
+                                    });
+                                    self.events_emitted.push("sfx:coin".into());
+                                }
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -520,6 +907,8 @@ impl StdlibRuntimeState {
                         .unwrap_or(10);
                     self.score += pts;
                     self.collected_count += 1;
+                    let item_key = if pts >= 100 { "AncientRelic" } else { "EnergyCrystal" };
+                    *self.inventory.entry(item_key.into()).or_insert(0) += 1;
                     self.events_emitted.push("sfx:coin".into());
                     collected_uuids.push(stable.0);
                 }
@@ -701,6 +1090,7 @@ impl StdlibRuntimeState {
             }
         }
 
+        self.update_quest_progress();
         self.sync_ui_canvas(world);
     }
 }
@@ -1105,12 +1495,28 @@ pub mod procedural {
         });
         scene.entities.push(player);
 
-        // Ancient Temple Ruin Arch ahead of Player
+        // Ancient Temple Ruin Arch ahead of Player (with live Magic GPU Particles!)
         let mut arch = EntityBlueprint::new("TemplePortal");
         arch.transform = Transform3D::from_xyz(0.0, 0.0, -6.5);
         arch.transform.scale = Vec3::splat(1.25);
         arch.mesh = Some(MeshComponent::primitive("builtin://ruin_arch", [1.0, 1.0, 1.0, 1.0]));
+        arch.particle_emitter = Some(ParticleEmitterComponent::magic());
         scene.entities.push(arch);
+
+        // Friendly Village Elder NPC with Quest Dialogue ([E] to talk + free Health Potion)
+        let mut elder = EntityBlueprint::new("VillageElder");
+        elder.tag = Some("Npc".into());
+        elder.transform = Transform3D::from_xyz(-4.2, 0.75, -1.2);
+        elder.transform.scale = Vec3::splat(0.92);
+        elder.mesh = Some(MeshComponent::primitive("builtin://hero", [0.85, 0.92, 1.0, 1.0]));
+        elder.scripts.push(ScriptAttachment {
+            script_uri: "luro.npc.dialogue".into(),
+            params: BTreeMap::from([(
+                "dialogue".into(),
+                "Saludos aventurero! Reúne los Cristales y vence a los Guardianes. Te doy +1 Poción de Vida [Q]!".into(),
+            )]),
+        });
+        scene.entities.push(elder);
 
         // Village Cottage & Watchtower (with static physics colliders for Rapier & NavGrid)
         let mut cottage = EntityBlueprint::new("VillageCottage");
@@ -1734,5 +2140,65 @@ mod tests {
             *stdlib.enemy_hp.get(&enemy_id).unwrap_or(&60.0) < 60.0,
             "Plasma bolt should hit and damage the target drone"
         );
+    }
+
+    #[test]
+    fn boss_behavior_tree_npc_dialogue_quests_and_potions_work() {
+        let mut scene = SceneDocument::new("BossAndNpcArena", SceneMode::D3);
+        let mut player = EntityBlueprint::new("HeroPlayer");
+        player.tag = Some("Player".into());
+        player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+        player.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.tps_3d".into(),
+            params: BTreeMap::new(),
+        });
+        scene.entities.push(player);
+
+        let mut elder = EntityBlueprint::new("VillageElder");
+        elder.tag = Some("Npc".into());
+        elder.transform = Transform3D::from_xyz(1.5, 0.85, 0.0);
+        elder.scripts.push(ScriptAttachment {
+            script_uri: "luro.npc.dialogue".into(),
+            params: BTreeMap::new(),
+        });
+        scene.entities.push(elder);
+
+        let mut boss = EntityBlueprint::new("TitanBoss");
+        boss.tag = Some("Enemy".into());
+        boss.transform = Transform3D::from_xyz(0.0, 1.5, 4.0);
+        boss.scripts.push(ScriptAttachment {
+            script_uri: "luro.ai.boss_guardian".into(),
+            params: BTreeMap::from([("max_hp".into(), "180".into())]),
+        });
+        let boss_id = boss.uuid;
+        scene.entities.push(boss);
+
+        let mut world = LuroWorld::from_scene(&scene);
+        let mut stdlib = StdlibRuntimeState::default();
+        let mut input = InputState::new(InputMap::default_action_map());
+
+        // 1. Talk to NPC with [E] -> opens dialogue, awards +1 potion & completes NPC quest
+        input.set_source(InputSource::Key("E".into()), true);
+        stdlib.tick(&mut world, &input, 0.05);
+        assert!(stdlib.active_dialogue.is_some());
+        assert_eq!(*stdlib.inventory.get("HealthPotion").unwrap_or(&0), 3);
+        assert!(stdlib.quests.iter().any(|q| q.id == "talk_npc" && q.is_complete()));
+
+        // 2. Drop boss HP below 50% and expire nova cooldown -> Behavior Tree triggers RadialNova!
+        input.begin_frame();
+        input.set_source(InputSource::Key("E".into()), false);
+        stdlib.enemy_hp.insert(boss_id, 70.0);
+        stdlib.boss_nova_cd.insert(boss_id, 0.0);
+        stdlib.tick(&mut world, &input, 0.05);
+        assert!(stdlib.player_hp < 100.0, "Boss RadialNova should damage nearby player");
+        assert_eq!(stdlib.active_boss_hud.as_ref().map(|b| b.3), Some(BossPhase::RadialNova));
+
+        // 3. Drink Health Potion with [Q] -> restores HP & consumes 1 potion
+        let hp_before = stdlib.player_hp;
+        input.begin_frame();
+        input.set_source(InputSource::Key("Q".into()), true);
+        stdlib.tick(&mut world, &input, 0.05);
+        assert!(stdlib.player_hp > hp_before);
+        assert_eq!(*stdlib.inventory.get("HealthPotion").unwrap_or(&0), 2);
     }
 }

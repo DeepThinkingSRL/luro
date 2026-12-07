@@ -77,6 +77,14 @@ impl InputMap {
                 InputSource::TouchVirtualButton("Interact".into()),
             ],
         );
+        actions.insert(
+            "use_potion".to_string(),
+            vec![
+                InputSource::Key("Q".into()),
+                InputSource::GamepadButton("East".into()),
+                InputSource::TouchVirtualButton("Potion".into()),
+            ],
+        );
         Self { actions }
     }
 }

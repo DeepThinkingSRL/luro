@@ -13,8 +13,8 @@ use crate::{
 use glam::{Quat, Vec3};
 use luro_core::{
     AiBudgetMode, ColliderShape, EntityBlueprint, LightComponent, LightKind, LuroWorld,
-    MeshComponent, Name, RigidBodyKind, SceneDocument, ScriptAttachment, ScriptList, StableId, Tag,
-    Transform3D,
+    MeshComponent, Name, ParticleEmitterComponent, RigidBodyKind, SceneDocument, ScriptAttachment,
+    ScriptList, StableId, Tag, Transform3D,
 };
 use luro_vault::{AssetKind, VaultIndex};
 use serde::{Deserialize, Serialize};
@@ -1398,7 +1398,7 @@ impl AiSceneAgent {
                 BiomeKind::DesertRuins
             } else if lower.contains("cyber") || lower.contains("neon") || lower.contains("futur") {
                 BiomeKind::CyberNeon
-            } else if lower.contains("aldea") || lower.contains("village") || lower.contains("pueblo") {
+            } else if (lower.contains("aldea") && !lower.contains("aldeano")) || lower.contains("village") || lower.contains("pueblo") {
                 BiomeKind::Village
             } else {
                 BiomeKind::Forest
@@ -1511,6 +1511,107 @@ impl AiSceneAgent {
             vault.record_reuse(300);
             tokens_saved += 300;
             actions.push(format!("Añadida luz dinámica puntual ({col_name}) con brillo HDR Bloom"));
+        }
+
+        // 1E. GPU Particle Emitters ("agrega fuego", "pon hoguera", "lluvia", "partículas mágicas", "humo")
+        if lower.contains("fuego")
+            || lower.contains("hoguera")
+            || lower.contains("lluvia")
+            || lower.contains("humo")
+            || lower.contains("chispas")
+            || lower.contains("magia")
+            || lower.contains("particula")
+            || lower.contains("partícula")
+            || lower.contains("fire")
+            || lower.contains("rain")
+            || lower.contains("smoke")
+            || lower.contains("sparks")
+        {
+            let (label, emitter, light_col) = if lower.contains("lluvia") || lower.contains("rain") {
+                ("RainWeather", ParticleEmitterComponent::rain(), None)
+            } else if lower.contains("humo") || lower.contains("smoke") {
+                ("SmokeEmitter", ParticleEmitterComponent::smoke(), None)
+            } else if lower.contains("magia") || lower.contains("magic") {
+                ("MagicAura", ParticleEmitterComponent::magic(), Some([0.32, 0.85, 1.0]))
+            } else if lower.contains("chispas") || lower.contains("sparks") {
+                ("SparkFountain", ParticleEmitterComponent::sparks(), Some([1.0, 0.86, 0.28]))
+            } else {
+                ("CampfireVFX", ParticleEmitterComponent::fire(), Some([1.0, 0.56, 0.18]))
+            };
+            let mut fx = EntityBlueprint::new(format!("{label}_{}", world.entity_count() + 1));
+            let y = height_sampler(2.5, -1.5);
+            fx.transform = Transform3D::from_xyz(2.5, y + 0.35, -1.5);
+            fx.mesh = Some(MeshComponent::primitive("builtin://rock", [0.35, 0.32, 0.30, 1.0]));
+            fx.transform.scale = Vec3::splat(0.45);
+            if let Some(col) = light_col {
+                fx.light = Some(LightComponent {
+                    kind: LightKind::Point,
+                    color: col,
+                    intensity: 3.2,
+                    shadows: false,
+                });
+            }
+            let preset_name = emitter.preset.label();
+            fx.particle_emitter = Some(emitter);
+            focus_entity = Some(fx.uuid);
+            world.spawn_blueprint(&fx);
+            vault.record_reuse(350);
+            tokens_saved += 350;
+            actions.push(format!("Añadido emisor GPU de partículas ({preset_name}) (0 tokens)"));
+        }
+
+        // 1F. Multi-Phase Behavior Tree Boss Guardian ("agrega jefe", "boss", "titan")
+        if lower.contains("jefe") || lower.contains("boss") || lower.contains("titan") || lower.contains("titán") {
+            let mut boss = EntityBlueprint::new(format!("TitanBoss_{}", world.entity_count() + 1));
+            boss.tag = Some("Enemy".into());
+            let y = height_sampler(0.0, -4.5);
+            boss.transform = Transform3D::from_xyz(0.0, y + 1.55, -4.5);
+            boss.transform.scale = Vec3::splat(1.75);
+            boss.mesh = Some(MeshComponent {
+                mesh_uri: "builtin://sentinel".into(),
+                material_uri: Some("tex://metal".into()),
+                base_color: [1.0, 0.32, 0.24, 1.0],
+                metallic: 0.78,
+                roughness: 0.24,
+                cast_shadows: true,
+            });
+            boss.particle_emitter = Some(ParticleEmitterComponent::sparks());
+            boss.scripts.push(ScriptAttachment {
+                script_uri: "luro.ai.boss_guardian".into(),
+                params: BTreeMap::from([("max_hp".into(), "180".into())]),
+            });
+            focus_entity = Some(boss.uuid);
+            world.spawn_blueprint(&boss);
+            vault.record_reuse(600);
+            tokens_saved += 600;
+            actions.push("Añadido Jefe Guardián con Behavior Tree multifase (Embestida + Nova Radial + A*)".into());
+        }
+
+        // 1G. Interactive Quest NPC ("agrega aldeano", "npc", "mision", "dialogo")
+        if lower.contains("aldeano")
+            || lower.contains("npc")
+            || lower.contains("mision")
+            || lower.contains("misión")
+            || lower.contains("dialogo")
+            || lower.contains("diálogo")
+        {
+            let mut npc = EntityBlueprint::new(format!("QuestNpc_{}", world.entity_count() + 1));
+            npc.tag = Some("Npc".into());
+            let y = height_sampler(-2.6, 0.5);
+            npc.transform = Transform3D::from_xyz(-2.6, y + 0.75, 0.5);
+            npc.mesh = Some(MeshComponent::primitive("builtin://hero", [0.80, 0.94, 1.0, 1.0]));
+            npc.scripts.push(ScriptAttachment {
+                script_uri: "luro.npc.dialogue".into(),
+                params: BTreeMap::from([(
+                    "dialogue".into(),
+                    "Hola viajero! Explora el valle, vence a los enemigos con [F] y cura tu vida con [Q]!".into(),
+                )]),
+            });
+            focus_entity = Some(npc.uuid);
+            world.spawn_blueprint(&npc);
+            vault.record_reuse(400);
+            tokens_saved += 400;
+            actions.push("Añadido NPC interactivo con misión y diálogo ([E] en Play Mode)".into());
         }
 
         // 2. Atmosphere / Lighting presets
@@ -1681,7 +1782,7 @@ impl AiSceneAgent {
             actions.push(format!("Añadidos {n} árboles estilizados al mundo (0 tokens)"));
         }
 
-        if lower.contains("aldea") || lower.contains("pueblo") || lower.contains("village") || lower.contains("casa") || lower.contains("house") {
+        if (lower.contains("aldea") && !lower.contains("aldeano")) || lower.contains("pueblo") || lower.contains("village") || lower.contains("casa") || lower.contains("house") {
             let n = extract_count_near(&lower, &["casa", "house", "aldea", "village"])
                 .unwrap_or(if lower.contains("aldea") || lower.contains("village") { 3 } else { 1 })
                 .clamp(1, 8);
@@ -2140,5 +2241,32 @@ mod tests {
                 t.position
             );
         }
+    }
+
+    #[test]
+    fn copilot_spawns_particles_boss_and_quest_npc_with_zero_tokens() {
+        let doc = luro_stdlib::procedural::generate_3d_adventure_scene("VfxBossTest", 7);
+        let mut world = LuroWorld::from_scene(&doc);
+        let initial = world.entity_count();
+        let mut vault = VaultIndex::with_stdlib();
+
+        let agent = AiSceneAgent::new(AiBudgetMode::ZeroCostLocal);
+        let reply = agent.execute_prompt(
+            "Agrega una hoguera con fuego, un jefe titan y un aldeano npc con mision",
+            &mut world,
+            None,
+            &mut vault,
+            None,
+        );
+
+        assert_eq!(reply.tokens_used, 0);
+        assert_eq!(world.entity_count(), initial + 3);
+        let has_fire_emitter = world
+            .ecs
+            .query::<&ParticleEmitterComponent>()
+            .iter()
+            .count()
+            >= 2;
+        assert!(has_fire_emitter, "Should have spawned GPU particle emitters");
     }
 }

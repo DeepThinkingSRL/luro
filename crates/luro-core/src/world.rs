@@ -93,6 +93,9 @@ impl LuroWorld {
         if let Some(prefab_src) = &bp.prefab_source {
             let _ = self.ecs.insert_one(entity, PrefabSource(prefab_src.clone()));
         }
+        if let Some(emitter) = &bp.particle_emitter {
+            let _ = self.ecs.insert_one(entity, emitter.clone());
+        }
 
         self.uuid_to_entity.insert(bp.uuid, entity);
         entity
@@ -149,6 +152,11 @@ impl LuroWorld {
                 .get::<&PrefabSource>(entity)
                 .ok()
                 .map(|p| p.0.clone()),
+            particle_emitter: self
+                .ecs
+                .get::<&crate::scene::ParticleEmitterComponent>(entity)
+                .ok()
+                .map(|e| (*e).clone()),
         })
     }
 
@@ -355,6 +363,11 @@ impl LuroWorld {
                     .get::<&PrefabSource>(entity)
                     .ok()
                     .map(|p| p.0.clone()),
+                particle_emitter: self
+                    .ecs
+                    .get::<&crate::scene::ParticleEmitterComponent>(entity)
+                    .ok()
+                    .map(|e| (*e).clone()),
             });
         }
 
