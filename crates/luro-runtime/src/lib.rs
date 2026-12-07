@@ -8,6 +8,7 @@
 pub mod cooker;
 pub mod mods;
 pub mod steam;
+pub mod wasm;
 
 pub use cooker::{
     cook_and_export, inspect_lpak_index, CookReport, ExportTarget, StreamingChunkEntry,
@@ -19,6 +20,7 @@ pub use luro_net::{
 };
 pub use mods::{load_workshop_mods, ModLoadReport};
 pub use steam::{SteamPlatform, SteamProfileState};
+pub use wasm::{WebFrameSummary, WebRuntimeBridge};
 
 use glam::{Quat, Vec3};
 use luro_audio::{AmbientMusicMood, AudioEngine, ProceduralSfxPreset};
@@ -26,7 +28,7 @@ use luro_core::{
     EntityBlueprint, EventBus, GameClock, LuroWorld, MeshComponent, SceneDocument, SceneMode,
     StableId, Tag, Transform3D, UiWidgetKind,
 };
-use luro_input::{InputMap, InputSource, InputState};
+use luro_input::{HardwareGamepadPoller, InputMap, InputSource, InputState};
 use luro_physics::PhysicsWorld;
 use luro_render::{
     EditableTerrain, FrameStats, GpuHudRenderer, HeadlessRenderer, RenderBackend, RenderError,
@@ -89,6 +91,7 @@ pub struct LuroRuntime {
     pub physics: PhysicsWorld,
     pub terrain: EditableTerrain,
     pub input: InputState,
+    pub gamepad: HardwareGamepadPoller,
     pub audio: AudioEngine,
     pub scripts: ScriptHost,
     pub stdlib: StdlibRuntimeState,
@@ -145,6 +148,7 @@ impl LuroRuntime {
             physics,
             terrain,
             input: InputState::new(input_map),
+            gamepad: HardwareGamepadPoller::new(),
             audio: AudioEngine::new_silent(),
             scripts,
             stdlib: StdlibRuntimeState::default(),
@@ -1027,6 +1031,7 @@ impl ApplicationHandler for StandaloneApp {
                 self.last_frame = now;
 
                 if !self.paused {
+                    self.runtime.gamepad.poll_into(&mut self.runtime.input);
                     let _ = self.runtime.step_simulation(dt);
                 }
 

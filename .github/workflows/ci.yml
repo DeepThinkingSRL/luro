@@ -38,3 +38,15 @@ jobs:
         run: |
           cargo run -p luro-cli -- doctor
           cargo run -p luro-cli -- smoke --3d
+
+  wasm32-web-check:
+    name: Verify WASM32 WebGPU Core Targets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Check core & input crates for wasm32-unknown-unknown
+        run: cargo check -p luro-core -p luro-input --target wasm32-unknown-unknown

@@ -85,6 +85,44 @@ impl ScriptHost {
         self.elapsed = 0.0;
     }
 
+    /// Returns all live persistent `get_state`/`set_state` script variable maps for `entity_uuid` (Live Debugger).
+    pub fn entity_state_entries(&self, entity_uuid: Uuid) -> Vec<(String, BTreeMap<String, String>)> {
+        let mut out: Vec<(String, BTreeMap<String, String>)> = self
+            .entity_state
+            .iter()
+            .filter(|((eid, _), _)| *eid == entity_uuid)
+            .map(|((_, uri), vars)| (uri.clone(), vars.clone()))
+            .collect();
+        out.sort_by(|a, b| a.0.cmp(&b.0));
+        out
+    }
+
+    /// Injects or mutates a persistent Luau/Blueprint state variable live during Play Mode.
+    pub fn set_entity_state_var(
+        &mut self,
+        entity_uuid: Uuid,
+        script_uri: impl Into<String>,
+        key: impl Into<String>,
+        value: impl Into<String>,
+    ) {
+        self.entity_state
+            .entry((entity_uuid, script_uri.into()))
+            .or_default()
+            .insert(key.into(), value.into());
+    }
+
+    /// Removes a persistent Luau/Blueprint state variable live during Play Mode.
+    pub fn remove_entity_state_var(&mut self, entity_uuid: Uuid, script_uri: &str, key: &str) {
+        if let Some(vars) = self.entity_state.get_mut(&(entity_uuid, script_uri.to_string())) {
+            vars.remove(key);
+        }
+    }
+
+    /// Counts total live script state variables currently tracked across all entities.
+    pub fn total_live_state_vars(&self) -> usize {
+        self.entity_state.values().map(|m| m.len()).sum()
+    }
+
     pub fn register_script(&mut self, uri: impl Into<String>, source: impl Into<String>) -> Result<(), ScriptError> {
         let src = source.into();
         self.validate_luau_source(&src)?;
@@ -614,5 +652,42 @@ end
         let t = world.ecs.get::<&Transform3D>(entity).unwrap();
         assert!((t.position.x - 6.0).abs() < 1e-3);
         assert!(t.rotation != Quat::IDENTITY);
+    }
+
+    #[test]
+    fn live_debugger_inspects_and_mutates_entity_script_state() {
+        let mut host = ScriptHost::new(SandboxPolicy::default());
+        let src = r#"
+--!strict
+function on_update(dt: number)
+    local count = get_state("hits", 0) + 1
+    set_state("hits", count)
+end
+"#;
+        host.register_script("scripts/counter.luau", src).unwrap();
+
+        let mut doc = SceneDocument::new("DebuggerTest", SceneMode::D3);
+        let mut bp = EntityBlueprint::new("CounterObj");
+        let id = bp.uuid;
+        bp.scripts.push(ScriptAttachment {
+            script_uri: "scripts/counter.luau".into(),
+            params: BTreeMap::new(),
+        });
+        doc.entities.push(bp);
+
+        let mut world = LuroWorld::from_scene(&doc);
+        let input = InputState::default();
+
+        host.tick_custom_scripts(&mut world, &input, 0.016);
+        let entries = host.entity_state_entries(id);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].1.get("hits").map(String::as_str), Some("1"));
+
+        // Live Debugger overrides "hits" to "41" mid-Play Mode -> next tick advances to "42"
+        host.set_entity_state_var(id, "scripts/counter.luau", "hits", "41");
+        host.tick_custom_scripts(&mut world, &input, 0.016);
+        let updated = host.entity_state_entries(id);
+        assert_eq!(updated[0].1.get("hits").map(String::as_str), Some("42"));
+        assert!(host.total_live_state_vars() >= 1);
     }
 }

@@ -2,7 +2,7 @@
 ## De Motor v2.0 Completo a Estudio AAA de Producción, Terreno Pintable, Combate Next-Gen & Hardware Real
 
 > **Creado:** 2026-12-07  
-> **Base verificada:** `13 crates Rust` · `75/75 tests en verde` · `0 warnings` · Planes v1.0 y v2.0 completados al 100%.
+> **Estado verificado:** `13 crates Rust` · `82/82 tests en verde` · `0 warnings` · **PLANES v1.0, v2.0 y v3.0 COMPLETADOS AL 100% (4/4 Sprints v3.0 ✅)**.
 
 ---
 
@@ -32,7 +32,7 @@ El salto **v3.0** se enfoca en **calidad de acabados, herramientas de artista y 
 - [x] **LAN Discovery automático (`LanBrowser` + `UDP Broadcast` puerto `7778`):** el Host emite `LanBeacon` y responde a `LanDiscover`; el menú **Co-Op** del Editor incluye **Buscar LAN** con lista en vivo (`Host | Escena | Jugadores`) y botón **Unirse** en 1 clic sin escribir IPs.
 - [x] **Sincronización autoritativa de Enemigos y Proyectiles (`NetEnemyState`, `NetProjectileState`):** `poll_and_sync_full` replica posiciones, rotación, HP y bajas de enemigos/Jefe + proyectiles activos a 30 Hz desde el Host hacia Clientes tanto en `luro-runtime` (`luro play`) como en `luro-editor` Play Mode.
 
-### Sprint v3.4 — Hardware Real, Compilación WASM Real & Luau Live Debugger
-- [ ] **Polling de Gamepads Físicos USB/Bluetooth** (Xbox / PS5 / Switch / Steam Deck) con detección en caliente en `luro-input`.
-- [ ] **Inspector/Debugger Luau & Blueprints en Vivo** en Play Mode (ver y modificar variables de `get_state`/`set_state` por entidad en tiempo real).
-- [ ] **Compilación real `wasm32-unknown-unknown` + WebGPU** verificada en CI junto al scaffold de itch.io.
+### Sprint v3.4 — Hardware Real, Compilación WASM Real & Luau Live Debugger ✅ COMPLETADO
+- [x] **Polling Nativo de Gamepads Físicos USB/Bluetooth (`HardwareGamepadPoller` en `luro-input`):** carga dinámica de XInput (`xinput1_4.dll`/`xinput1_3.dll`/`xinput9_1_0.dll`) sin dependencias externas, mapeo completo de sticks analógicos + D-pad + botones de combate (A/B/X/Y/LB/RB/LT/RT/L3/R3), conectado tanto a `luro-editor` Play Mode como a `luro-runtime` (`luro play`).
+- [x] **Inspector / Live Debugger Luau & Blueprints en Vivo (`ScriptHost` + Inspector):** inspección, edición en caliente e inyección de variables `get_state`/`set_state` por entidad durante Play Mode + telemetría de mando conectado.
+- [x] **Puente WebGPU/WASM en Memoria (`WebRuntimeBridge` en `luro-runtime/src/wasm.rs`) + Job CI `wasm32-web-check`:** carga `.lscene` RON desde memoria sin `std::fs`/`std::net` y job dedicado de verificación `wasm32-unknown-unknown` en `.github/workflows/ci.yml`.

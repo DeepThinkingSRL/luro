@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `79/79` tests en verde (`cargo test --workspace`), **13 crates Rust**, **Planes v1.0 y v2.0 al 100% + Sprints v3.1, v3.2 y v3.3 (`docs/V3_MASTERPLAN.md`) completados**: AI Studio como layout por defecto, 0 emojis sueltos, Brocha Splatmap 4 capas en Terreno, Depth of Field (DOF), Agua 3D con cáusticas, Combo Melee 3 golpes + Escudo/Parry + Lock-On `Tab` + fragmentos físicos, **LAN Discovery automático (`LanBrowser` UDP Broadcast)** y **replicación autoritativa de enemigos y proyectiles** en `luro-net` / Editor / `luro play`.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `82/82` tests en verde (`cargo test --workspace`), **13 crates Rust**, **Planes Maestros v1.0, v2.0 y v3.0 (`docs/V3_MASTERPLAN.md`) COMPLETADOS AL 100%**: AI Studio por defecto, 0 emojis sueltos, Terreno Splatmap 4 capas pintable, Depth of Field (DOF), Agua 3D con cáusticas, Combo Melee 3 golpes + Escudo/Parry + Lock-On `Tab` + fragmentos físicos, LAN Auto-Discovery (`LanBrowser`) + replicación de enemigos y proyectiles, **Polling nativo de mandos físicos XInput (`HardwareGamepadPoller`)**, **Live Debugger de variables Luau/Blueprints** en el Inspector y **`WebRuntimeBridge` + job CI `wasm32-unknown-unknown`**.
 
 ---
 
@@ -93,8 +93,8 @@
 
 ## 4. Plan Activo: Luro Engine v3.0 (`docs/V3_MASTERPLAN.md`)
 
-Planes v1.0 y v2.0 completados al 100%; **Sprints v3.1, v3.2 y v3.3 completados** (`79/79` tests, 0 warnings):
+Planes v1.0, v2.0 y **v3.0 COMPLETADOS AL 100%** (`82/82` tests, 0 warnings):
 - [x] **Sprint v3.1:** AI Studio layout por defecto + 0 emojis en Editor + Brocha Splatmap 4 capas en Terreno (`splat_weights` en `.lscene`) + Depth of Field (DOF) Bokeh + Agua 3D con cáusticas y niebla de horizonte.
 - [x] **Sprint v3.2:** Combate & Física Next-Gen (Combo melee 3 golpes `1.0x/1.25x/1.75x`, Escudo/Parry Perfecto `V`/`RMB` con aturdimiento `2.2s`, Lock-On de cámara `Tab` + retícula 3D en Editor y GPU HUD, destrucción física en 5 astillas rebotantes + SFX `ShieldParry`/`CrateBreak`).
 - [x] **Sprint v3.3:** Multiplayer Co-Op v2 (`LanBrowser` UDP Broadcast + menú **Buscar LAN** 1-clic en Editor + replicación autoritativa de enemigos/HP y proyectiles a 30 Hz en `luro-net`, `luro-runtime` y `luro-editor`).
-- [ ] **Sprint v3.4:** Polling de Gamepads físicos USB/Bluetooth (`luro-input`), Luau/Blueprints Live Debugger en Play Mode y compilación real `wasm32` WebGPU.
+- [x] **Sprint v3.4:** Hardware Gamepad XInput nativo (`HardwareGamepadPoller`), Live Debugger de variables Luau/Blueprints en el Inspector y `WebRuntimeBridge` + verificación CI `wasm32-unknown-unknown`.

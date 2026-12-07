@@ -1019,6 +1019,91 @@ impl LuroEditorApp {
                 });
             }
 
+            // --- Live Luau / Blueprints Variable Debugger + Gamepad Telemetry ---
+            {
+                let live_entries = self.scripts.entity_state_entries(sel_uuid);
+                let first_script_uri = self
+                    .world
+                    .ecs
+                    .get::<&ScriptList>(entity)
+                    .ok()
+                    .and_then(|sl| sl.0.first().map(|s| s.script_uri.clone()));
+                if !live_entries.is_empty()
+                    || (self.session.play_state != EditorPlayState::Editing && first_script_uri.is_some())
+                {
+                    ui.add_space(6.0);
+                    card_frame.show(ui, |ui| {
+                        egui::CollapsingHeader::new(
+                            egui::RichText::new(format!(
+                                "Live Debugger Luau ({} vars)",
+                                live_entries.iter().map(|(_, m)| m.len()).sum::<usize>()
+                            ))
+                            .strong()
+                            .color(egui::Color32::from_rgb(56, 189, 248)),
+                        )
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            if live_entries.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("Sin variables get_state/set_state aún en esta entidad.")
+                                        .size(10.5)
+                                        .color(egui::Color32::from_rgb(140, 154, 176)),
+                                );
+                            }
+                            let mut updates: Vec<(String, String, String)> = Vec::new();
+                            let mut removals: Vec<(String, String)> = Vec::new();
+                            for (uri, vars) in &live_entries {
+                                ui.label(egui::RichText::new(uri).monospace().size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
+                                for (k, v) in vars {
+                                    let mut edit_val = v.clone();
+                                    ui.horizontal(|ui| {
+                                        ui.label(egui::RichText::new(format!("{k}:")).monospace().size(11.0));
+                                        if ui.add(egui::TextEdit::singleline(&mut edit_val).desired_width(120.0)).changed() {
+                                            updates.push((uri.clone(), k.clone(), edit_val));
+                                        }
+                                        if ui.small_button("x").on_hover_text("Eliminar variable").clicked() {
+                                            removals.push((uri.clone(), k.clone()));
+                                        }
+                                    });
+                                }
+                            }
+                            for (uri, k, v) in updates {
+                                self.scripts.set_entity_state_var(sel_uuid, uri, k, v);
+                            }
+                            for (uri, k) in removals {
+                                self.scripts.remove_entity_state_var(sel_uuid, &uri, &k);
+                            }
+                            if let Some(target_uri) = first_script_uri {
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.add(egui::TextEdit::singleline(&mut self.debug_var_key).desired_width(82.0).hint_text("clave"));
+                                    ui.add(egui::TextEdit::singleline(&mut self.debug_var_val).desired_width(82.0).hint_text("valor"));
+                                    if ui.small_button("+ Inyectar").clicked() && !self.debug_var_key.trim().is_empty() {
+                                        let k = self.debug_var_key.trim().to_string();
+                                        let v = self.debug_var_val.trim().to_string();
+                                        self.scripts.set_entity_state_var(sel_uuid, target_uri, k, v);
+                                        self.debug_var_key.clear();
+                                        self.debug_var_val.clear();
+                                    }
+                                });
+                            }
+                            if self.gamepad.last_telemetry.connected_count > 0 {
+                                ui.separator();
+                                ui.colored_label(
+                                    egui::Color32::from_rgb(74, 222, 128),
+                                    format!(
+                                        "Gamepad HW activo: {} mando(s) | Stick ({:.2}, {:.2})",
+                                        self.gamepad.last_telemetry.connected_count,
+                                        self.gamepad.last_telemetry.left_stick[0],
+                                        self.gamepad.last_telemetry.left_stick[1],
+                                    ),
+                                );
+                            }
+                        });
+                    });
+                }
+            }
+
             // --- Physics & Collider Component Card ---
             let has_rb = self.world.ecs.get::<&RigidBodyKind>(entity).is_ok();
             let has_col = self.world.ecs.get::<&ColliderShape>(entity).is_ok();

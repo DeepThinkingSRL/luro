@@ -291,6 +291,189 @@ impl InputState {
     }
 }
 
+// ============================================================================
+// Native Hardware Gamepad Polling (Zero-Dependency Win32 XInput + Cross-Platform)
+// ============================================================================
+
+/// Live telemetry snapshot returned by `HardwareGamepadPoller::poll_into`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct GamepadTelemetry {
+    pub connected_count: u8,
+    pub active_slot: Option<u32>,
+    pub left_stick: [f32; 2],
+    pub right_stick: [f32; 2],
+    pub triggers: [f32; 2],
+}
+
+/// Raw XInput gamepad layout (`XINPUT_GAMEPAD`), also used by cross-platform unit tests.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RawXInputGamepad {
+    pub buttons: u16,
+    pub left_trigger: u8,
+    pub right_trigger: u8,
+    pub thumb_lx: i16,
+    pub thumb_ly: i16,
+    pub thumb_rx: i16,
+    pub thumb_ry: i16,
+}
+
+/// Decodes a raw XInput controller packet into `InputState` analog axes and action buttons.
+pub fn apply_raw_xinput_gamepad(raw: &RawXInputGamepad, input: &mut InputState) -> GamepadTelemetry {
+    let norm_i16 = |v: i16| -> f32 {
+        if v < 0 {
+            (v as f32 / 32768.0).clamp(-1.0, 1.0)
+        } else {
+            (v as f32 / 32767.0).clamp(-1.0, 1.0)
+        }
+    };
+    let mut lx = norm_i16(raw.thumb_lx);
+    let mut ly = norm_i16(raw.thumb_ly);
+    let rx = norm_i16(raw.thumb_rx);
+    let ry = norm_i16(raw.thumb_ry);
+    let lt = (raw.left_trigger as f32 / 255.0).clamp(0.0, 1.0);
+    let rt = (raw.right_trigger as f32 / 255.0).clamp(0.0, 1.0);
+
+    // D-Pad digital fallback into analog movement axes
+    if (raw.buttons & 0x0001) != 0 {
+        ly = 1.0;
+    }
+    if (raw.buttons & 0x0002) != 0 {
+        ly = -1.0;
+    }
+    if (raw.buttons & 0x0004) != 0 {
+        lx = -1.0;
+    }
+    if (raw.buttons & 0x0008) != 0 {
+        lx = 1.0;
+    }
+
+    input.set_axis("move_x", lx);
+    input.set_axis("move_y", ly);
+    input.set_axis("look_x", rx);
+    input.set_axis("look_y", ry);
+    input.set_axis("left_trigger", lt);
+    input.set_axis("right_trigger", rt);
+
+    // Standard XInput button bitmask mapping (Xbox / Steam Deck / DS4-DS5 via Steam Input)
+    input.set_source(InputSource::GamepadButton("South".into()), (raw.buttons & 0x1000) != 0); // A
+    input.set_source(InputSource::GamepadButton("East".into()), (raw.buttons & 0x2000) != 0); // B
+    input.set_source(InputSource::GamepadButton("West".into()), (raw.buttons & 0x4000) != 0); // X
+    input.set_source(InputSource::GamepadButton("North".into()), (raw.buttons & 0x8000) != 0); // Y
+    input.set_source(
+        InputSource::GamepadButton("LeftShoulder".into()),
+        (raw.buttons & 0x0100) != 0 || lt > 0.35,
+    );
+    input.set_source(
+        InputSource::GamepadButton("RightShoulder".into()),
+        (raw.buttons & 0x0200) != 0 || rt > 0.35,
+    );
+    input.set_source(InputSource::GamepadButton("LeftThumb".into()), (raw.buttons & 0x0040) != 0);
+    input.set_source(InputSource::GamepadButton("RightThumb".into()), (raw.buttons & 0x0080) != 0);
+
+    GamepadTelemetry {
+        connected_count: 1,
+        active_slot: Some(0),
+        left_stick: [lx, ly],
+        right_stick: [rx, ry],
+        triggers: [lt, rt],
+    }
+}
+
+#[cfg(target_os = "windows")]
+mod win_xinput {
+    use super::RawXInputGamepad;
+    use std::ffi::c_void;
+
+    #[repr(C)]
+    #[derive(Default)]
+    pub struct XInputState {
+        pub packet_number: u32,
+        pub gamepad: RawXInputGamepad,
+    }
+
+    pub type XInputGetStateFn = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn LoadLibraryA(lp_lib_file_name: *const u8) -> *mut c_void;
+        fn GetProcAddress(h_module: *mut c_void, lp_proc_name: *const u8) -> *mut c_void;
+    }
+
+    pub fn load_xinput_get_state() -> Option<XInputGetStateFn> {
+        for dll in [
+            b"xinput1_4.dll\0".as_slice(),
+            b"xinput1_3.dll\0".as_slice(),
+            b"xinput9_1_0.dll\0".as_slice(),
+        ] {
+            unsafe {
+                let handle = LoadLibraryA(dll.as_ptr());
+                if !handle.is_null() {
+                    let proc = GetProcAddress(handle, b"XInputGetState\0".as_ptr());
+                    if !proc.is_null() {
+                        return Some(std::mem::transmute::<*mut c_void, XInputGetStateFn>(proc));
+                    }
+                }
+            }
+        }
+        None
+    }
+}
+
+/// Zero-dependency hardware Gamepad poller (native XInput DLL on Windows, clean fallback elsewhere).
+pub struct HardwareGamepadPoller {
+    #[cfg(target_os = "windows")]
+    get_state_fn: Option<win_xinput::XInputGetStateFn>,
+    pub last_telemetry: GamepadTelemetry,
+}
+
+impl Default for HardwareGamepadPoller {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HardwareGamepadPoller {
+    pub fn new() -> Self {
+        Self {
+            #[cfg(target_os = "windows")]
+            get_state_fn: win_xinput::load_xinput_get_state(),
+            last_telemetry: GamepadTelemetry::default(),
+        }
+    }
+
+    /// Polls physical USB/Bluetooth controllers (slots 0..4) and injects sticks + buttons into `InputState`.
+    pub fn poll_into(&mut self, input: &mut InputState) -> GamepadTelemetry {
+        #[cfg(target_os = "windows")]
+        {
+            if let Some(get_state) = self.get_state_fn {
+                let mut connected = 0u8;
+                let mut first_active: Option<(u32, RawXInputGamepad)> = None;
+                for slot in 0..4u32 {
+                    let mut st = win_xinput::XInputState::default();
+                    let res = unsafe { get_state(slot, &mut st) };
+                    if res == 0 {
+                        connected += 1;
+                        if first_active.is_none() {
+                            first_active = Some((slot, st.gamepad));
+                        }
+                    }
+                }
+                if let Some((slot, raw)) = first_active {
+                    let mut tel = apply_raw_xinput_gamepad(&raw, input);
+                    tel.connected_count = connected;
+                    tel.active_slot = Some(slot);
+                    self.last_telemetry = tel;
+                    return tel;
+                }
+            }
+        }
+        let _ = input;
+        self.last_telemetry = GamepadTelemetry::default();
+        self.last_telemetry
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -339,5 +522,27 @@ mod tests {
         let (cx, cy) = state.move_vector();
         let mag = (cx * cx + cy * cy).sqrt();
         assert!((mag - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn xinput_raw_gamepad_decodes_sticks_and_combat_buttons() {
+        let mut state = InputState::new(InputMap::default_action_map());
+        let raw = RawXInputGamepad {
+            buttons: 0x1000 | 0x4000 | 0x0100 | 0x0080, // A (jump) + X (attack) + LB (block) + R3 (lock_on)
+            left_trigger: 0,
+            right_trigger: 200, // RT -> dodge
+            thumb_lx: 32767,
+            thumb_ly: 0,
+            thumb_rx: -16384,
+            thumb_ry: 0,
+        };
+        let tel = apply_raw_xinput_gamepad(&raw, &mut state);
+        assert_eq!(tel.connected_count, 1);
+        assert!((tel.left_stick[0] - 1.0).abs() < 1e-3);
+        assert!(state.is_action_pressed("jump"));
+        assert!(state.is_action_pressed("attack"));
+        assert!(state.is_action_pressed("block"));
+        assert!(state.is_action_pressed("lock_on"));
+        assert!(state.is_action_pressed("dodge"));
     }
 }

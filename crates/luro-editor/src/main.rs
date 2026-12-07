@@ -28,7 +28,7 @@ use luro_core::{
 use luro_editor::{
     EditorCommand, EditorPlayState, EditorSession, GizmoMode, UiPreviewDevice,
 };
-use luro_input::{InputMap, InputSource, InputState};
+use luro_input::{HardwareGamepadPoller, InputMap, InputSource, InputState};
 use luro_net::{
     coop_color_for_peer, LanBrowser, LanDiscoveredHost, NetEnemyState, NetPlayerState,
     NetProjectileState, NetSession, NetworkRole,
@@ -293,6 +293,9 @@ struct LuroEditorApp {
     stdlib: StdlibRuntimeState,
     scripts: ScriptHost,
     input: InputState,
+    gamepad: HardwareGamepadPoller,
+    debug_var_key: String,
+    debug_var_val: String,
     audio: AudioEngine,
     vault: VaultIndex,
 
@@ -534,6 +537,9 @@ impl LuroEditorApp {
             stdlib: StdlibRuntimeState::default(),
             scripts: ScriptHost::new(SandboxPolicy::default()),
             input: InputState::new(InputMap::default_action_map()),
+            gamepad: HardwareGamepadPoller::new(),
+            debug_var_key: String::new(),
+            debug_var_val: String::new(),
             audio: AudioEngine::new_with_hardware(),
             vault,
             skinned_rig: SkinnedAsset::procedural_rigged_hero(),
@@ -756,6 +762,7 @@ impl LuroEditorApp {
         }
 
         self.input.begin_frame();
+        self.gamepad.poll_into(&mut self.input);
         ctx.input(|i| {
             // Poll all standard & rebindable keys dynamically
             for (k, lbl) in REBIND_KEYS {
