@@ -2,7 +2,7 @@
 ## Arquitectura Comercial para Juegos de Cartas (CCG), Estrategia por Turnos y Live-Ops Autoritativo
 
 > **Creado:** 2026-12-07  
-> **Estado verificado:** `16 crates Rust` · `107/107 tests en verde` · `0 warnings` · **Sprints v5.1–v5.5 COMPLETADOS ✅ (5/8 Sprints v5.0)**.  
+> **Estado verificado:** `16 crates Rust` · `108/108 tests en verde` · `0 warnings` · **Sprints v5.1–v5.6 COMPLETADOS ✅ (6/8 Sprints v5.0)**.  
 > **Proyecto ancla de validación:** *Eternum: The War of Realms* ([Eternum_Game_Design_Document.docx](../Eternum_Game_Design_Document.docx)), diseñado como caso de prueba real para elevar **Luro Engine** a un motor capaz de construir **cualquier CCG, Roguelike de mazos, Auto Battler o juego táctico por turnos con UI compleja y multijugador autoritativo**.
 
 ---
@@ -114,11 +114,11 @@ En lugar de programar *Eternum* a medida dentro del motor, cada capacidad nueva 
 
 ---
 
-### Sprint v5.6 — Streaming Remoto de Contenido CDN y `.lpak` v3 (`luro-runtime`)
+### Sprint v5.6 — Streaming Remoto de Contenido CDN y `.lpak` v3 (`luro-runtime`) ✅ COMPLETADO
 *Actualizaciones de cartas, balance, cosméticos y expansiones sin reinstalar el cliente.*
-- [ ] **Manifiesto de Contenido Versionado (`content_manifest.json`):** descarga diferencial por versión desde S3/CDN con verificación criptográfica SHA-256 y caché persistente en disco.
-- [ ] **`.lpak` v3 Modular por Expansión / Idioma / Tablero:** permite descargar el cliente base liviano y bajar bajo demanda packs de arte en alta resolución, voces o expansiones (`Core`, `Expansion_01`, etc.).
-- [ ] **Versionado Seguro de Partidas Activas:** si se publica un parche de balance mientras hay partidas en curso, las partidas abiertas conservan su snapshot de versión hasta concluir sin desincronizarse.
+- [x] **Manifiesto de Contenido Versionado (`ContentManifestV3` en `crates/luro-runtime/src/cdn_packs.rs`):** descarga diferencial por versión desde S3/CDN (`download_https_pack` con `ureq` TLS o fetcher inyectable), verificación criptográfica SHA-256 (`sha256_hex`) antes de commit atómico y caché persistente en disco (`CdnPackCache`).
+- [x] **`.lpak` v3 Modular por Expansión / Idioma / Tablero (`pack_modular_lpak_v3` + `ContentPackKind`):** empaquetado modular comprimido para `CoreCatalog`, `Expansion`, `Locale`, `BoardCosmetic` y `AudioVoices` con lectura directa `read_entry` desde caché verificada.
+- [x] **Versionado Seguro de Partidas Activas (`pin_active_match` / `unpin_active_match`):** protege los packs en uso por partidas abiertas durante parches en vivo y purga automáticamente versiones obsoletas solo cuando ya no quedan partidas activas ancladas.
 
 ---
 

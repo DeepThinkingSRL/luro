@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `107/107` tests en verde (`cargo test --workspace`), **16 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprints v5.1–v5.5 COMPLETADOS ✅ (5/8)**: `luro-rules`, `luro-ui`, `luro-stdlib::tabletop`, shaders de cartas, `luro-audio` v2, y nuevo **`luro-net` v2** (WebSocket RFC 6455, `ReconnectPolicy`, `AuthoritativeMatchServer` anti-spoof con `SpectatorView` diferido, `PlatformApiClient` HTTPS `/api/v1/...` y `ClientTelemetryTracker`).
+> **Estado del workspace:** Limpio, compila con 0 warnings, `108/108` tests en verde (`cargo test --workspace`), **16 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprints v5.1–v5.6 COMPLETADOS ✅ (6/8)**: `luro-rules`, `luro-ui`, `luro-stdlib::tabletop`, shaders de cartas, `luro-audio` v2, `luro-net` v2, y nuevo **`.lpak` v3 + CDN streaming** (`CdnPackCache`, `ContentManifestV3`, SHA-256 y `pin_active_match` en `luro-runtime::cdn_packs`).
 
 ---
 

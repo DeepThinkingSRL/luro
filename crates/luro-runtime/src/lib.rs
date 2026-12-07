@@ -5,12 +5,17 @@
 //! - `.lpak` compressed game bundle packing & loading with SHA-256 verification
 //! - Native standalone `winit` + `wgpu` window player (`run_standalone_window`) for Steam & Desktop builds
 
+pub mod cdn_packs;
 pub mod cooker;
 pub mod mods;
 pub mod steam;
 pub mod telemetry;
 pub mod wasm;
 
+pub use cdn_packs::{
+    pack_modular_lpak_v3, sha256_hex, CdnPackCache, CdnSyncReport, ContentManifestV3,
+    ContentPackKind, ContentPackRecord,
+};
 pub use cooker::{
     cook_and_export, inspect_lpak_index, CookReport, ExportTarget, StreamingChunkEntry,
     StreamingLpakIndex,
