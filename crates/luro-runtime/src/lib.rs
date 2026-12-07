@@ -635,4 +635,16 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
+
+    #[test]
+    fn boss_citadel_campaign_runs_headless_smoke_and_portal_transition() {
+        let citadel = luro_stdlib::procedural::generate_boss_citadel_scene(
+            "CitadelSmoke",
+            "template://adventure3d",
+        );
+        let mut rt = LuroRuntime::from_scene(&citadel, 60);
+        let stats = rt.run_headless_smoke_test(60).expect("citadel smoke test");
+        assert_eq!(stats.rendered_entities, citadel.entities.len());
+        assert!(rt.stdlib.active_boss_hud.is_some(), "Citadel should activate Boss HUD");
+    }
 }

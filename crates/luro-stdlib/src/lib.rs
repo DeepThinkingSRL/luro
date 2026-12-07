@@ -1485,6 +1485,9 @@ pub mod procedural {
     /// Resolves a portal target URI (`template://fps`, `template://adventure3d`, or a `.lscene` path)
     /// into a playable `SceneDocument`.
     pub fn resolve_scene_target(target: &str) -> Result<SceneDocument, String> {
+        if target == "template://citadel" {
+            return Ok(generate_boss_citadel_scene("Citadel of the Titan", "template://adventure3d"));
+        }
         if let Some(tpl_name) = target.strip_prefix("template://") {
             let kind = GameTemplateKind::from_cli_name(tpl_name)
                 .ok_or_else(|| format!("Unknown template target '{target}'"))?;
@@ -1492,6 +1495,150 @@ pub mod procedural {
         } else {
             SceneDocument::load_from_file(target).map_err(|e| format!("Failed to load '{target}': {e}"))
         }
+    }
+
+    /// Generates Level 2 Boss Citadel: Night atmosphere, multi-phase Behavior Tree Titan Boss,
+    /// GPU campfire emitters, Checkpoint Shrine, crystals, and return portal (0 AI tokens!).
+    pub fn generate_boss_citadel_scene(title: &str, return_portal_target: &str) -> SceneDocument {
+        let mut scene = SceneDocument::new(title, SceneMode::D3);
+        scene.ambient_color = [0.08, 0.09, 0.20, 1.0];
+        scene.ui_canvas = luro_core::UiCanvas::default_hud();
+
+        let mut moon = EntityBlueprint::new("CitadelMoonLight");
+        moon.transform = Transform3D::from_xyz(-10.0, 22.0, 14.0);
+        moon.light = Some(LightComponent {
+            kind: LightKind::Directional,
+            color: [0.64, 0.72, 1.0],
+            intensity: 1.55,
+            shadows: true,
+        });
+        scene.entities.push(moon);
+
+        let mut floor = EntityBlueprint::new("CitadelTerrain");
+        floor.transform.scale = Vec3::new(48.0, 1.0, 48.0);
+        floor.mesh = Some(MeshComponent {
+            mesh_uri: "procedural://terrain".into(),
+            material_uri: Some("tex://stone".into()),
+            base_color: [0.32, 0.34, 0.42, 1.0],
+            metallic: 0.12,
+            roughness: 0.82,
+            cast_shadows: false,
+        });
+        floor.rigid_body = Some(RigidBodyKind::Static);
+        floor.collider = Some(ColliderShape::Box {
+            half_extents: [24.0, 0.1, 24.0],
+        });
+        scene.entities.push(floor);
+
+        let mut hero = EntityBlueprint::new("HeroPlayer");
+        hero.tag = Some("Player".into());
+        hero.transform = Transform3D::from_xyz(0.0, 0.85, 8.5);
+        hero.mesh = Some(MeshComponent {
+            mesh_uri: "builtin://hero".into(),
+            material_uri: None,
+            base_color: [1.0, 1.0, 1.0, 1.0],
+            metallic: 0.3,
+            roughness: 0.35,
+            cast_shadows: true,
+        });
+        hero.rigid_body = Some(RigidBodyKind::Kinematic);
+        hero.collider = Some(ColliderShape::Capsule {
+            half_height: 0.55,
+            radius: 0.38,
+        });
+        hero.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.tps_3d".into(),
+            params: BTreeMap::from([
+                ("walk_speed".into(), "10.0".into()),
+                ("jump_force".into(), "11.5".into()),
+            ]),
+        });
+        scene.entities.push(hero);
+
+        // Multi-Phase Behavior Tree Titan Boss in center of Citadel
+        let mut boss = EntityBlueprint::new("CitadelTitanBoss");
+        boss.tag = Some("Enemy".into());
+        boss.transform = Transform3D::from_xyz(0.0, 1.65, -2.5);
+        boss.transform.scale = Vec3::splat(1.85);
+        boss.mesh = Some(MeshComponent {
+            mesh_uri: "builtin://sentinel".into(),
+            material_uri: Some("tex://metal".into()),
+            base_color: [1.0, 0.28, 0.20, 1.0],
+            metallic: 0.82,
+            roughness: 0.22,
+            cast_shadows: true,
+        });
+        boss.particle_emitter = Some(ParticleEmitterComponent::sparks());
+        boss.scripts.push(ScriptAttachment {
+            script_uri: "luro.ai.boss_guardian".into(),
+            params: BTreeMap::from([("max_hp".into(), "180".into())]),
+        });
+        scene.entities.push(boss);
+
+        // Twin Flaming Braziers with GPU Fire Particle Emitters + Point Lights
+        for (idx, x) in [-5.5_f32, 5.5_f32].iter().enumerate() {
+            let mut brazier = EntityBlueprint::new(format!("FireBrazier_{}", idx + 1));
+            brazier.transform = Transform3D::from_xyz(*x, 0.35, 3.0);
+            brazier.transform.scale = Vec3::splat(0.6);
+            brazier.mesh = Some(MeshComponent::primitive("builtin://rock", [0.35, 0.32, 0.30, 1.0]));
+            brazier.light = Some(LightComponent {
+                kind: LightKind::Point,
+                color: [1.0, 0.54, 0.16],
+                intensity: 3.8,
+                shadows: false,
+            });
+            brazier.particle_emitter = Some(ParticleEmitterComponent::fire());
+            scene.entities.push(brazier);
+        }
+
+        // Checkpoint Shrine near entrance
+        let mut cp = EntityBlueprint::new("CitadelCheckpoint");
+        cp.transform = Transform3D::from_xyz(-3.2, 0.4, 6.2);
+        cp.mesh = Some(MeshComponent::primitive("builtin://crystal", [0.22, 0.88, 1.0, 1.0]));
+        cp.light = Some(LightComponent {
+            kind: LightKind::Point,
+            color: [0.22, 0.88, 1.0],
+            intensity: 2.6,
+            shadows: false,
+        });
+        cp.particle_emitter = Some(ParticleEmitterComponent::magic());
+        cp.scripts.push(ScriptAttachment {
+            script_uri: "luro.gameplay.checkpoint".into(),
+            params: BTreeMap::new(),
+        });
+        scene.entities.push(cp);
+
+        // Return Portal back to Level 1 Valley
+        let mut portal = EntityBlueprint::new("ValleyReturnPortal");
+        portal.transform = Transform3D::from_xyz(0.0, 0.0, -10.5);
+        portal.transform.scale = Vec3::splat(1.25);
+        portal.mesh = Some(MeshComponent::primitive("builtin://ruin_arch", [0.85, 0.90, 1.0, 1.0]));
+        portal.particle_emitter = Some(ParticleEmitterComponent::magic());
+        portal.scripts.push(ScriptAttachment {
+            script_uri: "luro.gameplay.portal".into(),
+            params: BTreeMap::from([
+                ("target_scene".into(), return_portal_target.to_string()),
+                ("label".into(), "Nivel 1: Valle de Luro".into()),
+            ]),
+        });
+        scene.entities.push(portal);
+
+        // Corner Watchtowers with static colliders for cover during Boss Radial Nova
+        for (idx, (tx, tz)) in [(-9.0, -4.0), (9.0, -4.0), (-9.0, 4.0), (9.0, 4.0)]
+            .iter()
+            .enumerate()
+        {
+            let mut tower = EntityBlueprint::new(format!("CitadelPillar_{}", idx + 1));
+            tower.transform = Transform3D::from_xyz(*tx, 0.0, *tz);
+            tower.mesh = Some(MeshComponent::primitive("builtin://tower", [0.82, 0.85, 0.95, 1.0]));
+            tower.rigid_body = Some(RigidBodyKind::Static);
+            tower.collider = Some(ColliderShape::Box {
+                half_extents: [1.3, 2.5, 1.3],
+            });
+            scene.entities.push(tower);
+        }
+
+        scene
     }
 
     /// Generates a playable 3D Neon Sci-Fi FPS Arena with cover pillars, 16-light ready neon beacons,

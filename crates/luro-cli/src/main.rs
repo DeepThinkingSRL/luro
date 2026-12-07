@@ -40,7 +40,7 @@ fn print_usage() {
     println!("Usage:");
     println!("  luro info                                    Show engine & stdlib summary");
     println!("  luro doctor                                  Diagnose Rust, Steam, Android/iOS & Local AI readiness");
-    println!("  luro new <name> [--template adventure3d|fps|platformer2d|topdown2d]");
+    println!("  luro new <name> [--template adventure3d|fps|citadel|chronicles|platformer2d|topdown2d]");
     println!("  luro play [scene.lscene | game.lpak]         Launch standalone native wgpu runtime");
     println!("  luro vault search <query>                    Search local Luro Vault v2 (BM25 + 0 AI tokens)");
     println!("  luro vault export <asset_id> <out.lpkg>      Export SHA-256 verified .lpkg package");
@@ -120,6 +120,8 @@ fn cmd_new(args: &[String]) {
         eprintln!("Usage: luro new <project_name> [--2d | --3d]");
         std::process::exit(1);
     };
+    let wants_chronicles = args.iter().any(|a| a.eq_ignore_ascii_case("chronicles"));
+    let wants_citadel = args.iter().any(|a| a.eq_ignore_ascii_case("citadel"));
     let mut template = if args.iter().any(|a| a == "--2d") {
         procedural::GameTemplateKind::Platformer2D
     } else {
@@ -132,11 +134,15 @@ fn cmd_new(args: &[String]) {
             }
         }
     }
-    let mode = match template {
-        procedural::GameTemplateKind::Adventure3D
-        | procedural::GameTemplateKind::FpsNeonArena3D => SceneMode::D3,
-        procedural::GameTemplateKind::Platformer2D
-        | procedural::GameTemplateKind::TopDownDungeon2D => SceneMode::D2,
+    let mode = if wants_chronicles || wants_citadel {
+        SceneMode::D3
+    } else {
+        match template {
+            procedural::GameTemplateKind::Adventure3D
+            | procedural::GameTemplateKind::FpsNeonArena3D => SceneMode::D3,
+            procedural::GameTemplateKind::Platformer2D
+            | procedural::GameTemplateKind::TopDownDungeon2D => SceneMode::D2,
+        }
     };
 
     let root = PathBuf::from(name);
@@ -157,7 +163,37 @@ fn cmd_new(args: &[String]) {
         std::process::exit(1);
     }
 
-    let starter_scene = procedural::generate_template(template, name, 42);
+    if wants_chronicles {
+        let mut lvl1 = procedural::generate_3d_adventure_scene("Level 1: Valley of Luro", 42);
+        let lvl2_rel = format!("{}/scenes/level2_citadel.lscene", name.replace('\\', "/"));
+        let lvl1_rel = format!("{}/scenes/level1_valley.lscene", name.replace('\\', "/"));
+        for e in &mut lvl1.entities {
+            if e.name == "TemplePortal" {
+                for s in &mut e.scripts {
+                    if s.script_uri == "luro.gameplay.portal" {
+                        s.params.insert("target_scene".into(), lvl2_rel.clone());
+                        s.params.insert("label".into(), "Nivel 2: Ciudadela del Titán".into());
+                    }
+                }
+            }
+        }
+        lvl1.save_to_file(scenes_dir.join("level1_valley.lscene"))
+            .expect("write level1_valley.lscene");
+        let lvl2 = procedural::generate_boss_citadel_scene("Level 2: Titan Citadel", &lvl1_rel);
+        lvl2.save_to_file(scenes_dir.join("level2_citadel.lscene"))
+            .expect("write level2_citadel.lscene");
+        println!(
+            "Created 2-level Luro Chronicles campaign at ./{} (level1_valley.lscene <-> level2_citadel.lscene)",
+            root.display()
+        );
+        return;
+    }
+
+    let starter_scene = if wants_citadel {
+        procedural::generate_boss_citadel_scene(name, "template://adventure3d")
+    } else {
+        procedural::generate_template(template, name, 42)
+    };
     if let Err(err) = starter_scene.save_to_file(scenes_dir.join("main.lscene")) {
         eprintln!("Failed to write main.lscene: {err}");
         std::process::exit(1);

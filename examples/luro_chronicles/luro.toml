@@ -1,0 +1,18 @@
+name = "examples/luro_chronicles"
+version = "0.1.0"
+engine_version = "0.2.0-alpha.1"
+default_mode = "d3"
+entry_scene = "scenes/main.lscene"
+fixed_timestep_hz = 60
+ai_budget_mode = "balanced"
+
+[export.steam]
+enabled = true
+workshop_enabled = true
+cloud_saves = true
+
+[export.mobile]
+android_package = "com.lurogames.examples_luro_chronicles"
+ios_bundle_id = "com.lurogames.examples_luro_chronicles"
+auto_touch_controls = true
+target_fps = 60

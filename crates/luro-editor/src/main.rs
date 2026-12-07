@@ -3892,6 +3892,113 @@ impl LuroEditorApp {
                         ui.close_menu();
                     }
                 }
+                ui.separator();
+                let mut special_prefab: Option<u8> = None;
+                if ui.button("Hoguera (Fuego GPU + Luz)").clicked() {
+                    special_prefab = Some(1);
+                    ui.close_menu();
+                }
+                if ui.button("Jefe Guardián (Behavior Tree)").clicked() {
+                    special_prefab = Some(2);
+                    ui.close_menu();
+                }
+                if ui.button("NPC Tienda / Diálogo [E]").clicked() {
+                    special_prefab = Some(3);
+                    ui.close_menu();
+                }
+                if ui.button("Portal de Nivel [E]").clicked() {
+                    special_prefab = Some(4);
+                    ui.close_menu();
+                }
+                if ui.button("Checkpoint Respawn").clicked() {
+                    special_prefab = Some(5);
+                    ui.close_menu();
+                }
+                if let Some(kind) = special_prefab {
+                    let before = self.world.to_scene_document();
+                    let p = self.camera.target;
+                    let gy = if self.world.mode == SceneMode::D3 { self.terrain.sample_height(p.x, p.z) } else { 0.0 };
+                    let bp = match kind {
+                        1 => {
+                            let mut e = EntityBlueprint::new(format!("Campfire_{}", self.world.entity_count() + 1));
+                            e.transform = Transform3D::from_xyz(p.x, gy + 0.3, p.z);
+                            e.transform.scale = Vec3::splat(0.5);
+                            e.mesh = Some(MeshComponent::primitive("builtin://rock", [0.36, 0.32, 0.30, 1.0]));
+                            e.light = Some(LightComponent { kind: LightKind::Point, color: [1.0, 0.56, 0.18], intensity: 3.5, shadows: false });
+                            e.particle_emitter = Some(ParticleEmitterComponent::fire());
+                            e
+                        }
+                        2 => {
+                            let mut e = EntityBlueprint::new(format!("TitanBoss_{}", self.world.entity_count() + 1));
+                            e.tag = Some("Enemy".into());
+                            e.transform = Transform3D::from_xyz(p.x, gy + 1.55, p.z);
+                            e.transform.scale = Vec3::splat(1.75);
+                            e.mesh = Some(MeshComponent {
+                                mesh_uri: "builtin://sentinel".into(),
+                                material_uri: Some("tex://metal".into()),
+                                base_color: [1.0, 0.30, 0.22, 1.0],
+                                metallic: 0.78,
+                                roughness: 0.24,
+                                cast_shadows: true,
+                            });
+                            e.particle_emitter = Some(ParticleEmitterComponent::sparks());
+                            e.scripts.push(ScriptAttachment {
+                                script_uri: "luro.ai.boss_guardian".into(),
+                                params: BTreeMap::from([("max_hp".into(), "180".into())]),
+                            });
+                            e
+                        }
+                        3 => {
+                            let mut e = EntityBlueprint::new(format!("MerchantNpc_{}", self.world.entity_count() + 1));
+                            e.tag = Some("Npc".into());
+                            e.transform = Transform3D::from_xyz(p.x, gy + 0.75, p.z);
+                            e.mesh = Some(MeshComponent::primitive("builtin://hero", [0.82, 0.94, 1.0, 1.0]));
+                            e.scripts.push(ScriptAttachment {
+                                script_uri: "luro.npc.dialogue".into(),
+                                params: BTreeMap::from([("dialogue".into(), "Bienvenido a la tienda! Mejora tu espada o compra pociones.".into())]),
+                            });
+                            e
+                        }
+                        4 => {
+                            let mut e = EntityBlueprint::new(format!("LevelPortal_{}", self.world.entity_count() + 1));
+                            e.transform = Transform3D::from_xyz(p.x, gy, p.z);
+                            e.transform.scale = Vec3::splat(1.2);
+                            e.mesh = Some(MeshComponent::primitive("builtin://ruin_arch", [1.0, 1.0, 1.0, 1.0]));
+                            e.particle_emitter = Some(ParticleEmitterComponent::magic());
+                            e.scripts.push(ScriptAttachment {
+                                script_uri: "luro.gameplay.portal".into(),
+                                params: BTreeMap::from([
+                                    ("target_scene".into(), "template://fps".into()),
+                                    ("label".into(), "Arena Neon 3D".into()),
+                                ]),
+                            });
+                            e
+                        }
+                        _ => {
+                            let mut e = EntityBlueprint::new(format!("Checkpoint_{}", self.world.entity_count() + 1));
+                            e.transform = Transform3D::from_xyz(p.x, gy + 0.35, p.z);
+                            e.mesh = Some(MeshComponent::primitive("builtin://crystal", [0.22, 0.88, 1.0, 1.0]));
+                            e.light = Some(LightComponent { kind: LightKind::Point, color: [0.22, 0.88, 1.0], intensity: 2.6, shadows: false });
+                            e.particle_emitter = Some(ParticleEmitterComponent::magic());
+                            e.scripts.push(ScriptAttachment {
+                                script_uri: "luro.gameplay.checkpoint".into(),
+                                params: BTreeMap::new(),
+                            });
+                            e
+                        }
+                    };
+                    let id = bp.uuid;
+                    self.world.spawn_blueprint(&bp);
+                    self.world.propagate_transforms();
+                    self.session.select_single(Some(id));
+                    let after = self.world.to_scene_document();
+                    self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+                        label: format!("Create {}", bp.name),
+                        before,
+                        after,
+                    });
+                    self.toast(format!("Creado '{}' (Ctrl+Z disponible)", bp.name));
+                }
             });
             ui.label(
                 egui::RichText::new(format!("{:?} | {}", self.world.mode, self.world.entity_count()))

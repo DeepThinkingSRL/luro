@@ -1,47 +1,63 @@
 # Luro Engine
 
-**Luro Engine** (**Lu**au + **R**ust + **O**pen) es un motor de desarrollo de videojuegos moderno, **Open Source**, **2D y 3D**, diseñado con flujo de trabajo profesional estilo Unity, exportación multiplataforma (**Steam** y **Móviles Android/iOS**), editor visual manual completo e **IA integrada de mínimo consumo** basada en reutilización determinista (*Generate Once, Reuse & Adapt*).
+**Luro Engine** (**Lu**au + **R**ust + **O**pen) es un motor de desarrollo de videojuegos moderno, **Open Source**, **2D y 3D**, diseñado con flujo de trabajo profesional estilo Unity / Unreal Engine 5, exportación multiplataforma (**Steam** y **Móviles Android/iOS**) e **IA integrada Local-First de mínimo consumo** basada en reutilización determinista (*Generate Once, Reuse & Adapt*).
 
 ---
 
-## Principios Clave
+## Características Principales
 
-- **2D y 3D de Primera Clase (`Rust` + `wgpu`)**: Rendimiento nativo sin pausas de Garbage Collector sobre Vulkan, DirectX 12, Metal y OpenGL ES 3.
-- **Editor Visual Profesional con Docking Libre (`egui` + `egui_dock`)**: 14 paneles acoplables/arrastrables (Viewport 3D PBR con sombras PCF 2048px, HDR Bloom, agua animada y partículas, Jerarquía, Inspector con Undo/Redo, Gizmos XYZ interactivos, Cámara Unreal Fly, Escultor de Terreno en vivo, Editor Luau embebido, Shader Graph visual con validador `naga`, Animador Esquelético `.glb`, Profiler & QA IA, Export Manager).
-- **Copiloto IA con Previsualización en Tiempo Real y Mínimo Consumo ("Generate Once, Reuse & Adapt")**:
-  - **Live AI Preview**: observa paso a paso en vivo en el Viewport 3D cómo la IA esculpe terreno, coloca entidades y ajusta iluminación, con controles **Terminar Ya / Aceptar / Revertir**.
-  - `luro-stdlib`: Sistemas deterministas profesionales incrustados (controladores 2D/3D, cámaras, física, combate, inventario, controles táctiles móviles, generación procedural) — **0 tokens**.
-  - **Luro Vault**: Store semántico local-first (`.lpkg` con SHA-256) que reutiliza o adapta scripts, shaders y texturas PBR antes de generar nada nuevo.
-  - **Generador Multimodal PBR/3D**: Albedo + Normal Map (procedural local `$0`, ComfyUI local o OpenAI Images BYOK) cacheados en Luro Vault.
-  - **AI Director (Zero-to-100)**: De un prompt a un proyecto jugable **100% editable a mano** en el editor.
-- **Un Proyecto, Múltiples Tiendas**: Exportación standalone (`luro-runtime`) a **Steam (Windows/Linux/macOS + Steamworks)** y **Móviles (Android/iOS)**.
+- **Renderer AAA 2D & 3D (`Rust` + `wgpu`):**
+  - Cook-Torrance GGX PBR real, **Cascaded Shadow Maps (CSM 3 cascadas 2048px con Poisson PCF)**, **SSAO** en depth buffer, **HDR Bloom**, **FXAA 3.11**, **MSAA 4x** con Depth Resolve, **Skybox HDRI `Rgba16Float` IBL** y hasta **128 luces dinámicas (SSBO)**.
+  - **GPU Instancing automático** + **Frustum Culling** + **Auto-LOD por distancia** + **Viento en Vertex Shader** + **Splatting multi-capa de terreno** + **Agua animada Fresnel** + **Emisores de Partículas GPU por entidad** (`Fuego`, `Magia`, `Chispas`, `Humo`, `Lluvia`).
+  - **Cargador glTF 2.0 / GLB completo** (jerarquía de nodos, materiales PBR, texturas Albedo/Normal embebidas y **GPU Hardware Skeletal Skinning** de 64 huesos).
+  - **2D de Primera Clase:** animación por **Sprite Sheet** en GPU (`sheet_cols`/`sheet_rows`/`anim_fps`), brocha Tilemap 2D y colisiones reales para plataformas elevadas y mazmorras top-down.
+
+- **Editor Visual Estilo Unreal Engine 5 (`egui` + `egui_dock`):**
+  - **16 pestañas dockeables:** Viewport 2D/3D, Jerarquía en árbol con `+ Crear` de 1 clic, Inspector completo (`+ Añadir Componente`, Materiales `.lmat`, Prefabs `.lprefab`, Partículas GPU, Sprite Sheets), Content Browser con **miniaturas 3D en GPU** y drag & drop desde el sistema, **Visual Blueprints → Luau `--!strict`** (`.lblueprint`), **Shader Graph visual validado con `naga`**, **UI Canvas Designer WYSIWYG** (PC / Steam Deck / Android / iOS), **Animador Esquelético**, Escultor de Terreno + Brocha de Follaje, Editor Luau, Profiler & QA IA, Luro Vault y Export Manager.
+  - **Arrastre libre estilo *The Sims***, Gizmos XYZ diferenciados (Translate/Rotate/Scale), multi-selección/Marquee, Cámara Fly Unreal, **Audio Mixer por buses + banda sonora procedural**, y **Controles Reasignables** (`controls.json`).
+
+- **Gameplay AAA Incorporado (`luro-stdlib` + `luro-physics` + `luro-scripting`, 0 tokens IA):**
+  - Física **Rapier 2D/3D** con `KinematicCharacterController` (wall sliding) + `HeightField` sincronizado con el terreno esculpido + **NavGrid A\*** dinámico.
+  - Combate melee y proyectiles plasma, **Behavior Trees multifase** (`luro.ai.boss_guardian`), **Diálogos interactivos con Tienda de mejoras** (`[1]`/`[2]`/`[3]`), Inventario & Pociones (`[Q]`), Tracker de Misiones, **Portales Multinivel**, **Checkpoints con Respawn**, **Camera Shake** y **Popups flotantes 3D**.
+  - **VM Luau sandboxed (`piccolo`)** con estado persistente, hot-reload desde disco y compilador visual de Blueprints.
+
+- **Copiloto IA Local-First (0 tokens por defecto — *Generate Once, Reuse & Adapt*):**
+  - **Live AI Preview** paso a paso en el Viewport con **Terminar Ya / Aceptar / Revertir** y Undo atómico.
+  - **AI Tool-Calling JSON** (Ollama local `$0` o BYOK OpenAI/Gemini/DeepSeek) + **World Dressing determinista** + **Luro Vault v2** (Okapi BM25 + embeddings 128-d bilingües offline + paquetes `.lpkg` verificados por SHA-256).
+
+- **Un Proyecto, Múltiples Tiendas (`luro-runtime` + `luro-cli`):**
+  - **Asset Cooker v2** (`.lpak` v2 con tabla de streaming, perfiles `BC7`/`ASTC-ETC2` y auditoría de presupuesto móvil/Steam Deck), **SteamPlatform** (Achievements, Rich Presence, Steam Cloud QuickSave `F5`/`F9`), y exportadores One-Click para **Steam**, **Android (`cargo-ndk` + Gradle)** e **iOS (`Metal` + XcodeGen)**.
 
 ---
 
 ## Estructura del Workspace
 
 ```text
-Luro/
-├── Cargo.toml                  # Workspace Rust
+luro/
+├── Cargo.toml                  # Workspace Rust (12 crates)
 ├── crates/
-│   ├── luro-core/              # ECS, Transform 2D/3D, .lscene, luro.toml, Clock, Events
-│   ├── luro-render/            # Pipeline 2D/3D unificado (wgpu) + Headless backend
-│   ├── luro-physics/           # Física 2D/3D (Rapier)
-│   ├── luro-audio/             # Audio espacial 2D/3D + SFX procedurales
-│   ├── luro-input/             # Action InputMap (PC, Gamepad, Touch móvil)
-│   ├── luro-scripting/         # Runtime Luau sandbox + reflexión para Inspector
-│   ├── luro-stdlib/            # Biblioteca determinista embebida (0 tokens IA)
-│   ├── luro-vault/             # Semantic Asset & Capability Store
-│   ├── luro-ai/                # Orquestador agnóstico + Resolve-Before-Generate
-│   ├── luro-editor/            # Editor visual nativo (egui + viewport)
-│   ├── luro-runtime/           # Runtime standalone ligero + smoke tester headless
-│   └── luro-cli/               # CLI (`luro new`, `luro vault search`, `luro smoke`, ...)
+│   ├── luro-core/              # ECS, Transform 2D/3D, .lscene, .lprefab, .lmat, ParticleEmitter, UiCanvas
+│   ├── luro-render/            # Pipeline 2D/3D wgpu (GGX PBR, CSM, SSAO, HDRI, Skinning, glTF 2.0, Shader Graph)
+│   ├── luro-physics/           # Rapier 2D/3D (HeightField, KinematicCharacterController) + NavGrid A*
+│   ├── luro-audio/             # Audio espacial 3D, Mixer por buses, SFX de combate y música procedural
+│   ├── luro-input/             # Action InputMap reasignable (PC, Gamepad, Touch + controls.json)
+│   ├── luro-scripting/         # VM Luau sandbox (piccolo), estado persistente, hot-reload y Visual Blueprints
+│   ├── luro-stdlib/            # Controladores 2D/3D, Combate, Behavior Trees, Bosses, Tienda, Portales, Checkpoints
+│   ├── luro-vault/             # Luro Vault v2 (BM25 + embeddings 128-d offline + catálogo .lpkg)
+│   ├── luro-ai/                # AI Tool-Calling JSON, World Dressing, Multimodal PBR/3D y QA Playtester
+│   ├── luro-editor/            # Editor visual UE5-class (egui_dock, 16 pestañas, Live AI Preview)
+│   ├── luro-runtime/           # Runtime standalone wgpu + Asset Cooker v2 + SteamPlatform + SaveGameSlot
+│   └── luro-cli/               # CLI (`luro doctor`, `new`, `play`, `vault`, `generate`, `smoke`, `build`)
+├── examples/
+│   ├── luro_chronicles/        # Campaña RPG 3D multinivel (Valle <-> Ciudadela del Titán Boss + Blueprint)
+│   ├── adventure_3d/           # Aventura 3D estilizada
+│   └── platformer_2d/          # Plataformas 2D con colisiones y HUD móvil
 ├── docs/
 │   ├── ARCHITECTURE.md         # Arquitectura técnica maestra
-│   ├── PRO_ENGINE_MASTERPLAN.md # Plan de ingeniería Pro (PBR, Shader Graph, Animación, IA)
-│   └── ROADMAP.md              # Plan maestro por fases
-├── GENERATIVE_ARCHITECTURE.md  # Diseño detallado de Luro Vault y Resolve-Before-Generate
-└── legacy/go-ebiten/           # Prototipo histórico v0.1 en Go + Lua
+│   ├── PRO_ENGINE_MASTERPLAN.md # Plan de ingeniería Pro v0.3 -> v1.0
+│   ├── ROADMAP.md              # Plan maestro por fases
+│   └── SESSION_HANDOFF.md      # Checkpoint de estado técnico actual
+└── GENERATIVE_ARCHITECTURE.md  # Diseño de Luro Vault y Resolve-Before-Generate
 ```
 
 ---
@@ -51,29 +67,34 @@ Luro/
 Requisitos: [Rust (`rustup` / `cargo`)](https://rustup.rs/).
 
 ```bash
-# 1. Abrir el Editor Visual 2D/3D (wgpu + egui + Luro Vault + AI Director)
+# 0. Verificar entorno (Rust, Luro Vault, Steam, Android NDK, Ollama/ComfyUI)
+cargo run -p luro-cli -- doctor
+
+# 1. Abrir el Editor Visual 2D/3D
 cargo run -p luro-editor
 
-# Abrir una escena de ejemplo directamente en el Editor
-cargo run -p luro-editor -- examples/adventure_3d/scenes/main.lscene
-cargo run -p luro-editor -- examples/platformer_2d/scenes/main.lscene
+# Abrir la campaña demo multinivel (Nivel 1 Valle <-> Nivel 2 Ciudadela del Titán)
+cargo run -p luro-editor -- examples/luro_chronicles/scenes/level1_valley.lscene
 
-# 2. Jugar en el runtime standalone (ventana wgpu sin editor)
-cargo run -p luro-cli -- play examples/adventure_3d/scenes/main.lscene
+# 2. Jugar en el runtime standalone (ventana wgpu sin editor, F5 QuickSave / F9 QuickLoad)
+cargo run -p luro-cli -- play examples/luro_chronicles/scenes/level1_valley.lscene
 
-# 3. Buscar o resolver mecánicas en el Luro Vault local (0 tokens de IA)
+# 3. Crear un proyecto nuevo (3D, FPS, Ciudadela Boss, Campaña 2 niveles o 2D)
+cargo run -p luro-cli -- new mi_rpg --template chronicles
+
+# 4. Buscar o resolver mecánicas en el Luro Vault local (0 tokens de IA)
 cargo run -p luro-cli -- vault search "mover personaje en mundo 3d"
 cargo run -p luro-cli -- resolve "mover personaje en mundo 3d"
 
-# 4. Generar un juego jugable Zero-to-100 desde un prompt (100% editable en el Editor)
+# 5. Generar un juego jugable Zero-to-100 desde un prompt (100% editable en el Editor)
 cargo run -p luro-cli -- generate "Aventura 3D en ruinas neon con monedas y enemigos" --out mi_juego
 
-# 5. Exportar paquetes para Steam, Android e iOS (.lpak + manifests)
-cargo run -p luro-cli -- build --target steam-windows --scene examples/adventure_3d/scenes/main.lscene
-cargo run -p luro-cli -- build --target android --scene examples/adventure_3d/scenes/main.lscene
-cargo run -p luro-cli -- build --target ios --scene examples/adventure_3d/scenes/main.lscene
+# 6. Exportar paquetes comerciales para Steam, Android e iOS (.lpak v2 + manifests)
+cargo run -p luro-cli -- build --target steam-windows --scene examples/luro_chronicles/scenes/level1_valley.lscene
+cargo run -p luro-cli -- build --target android --scene examples/luro_chronicles/scenes/level1_valley.lscene
+cargo run -p luro-cli -- build --target ios --scene examples/luro_chronicles/scenes/level1_valley.lscene
 
-# 6. Ejecutar toda la suite de pruebas del workspace (20 tests)
+# 7. Ejecutar toda la suite de pruebas del workspace (61 tests, incluye test GPU wgpu)
 cargo test --workspace
 ```
 
@@ -82,8 +103,10 @@ cargo test --workspace
 ## Documentación
 
 - [Arquitectura Técnica Maestra](docs/ARCHITECTURE.md)
+- [Plan Maestro Pro (v0.3 → v1.0)](docs/PRO_ENGINE_MASTERPLAN.md)
 - [Arquitectura Generativa (Luro Vault & Resolve-Before-Generate)](GENERATIVE_ARCHITECTURE.md)
 - [Plan Maestro y Roadmap por Fases](docs/ROADMAP.md)
+- [Estado Actual & Checkpoint](docs/SESSION_HANDOFF.md)
 
 ---
 

@@ -1,0 +1,64 @@
+name: Luro Release Binaries
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-release:
+    name: Release (${{ matrix.target_name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target_name: windows-x86_64
+            ext: .exe
+          - os: ubuntu-latest
+            target_name: linux-x86_64
+            ext: ""
+          - os: macos-latest
+            target_name: macos-universal
+            ext: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Linux audio & windowing dev libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+      - name: Build release Editor & CLI
+        run: cargo build --release -p luro-editor -p luro-cli
+
+      - name: Package release archive
+        shell: bash
+        run: |
+          mkdir -p release_pkg/examples
+          cp target/release/luro-editor${{ matrix.ext }} release_pkg/
+          cp target/release/luro${{ matrix.ext }} release_pkg/
+          cp README.md License release_pkg/
+          cp -r examples/* release_pkg/examples/
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            powershell -Command "Compress-Archive -Path release_pkg/* -DestinationPath luro-${{ matrix.target_name }}.zip"
+          else
+            tar -czf luro-${{ matrix.target_name }}.tar.gz -C release_pkg .
+          fi
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: luro-${{ matrix.target_name }}
+          path: luro-${{ matrix.target_name }}.*
