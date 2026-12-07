@@ -49,10 +49,20 @@ enum AppScreen {
 
 #[derive(Debug, Clone)]
 enum TargetingMode {
+    PlaceCreature {
+        instance_id: EntityInstanceId,
+        def_id: String,
+        cost: u32,
+        rarity: Rarity,
+        play_target: TargetFilter,
+        source_pos: egui::Pos2,
+        is_drag: bool,
+    },
     PlayCard {
         instance_id: EntityInstanceId,
         def_id: String,
         filter: TargetFilter,
+        chosen_plinth: Option<usize>,
         source_pos: egui::Pos2,
         is_drag: bool,
     },
@@ -99,6 +109,11 @@ struct LuroCcgApp {
     live_3d_summon_pillars: HashMap<EntityInstanceId, uuid::Uuid>,
     live_3d_spawn_age: HashMap<EntityInstanceId, f32>,
     live_3d_world_pos: HashMap<EntityInstanceId, Vec3>,
+    /// Persistent physical 3D plinth occupancy (`0..7` per side: `[HUMAN, BOT]`).
+    /// Every creature stays anchored to its exact chosen/assigned plinth until it leaves the board.
+    board_plinths: [[Option<EntityInstanceId>; 7]; 2],
+    /// Player's chosen target plinth (`0..=6`) for the creature currently being summoned.
+    pending_human_plinth: Option<usize>,
 
     // Living Cards Artwork & 60-144 FPS VFX Engine
     art: CardArtAtlas,
@@ -209,6 +224,8 @@ impl LuroCcgApp {
             live_3d_summon_pillars: HashMap::new(),
             live_3d_spawn_age: HashMap::new(),
             live_3d_world_pos: HashMap::new(),
+            board_plinths: [[None; 7]; 2],
+            pending_human_plinth: None,
             vfx: CcgVfxEngine::default(),
             screen: AppScreen::Setup,
             selected_player_deck: 0,
@@ -336,17 +353,21 @@ impl LuroCcgApp {
             }
         }
 
-        // Sync LIVE SCULPTED 3D BEASTS on the EXACT 7 3D obsidian board plinths!
+        // Sync LIVE SCULPTED 3D BEASTS on their EXACT assigned physical 3D obsidian board plinths!
+        self.sync_board_plinths();
         let mut active_ids: BTreeSet<EntityInstanceId> = BTreeSet::new();
         let mut base_slots_3d: HashMap<EntityInstanceId, Vec3> = HashMap::new();
         if let Some(eng) = &self.engine {
             for (side_idx, player) in eng.state.players.iter().enumerate() {
                 let is_enemy = side_idx == BOT_PLAYER as usize;
-                let count = player.board.len();
                 for (slot_i, inst) in player.board.iter().enumerate() {
+                    let plinth_idx = self
+                        .plinth_of(inst.instance_id)
+                        .map(|(_, p)| p)
+                        .unwrap_or(slot_i.min(6));
                     base_slots_3d.insert(
                         inst.instance_id,
-                        board_slot_world_pos(slot_i, count, is_enemy),
+                        plinth_world_pos(plinth_idx, is_enemy),
                     );
                 }
             }
@@ -632,6 +653,9 @@ impl LuroCcgApp {
                 self.cmd_counter = 0;
                 self.mulligan_marks.clear();
                 self.targeting = None;
+                self.board_plinths = [[None; 7]; 2];
+                self.pending_human_plinth = None;
+                self.entity_rects.clear();
                 self.vfx = CcgVfxEngine::default();
                 self.last_replay_saved = None;
                 self.turn_clock = TurnClockState {
@@ -676,6 +700,91 @@ impl LuroCcgApp {
         self.banner_msg = Some((msg.to_string(), color, secs, secs));
     }
 
+    /// Synchronizes persistent physical 3D plinth occupancy (`0..=6`) with `RuleEngine` boards.
+    /// Creatures stay permanently anchored to their chosen/assigned plinth until they leave the board.
+    fn sync_board_plinths(&mut self) {
+        let Some(eng) = &self.engine else {
+            return;
+        };
+        const CENTER_OUT_ORDER: [usize; 7] = [3, 2, 4, 1, 5, 0, 6];
+        for (side_idx, player) in eng.state.players.iter().enumerate().take(2) {
+            // 1. Free plinths whose creature has died or left the board (without shifting survivors!)
+            for slot in &mut self.board_plinths[side_idx] {
+                if let Some(eid) = *slot {
+                    if !player.board.iter().any(|c| c.instance_id == eid) {
+                        *slot = None;
+                    }
+                }
+            }
+            // 2. Assign newly summoned creatures to their chosen plinth (human) or next center-out free plinth
+            for inst in &player.board {
+                let already_placed = self.board_plinths[side_idx]
+                    .iter()
+                    .any(|&s| s == Some(inst.instance_id));
+                if already_placed {
+                    continue;
+                }
+                let chosen = if side_idx == HUMAN_PLAYER as usize {
+                    if let Some(p) = self.pending_human_plinth.take() {
+                        if p < 7 && self.board_plinths[side_idx][p].is_none() {
+                            Some(p)
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+                .or_else(|| {
+                    CENTER_OUT_ORDER
+                        .into_iter()
+                        .find(|&p| self.board_plinths[side_idx][p].is_none())
+                });
+                if let Some(p) = chosen {
+                    self.board_plinths[side_idx][p] = Some(inst.instance_id);
+                }
+            }
+        }
+    }
+
+    fn plinth_of(&self, eid: EntityInstanceId) -> Option<(usize, usize)> {
+        for (side_idx, row) in self.board_plinths.iter().enumerate() {
+            if let Some(p) = row.iter().position(|&s| s == Some(eid)) {
+                return Some((side_idx, p));
+            }
+        }
+        None
+    }
+
+    /// Maps a chosen physical plinth (`0..=6`) to the matching left-to-right `board_position` index in `RuleEngine`.
+    fn board_insert_index_for_plinth(&self, plinth_idx: usize) -> usize {
+        let occupied_left = (0..plinth_idx.min(7))
+            .filter(|&k| self.board_plinths[HUMAN_PLAYER as usize][k].is_some())
+            .count();
+        let cur_len = self
+            .engine
+            .as_ref()
+            .map(|e| e.state.players[HUMAN_PLAYER as usize].board.len())
+            .unwrap_or(0);
+        occupied_left.min(cur_len)
+    }
+
+    fn has_any_legal_target_for_filter(&self, view: &PlayerView, filter: TargetFilter) -> bool {
+        let enemy_board = &view.players[BOT_PLAYER as usize].board;
+        let my_board = &view.players[HUMAN_PLAYER as usize].board;
+        match filter {
+            TargetFilter::AnyEnemy | TargetFilter::AnyCharacter | TargetFilter::AnyAlly => true,
+            TargetFilter::EnemyCreature => enemy_board.iter().any(|c| !c.is_stealthed()),
+            TargetFilter::FriendlyCreature => !my_board.is_empty(),
+            TargetFilter::AnyCreature => {
+                !my_board.is_empty() || enemy_board.iter().any(|c| !c.is_stealthed())
+            }
+            _ => false,
+        }
+    }
+
     fn target_pos(&self, target: TargetRef) -> egui::Pos2 {
         match target {
             TargetRef::Sovereign(pid) => self
@@ -688,19 +797,11 @@ impl LuroCcgApp {
                 if let Some(r) = self.entity_rects.get(&eid) {
                     return r.center();
                 }
-                if let Some(eng) = &self.engine {
+                if let Some((side_idx, plinth_idx)) = self.plinth_of(eid) {
                     let vp = self.arena_camera.view_projection();
-                    for (side_idx, p) in eng.state.players.iter().enumerate() {
-                        if let Some(slot_i) = p.board.iter().position(|c| c.instance_id == eid) {
-                            let wpos = board_slot_world_pos(
-                                slot_i,
-                                p.board.len(),
-                                side_idx == BOT_PLAYER as usize,
-                            );
-                            if let Some(sp) = project_world_to_screen(vp, wpos, self.last_viewport) {
-                                return sp;
-                            }
-                        }
+                    let wpos = plinth_world_pos(plinth_idx, side_idx == BOT_PLAYER as usize);
+                    if let Some(sp) = project_world_to_screen(vp, wpos, self.last_viewport) {
+                        return sp;
                     }
                 }
                 self.last_viewport.center()
@@ -740,6 +841,7 @@ impl LuroCcgApp {
                 true
             }
             Err(err) => {
+                self.pending_human_plinth = None;
                 if actor == HUMAN_PLAYER {
                     self.show_banner(
                         &format!("{err}"),
@@ -754,6 +856,7 @@ impl LuroCcgApp {
     }
 
     fn process_rule_events(&mut self, events: &[RuleEvent]) {
+        self.sync_board_plinths();
         let mult = self.speed_mult();
         for ev in events {
             match &ev.kind {
@@ -808,16 +911,35 @@ impl LuroCcgApp {
                 }
                 RuleEventKind::CardPlayed {
                     player,
+                    instance_id,
                     def_id,
                     energy_spent,
-                    ..
                 } => {
                     let is_enemy = *player == BOT_PLAYER;
                     let name = pretty_card_name(def_id);
                     let def = self.catalog.get_card(def_id).ok();
                     let rarity = def.map(|d| d.rarity).unwrap_or(Rarity::Common);
-                    let start = egui::pos2(720.0, if is_enemy { 50.0 } else { 760.0 });
-                    let end = egui::pos2(720.0, if is_enemy { 285.0 } else { 495.0 });
+                    let start = egui::pos2(
+                        self.last_viewport.center().x,
+                        if is_enemy { 50.0 } else { self.last_viewport.max.y - 100.0 },
+                    );
+                    let end = if let Some((side_idx, plinth_idx)) = self.plinth_of(*instance_id) {
+                        let vp = self.arena_camera.view_projection();
+                        project_world_to_screen(
+                            vp,
+                            plinth_world_pos(plinth_idx, side_idx == BOT_PLAYER as usize),
+                            self.last_viewport,
+                        )
+                        .unwrap_or(egui::pos2(
+                            self.last_viewport.center().x,
+                            if is_enemy { 285.0 } else { 495.0 },
+                        ))
+                    } else {
+                        egui::pos2(
+                            self.last_viewport.center().x,
+                            if is_enemy { 285.0 } else { 495.0 },
+                        )
+                    };
                     let burst_col = if is_enemy {
                         egui::Color32::from_rgb(248, 86, 98)
                     } else {
@@ -1383,6 +1505,18 @@ impl LuroCcgApp {
         // 1. CORNER FLOATING HUDs (Full-screen Mythic-Cards/Hearthstone Layout — ZERO side panel!)
         self.ui_corner_huds(ctx, &view, full_rect, &mut pending_cmd, &mut new_targeting);
 
+        // 1B. INTERACTIVE 3D BOARD PLINTH SELECTOR (highlights every available empty plinth 0..7 when placing a creature!)
+        self.ui_interactive_empty_plinths(
+            ui,
+            ctx,
+            &view,
+            full_rect,
+            time_s,
+            pointer_pos,
+            &mut pending_cmd,
+            &mut new_targeting,
+        );
+
         // 2. LIVE 3D PROJECTED BEASTS INTERACTION & FLOATING NAMEPLATES DIRECTLY ON THE 3D ARENA!
         self.ui_projected_3d_beasts(
             ui,
@@ -1434,7 +1568,7 @@ impl LuroCcgApp {
             p.text(
                 c,
                 egui::Align2::CENTER_CENTER,
-                "SOLTAR PARA\nINVOCAR EN 3D",
+                "SOLTAR PARA\nLANZAR",
                 egui::FontId::proportional(13.0),
                 egui::Color32::from_rgb(255, 232, 145),
             );
@@ -1476,6 +1610,41 @@ impl LuroCcgApp {
         if primary_released {
             if let Some(mode) = self.targeting.clone() {
                 match mode {
+                    TargetingMode::PlaceCreature {
+                        source_pos,
+                        is_drag: true,
+                        ..
+                    } => {
+                        if let Some(p) = pointer_pos {
+                            let chosen = self.hit_test_empty_plinth(full_rect, p).or_else(|| {
+                                if p.y < full_rect.max.y - 160.0 && p.y > full_rect.min.y + 120.0 {
+                                    self.nearest_empty_plinth(full_rect, p, 115.0)
+                                } else {
+                                    None
+                                }
+                            });
+                            if let Some(plinth_idx) = chosen {
+                                self.finalize_creature_placement(
+                                    &view,
+                                    plinth_idx,
+                                    full_rect,
+                                    &mut pending_cmd,
+                                    &mut new_targeting,
+                                );
+                            } else if p.distance(source_pos) < 35.0 {
+                                // Convert quick click into accessible click-to-place mode!
+                                if let Some(TargetingMode::PlaceCreature { is_drag, .. }) =
+                                    &mut self.targeting
+                                {
+                                    *is_drag = false;
+                                }
+                            } else {
+                                self.targeting = None;
+                            }
+                        } else {
+                            self.targeting = None;
+                        }
+                    }
                     TargetingMode::DragUntargetedCard { instance_id, .. } => {
                         // Drop anywhere above the bottom hand strip to play the card!
                         if pointer_pos.is_some_and(|p| p.y < full_rect.max.y - 165.0) {
@@ -1544,6 +1713,83 @@ impl LuroCcgApp {
         // 4. PAINT DRAGGED CARD OR MARCHING BÉZIER TARGETING ARROW!
         if let (Some(mode), Some(cursor)) = (&self.targeting, pointer_pos) {
             match mode {
+                TargetingMode::PlaceCreature {
+                    def_id,
+                    cost,
+                    rarity,
+                    source_pos,
+                    is_drag,
+                    ..
+                } => {
+                    let hovered_plinth = self.hit_test_empty_plinth(full_rect, cursor);
+                    if *is_drag {
+                        // Draw living dragged card slightly lifted above hovered plinth so the glowing square stays visible!
+                        let card_center = if hovered_plinth.is_some() {
+                            cursor + egui::vec2(0.0, -32.0)
+                        } else {
+                            cursor
+                        };
+                        let fg = ctx.layer_painter(egui::LayerId::new(
+                            egui::Order::Tooltip,
+                            egui::Id::new("dragged_living_card"),
+                        ));
+                        let rect = egui::Rect::from_center_size(card_center, egui::vec2(118.0, 162.0));
+                        fg.rect_filled(
+                            rect.translate(egui::vec2(8.0, 14.0)),
+                            12.0,
+                            egui::Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+                        );
+                        let border = if hovered_plinth.is_some() {
+                            egui::Color32::from_rgb(74, 245, 142)
+                        } else {
+                            rarity_color(*rarity)
+                        };
+                        fg.rect_filled(rect, 11.0, egui::Color32::from_rgb(22, 24, 38));
+                        fg.rect_stroke(rect, 11.0, egui::Stroke::new(3.2_f32, border));
+                        paint_foil_shimmer(&fg, rect, *rarity, time_s, 0.55);
+                        fg.text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            format!("[{cost}⚡]\n{}", pretty_card_name(def_id)),
+                            egui::FontId::proportional(13.5),
+                            egui::Color32::WHITE,
+                        );
+                    } else {
+                        let aim = hovered_plinth
+                            .and_then(|idx| {
+                                plinth_screen_quad(
+                                    self.arena_camera.view_projection(),
+                                    idx,
+                                    false,
+                                    full_rect,
+                                )
+                                .map(|q| quad_center(&q))
+                            })
+                            .unwrap_or(cursor);
+                        paint_animated_bezier_arrow(
+                            ctx,
+                            *source_pos,
+                            aim,
+                            if hovered_plinth.is_some() {
+                                egui::Color32::from_rgb(74, 245, 142)
+                            } else {
+                                egui::Color32::from_rgb(245, 200, 82)
+                            },
+                            time_s,
+                        );
+                        let fg = ctx.layer_painter(egui::LayerId::new(
+                            egui::Order::Tooltip,
+                            egui::Id::new("place_creature_label"),
+                        ));
+                        fg.text(
+                            cursor + egui::vec2(0.0, -28.0),
+                            egui::Align2::CENTER_CENTER,
+                            format!("Invocar: {}", pretty_card_name(def_id)),
+                            egui::FontId::proportional(13.5),
+                            egui::Color32::from_rgb(255, 232, 130),
+                        );
+                    }
+                }
                 TargetingMode::DragUntargetedCard {
                     def_id,
                     cost,
@@ -2051,6 +2297,247 @@ impl LuroCcgApp {
         });
     }
 
+    /// Highlights every AVAILABLE (unoccupied) physical 3D obsidian board plinth (`0..=6`) on the
+    /// player's side in exact 3D perspective when materializing a creature from hand!
+    /// Supports both drag-and-drop onto any glowing plinth AND click-card -> click-plinth.
+    #[allow(clippy::too_many_arguments)]
+    fn ui_interactive_empty_plinths(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        view: &PlayerView,
+        full_rect: egui::Rect,
+        time_s: f64,
+        pointer_pos: Option<egui::Pos2>,
+        pending_cmd: &mut Option<RuleCommand>,
+        new_targeting: &mut Option<TargetingMode>,
+    ) {
+        let Some(TargetingMode::PlaceCreature { is_drag, .. }) = self.targeting.clone() else {
+            return;
+        };
+
+        let vp = self.arena_camera.view_projection();
+        let p = ui.painter();
+        let pulse = 0.5 + 0.5 * ((time_s * 5.2).sin() as f32);
+        let primary_clicked = !is_drag && ctx.input(|i| i.pointer.primary_clicked());
+        let mut clicked_plinth: Option<usize> = None;
+
+        for plinth_idx in 0..7usize {
+            if self.board_plinths[HUMAN_PLAYER as usize][plinth_idx].is_some() {
+                continue;
+            }
+            let Some(quad) = plinth_screen_quad(vp, plinth_idx, false, full_rect) else {
+                continue;
+            };
+            let hovered = pointer_pos.is_some_and(|pt| point_in_quad(pt, &quad));
+            let center = quad_center(&quad);
+
+            let (fill_col, border_col, halo_col, stroke_w) = if hovered {
+                (
+                    egui::Color32::from_rgba_unmultiplied(64, 245, 138, 92),
+                    egui::Color32::from_rgb(120, 255, 175),
+                    egui::Color32::from_rgba_unmultiplied(64, 245, 138, 125),
+                    3.4_f32,
+                )
+            } else {
+                let a_fill = (32.0 + pulse * 24.0) as u8;
+                let a_halo = (55.0 + pulse * 45.0) as u8;
+                (
+                    egui::Color32::from_rgba_unmultiplied(245, 200, 82, a_fill),
+                    egui::Color32::from_rgb(245, 206, 98),
+                    egui::Color32::from_rgba_unmultiplied(245, 200, 82, a_halo),
+                    2.2_f32,
+                )
+            };
+
+            // 1. Translucent 3D perspective highlight filling the exact obsidian square
+            p.add(egui::Shape::convex_polygon(
+                quad.to_vec(),
+                fill_col,
+                egui::Stroke::NONE,
+            ));
+
+            // 2. Outer halo + crisp glowing edges
+            for i in 0..4 {
+                let a = quad[i];
+                let b = quad[(i + 1) % 4];
+                p.line_segment([a, b], egui::Stroke::new(stroke_w * 2.5, halo_col));
+                p.line_segment([a, b], egui::Stroke::new(stroke_w, border_col));
+            }
+
+            // 3. Center runic beacon ring + clear prompt when hovered
+            let rx = ((quad[1].x - quad[0].x).abs() * 0.32).clamp(14.0, 34.0);
+            let ry = rx * 0.42;
+            paint_ground_ring(
+                p,
+                center,
+                rx * (if hovered { 1.12 + pulse * 0.1 } else { 0.88 + pulse * 0.08 }),
+                ry * (if hovered { 1.12 + pulse * 0.1 } else { 0.88 + pulse * 0.08 }),
+                border_col,
+                if hovered { 2.6 } else { 1.6 },
+            );
+
+            if hovered {
+                let badge_r = egui::Rect::from_center_size(
+                    center + egui::vec2(0.0, -4.0),
+                    egui::vec2(104.0, 22.0),
+                );
+                p.rect_filled(
+                    badge_r,
+                    8.0,
+                    egui::Color32::from_rgba_unmultiplied(8, 18, 14, 232),
+                );
+                p.rect_stroke(badge_r, 8.0, egui::Stroke::new(1.5_f32, border_col));
+                p.text(
+                    badge_r.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "INVOCAR AQUÍ",
+                    egui::FontId::proportional(11.5),
+                    egui::Color32::from_rgb(165, 255, 200),
+                );
+                if primary_clicked {
+                    clicked_plinth = Some(plinth_idx);
+                }
+            } else {
+                p.text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    format!("{}", plinth_idx + 1),
+                    egui::FontId::proportional(13.0),
+                    egui::Color32::from_rgba_unmultiplied(255, 234, 165, 195),
+                );
+            }
+        }
+
+        // Sleek floating instruction pill right between the two halves of the 3D arena
+        let hint_c = egui::pos2(full_rect.center().x, full_rect.center().y - 16.0);
+        let hint_r = egui::Rect::from_center_size(hint_c, egui::vec2(430.0, 30.0));
+        p.rect_filled(
+            hint_r,
+            12.0,
+            egui::Color32::from_rgba_unmultiplied(10, 14, 24, 226),
+        );
+        p.rect_stroke(
+            hint_r,
+            12.0,
+            egui::Stroke::new(1.6_f32, egui::Color32::from_rgb(245, 200, 82)),
+        );
+        p.text(
+            hint_c,
+            egui::Align2::CENTER_CENTER,
+            if is_drag {
+                "Suelta sobre cualquier recuadro iluminado del tablero"
+            } else {
+                "Haz clic en el recuadro donde quieres invocar (Clic derecho / ESC cancela)"
+            },
+            egui::FontId::proportional(12.5),
+            egui::Color32::from_rgb(255, 236, 165),
+        );
+
+        if let Some(plinth_idx) = clicked_plinth {
+            self.finalize_creature_placement(
+                view,
+                plinth_idx,
+                full_rect,
+                pending_cmd,
+                new_targeting,
+            );
+        }
+    }
+
+    fn hit_test_empty_plinth(&self, full_rect: egui::Rect, pos: egui::Pos2) -> Option<usize> {
+        let vp = self.arena_camera.view_projection();
+        for plinth_idx in 0..7usize {
+            if self.board_plinths[HUMAN_PLAYER as usize][plinth_idx].is_some() {
+                continue;
+            }
+            if let Some(quad) = plinth_screen_quad(vp, plinth_idx, false, full_rect) {
+                if point_in_quad(pos, &quad) {
+                    return Some(plinth_idx);
+                }
+            }
+        }
+        None
+    }
+
+    fn nearest_empty_plinth(
+        &self,
+        full_rect: egui::Rect,
+        pos: egui::Pos2,
+        max_dist: f32,
+    ) -> Option<usize> {
+        let vp = self.arena_camera.view_projection();
+        let mut best: Option<(usize, f32)> = None;
+        for plinth_idx in 0..7usize {
+            if self.board_plinths[HUMAN_PLAYER as usize][plinth_idx].is_some() {
+                continue;
+            }
+            if let Some(quad) = plinth_screen_quad(vp, plinth_idx, false, full_rect) {
+                let d = quad_center(&quad).distance(pos);
+                if d <= max_dist && best.is_none_or(|(_, bd)| d < bd) {
+                    best = Some((plinth_idx, d));
+                }
+            }
+        }
+        best.map(|(idx, _)| idx)
+    }
+
+    fn finalize_creature_placement(
+        &mut self,
+        view: &PlayerView,
+        plinth_idx: usize,
+        full_rect: egui::Rect,
+        pending_cmd: &mut Option<RuleCommand>,
+        new_targeting: &mut Option<TargetingMode>,
+    ) {
+        let Some(TargetingMode::PlaceCreature {
+            instance_id,
+            def_id,
+            play_target,
+            ..
+        }) = self.targeting.take()
+        else {
+            return;
+        };
+
+        // If this creature has a manual Battlecry target and at least one legal target exists, transition to target selection!
+        if needs_manual_target(play_target)
+            && self.has_any_legal_target_for_filter(view, play_target)
+        {
+            let vp = self.arena_camera.view_projection();
+            let plinth_screen = project_world_to_screen(
+                vp,
+                plinth_world_pos(plinth_idx, false),
+                full_rect,
+            )
+            .unwrap_or(full_rect.center());
+            *new_targeting = Some(TargetingMode::PlayCard {
+                instance_id,
+                def_id,
+                filter: play_target,
+                chosen_plinth: Some(plinth_idx),
+                source_pos: plinth_screen,
+                is_drag: false,
+            });
+            self.play_sfx(ProceduralSfxPreset::UiClick);
+            return;
+        }
+
+        let auto_target = match play_target {
+            TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(HUMAN_PLAYER)),
+            TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(BOT_PLAYER)),
+            _ => None,
+        };
+        let insert_idx = self.board_insert_index_for_plinth(plinth_idx);
+        self.pending_human_plinth = Some(plinth_idx);
+        *pending_cmd = Some(RuleCommand::PlayCard {
+            card_instance_id: instance_id,
+            board_position: Some(insert_idx),
+            target: auto_target,
+            choose_option: None,
+        });
+    }
+
     /// Projects every LIVE 3D Beast standing on the 3D obsidian board into exact screen coordinates:
     /// - Draws glowing 3D-perspective runic ground rings around the beast's feet (Ready / Target / Guard / Shield)
     /// - Draws a sleek compact `[ATK] Name [HP]` plate at the beast's feet (NEVER blocking the 3D model!)
@@ -2070,17 +2557,20 @@ impl LuroCcgApp {
         for owner in [BOT_PLAYER, HUMAN_PLAYER] {
             let is_friendly = owner == HUMAN_PLAYER;
             let board = &view.players[owner as usize].board;
-            let count = board.len();
 
             for (slot_i, inst) in board.iter().enumerate() {
                 let Ok(def) = self.catalog.get_card(&inst.def_id).cloned() else {
                     continue;
                 };
+                let plinth_idx = self
+                    .plinth_of(inst.instance_id)
+                    .map(|(_, pl)| pl)
+                    .unwrap_or(slot_i.min(6));
                 let world_base = self
                     .live_3d_world_pos
                     .get(&inst.instance_id)
                     .copied()
-                    .unwrap_or_else(|| board_slot_world_pos(slot_i, count, !is_friendly));
+                    .unwrap_or_else(|| plinth_world_pos(plinth_idx, !is_friendly));
 
                 let Some(foot_screen) = project_world_to_screen(vp, world_base, full_rect) else {
                     continue;
@@ -2342,12 +2832,35 @@ impl LuroCcgApp {
                 );
                 let is_being_dragged = matches!(
                     &self.targeting,
-                    Some(TargetingMode::DragUntargetedCard { instance_id, .. }) if *instance_id == card.instance_id
+                    Some(TargetingMode::DragUntargetedCard { instance_id, .. })
+                        if *instance_id == card.instance_id
+                ) || matches!(
+                    &self.targeting,
+                    Some(TargetingMode::PlaceCreature { instance_id, is_drag: true, .. })
+                        if *instance_id == card.instance_id
+                );
+                let is_selected_to_place = matches!(
+                    &self.targeting,
+                    Some(TargetingMode::PlaceCreature { instance_id, is_drag: false, .. })
+                        if *instance_id == card.instance_id
                 );
 
                 let hovered = resp.hovered() && !is_being_dragged;
-                let scale = if hovered { 1.30 } else { 1.0 };
-                let lift_y = if hovered { -58.0 } else { arch_drop };
+                let lifted = hovered || is_selected_to_place;
+                let scale = if hovered {
+                    1.30
+                } else if is_selected_to_place {
+                    1.14
+                } else {
+                    1.0
+                };
+                let lift_y = if hovered {
+                    -58.0
+                } else if is_selected_to_place {
+                    -36.0
+                } else {
+                    arch_drop
+                };
                 let rect = egui::Rect::from_center_size(
                     base_rect.center() + egui::vec2(0.0, lift_y),
                     base_rect.size() * scale,
@@ -2355,7 +2868,7 @@ impl LuroCcgApp {
 
                 if !is_being_dragged {
                     let tex_id = self.art.card_texture(ctx, &def).id();
-                    let painter = if hovered {
+                    let painter = if lifted {
                         ctx.layer_painter(egui::LayerId::new(
                             egui::Order::Foreground,
                             egui::Id::new("hovered_hand_card_top"),
@@ -2371,9 +2884,16 @@ impl LuroCcgApp {
                         tex_id,
                         playable,
                         is_reaction_playable,
-                        hovered,
+                        lifted,
                         time_s,
                     );
+                    if is_selected_to_place {
+                        painter.rect_stroke(
+                            rect.expand(3.0),
+                            12.0,
+                            egui::Stroke::new(3.2_f32, egui::Color32::from_rgb(74, 245, 142)),
+                        );
+                    }
                 }
 
                 if hovered {
@@ -2394,11 +2914,23 @@ impl LuroCcgApp {
                             *pending_cmd = Some(RuleCommand::RespondReaction {
                                 card_instance_id: card.instance_id,
                             });
+                        } else if def.card_type == CardType::Creature {
+                            *new_targeting = Some(TargetingMode::PlaceCreature {
+                                instance_id: card.instance_id,
+                                def_id: def.id.clone(),
+                                cost: card.cost,
+                                rarity: def.rarity,
+                                play_target: def.play_target,
+                                source_pos: rect.center(),
+                                is_drag: true,
+                            });
+                            self.play_sfx(ProceduralSfxPreset::UiClick);
                         } else if needs_manual_target(def.play_target) {
                             *new_targeting = Some(TargetingMode::PlayCard {
                                 instance_id: card.instance_id,
                                 def_id: def.id.clone(),
                                 filter: def.play_target,
+                                chosen_plinth: None,
                                 source_pos: rect.center(),
                                 is_drag: true,
                             });
@@ -2421,11 +2953,27 @@ impl LuroCcgApp {
                             *pending_cmd = Some(RuleCommand::RespondReaction {
                                 card_instance_id: card.instance_id,
                             });
+                        } else if def.card_type == CardType::Creature {
+                            if is_selected_to_place {
+                                self.targeting = None;
+                            } else {
+                                *new_targeting = Some(TargetingMode::PlaceCreature {
+                                    instance_id: card.instance_id,
+                                    def_id: def.id.clone(),
+                                    cost: card.cost,
+                                    rarity: def.rarity,
+                                    play_target: def.play_target,
+                                    source_pos: rect.center(),
+                                    is_drag: false,
+                                });
+                            }
+                            self.play_sfx(ProceduralSfxPreset::UiClick);
                         } else if needs_manual_target(def.play_target) {
                             *new_targeting = Some(TargetingMode::PlayCard {
                                 instance_id: card.instance_id,
                                 def_id: def.id.clone(),
                                 filter: def.play_target,
+                                chosen_plinth: None,
                                 source_pos: rect.center(),
                                 is_drag: false,
                             });
@@ -2799,7 +3347,9 @@ impl LuroCcgApp {
                 },
                 _ => false,
             },
-            TargetingMode::DragUntargetedCard { .. } | TargetingMode::ReorganizeHand => false,
+            TargetingMode::PlaceCreature { .. }
+            | TargetingMode::DragUntargetedCard { .. }
+            | TargetingMode::ReorganizeHand => false,
         }
     }
 
@@ -2807,12 +3357,22 @@ impl LuroCcgApp {
         let mode = self.targeting.take()?;
         match mode {
             TargetingMode::Attack { attacker, .. } => Some(RuleCommand::Attack { attacker, target }),
-            TargetingMode::PlayCard { instance_id, .. } => Some(RuleCommand::PlayCard {
-                card_instance_id: instance_id,
-                board_position: None,
-                target: Some(target),
-                choose_option: None,
-            }),
+            TargetingMode::PlayCard {
+                instance_id,
+                chosen_plinth,
+                ..
+            } => {
+                let board_position = chosen_plinth.map(|p| {
+                    self.pending_human_plinth = Some(p);
+                    self.board_insert_index_for_plinth(p)
+                });
+                Some(RuleCommand::PlayCard {
+                    card_instance_id: instance_id,
+                    board_position,
+                    target: Some(target),
+                    choose_option: None,
+                })
+            }
             _ => None,
         }
     }
@@ -2822,29 +3382,60 @@ impl LuroCcgApp {
 // 3D WORLD-TO-SCREEN PROJECTION & BEAST SELECTION HELPERS
 // ============================================================================
 
-/// Returns the EXACT 3D world center of the physical board plinth (`CelestialSlot_1..7` / `LegionSlot_1..7`)
-/// so every summoned 3D card & 3D beast lands squarely ON a board plinth (never between two squares!).
-fn board_slot_world_pos(slot_i: usize, total_on_board: usize, is_enemy: bool) -> Vec3 {
+/// Returns the EXACT 3D world center of physical board plinth `plinth_idx` (`0..=6`)
+/// (`CelestialSlot_1..7` / `LegionSlot_1..7`) so every summoned 3D card & 3D beast
+/// rests squarely ON its chosen board square.
+fn plinth_world_pos(plinth_idx: usize, is_enemy: bool) -> Vec3 {
     let all_7 = Tabletop25DLayout::compute_board_slots(7, 7, None, false);
-    let mapping: &[usize] = match total_on_board.min(7) {
-        0 | 1 => &[3],
-        2 => &[2, 4],
-        3 => &[2, 3, 4],
-        4 => &[1, 2, 4, 5],
-        5 => &[1, 2, 3, 4, 5],
-        6 => &[0, 1, 2, 4, 5, 6],
-        _ => &[0, 1, 2, 3, 4, 5, 6],
-    };
-    let plinth_idx = mapping
-        .get(slot_i)
-        .copied()
-        .unwrap_or(slot_i.min(6));
     let x = all_7
-        .get(plinth_idx)
+        .get(plinth_idx.min(6))
         .map(|s| s.position.x * 1.15)
         .unwrap_or(0.0);
     let z = if is_enemy { -1.75 } else { 1.75 };
     Vec3::new(x, 0.42, z)
+}
+
+/// Projects the 4 top-surface corners of physical board plinth `plinth_idx` (`0..=6`) into
+/// exact 3D-perspective screen coordinates `[back_left, back_right, front_right, front_left]`.
+fn plinth_screen_quad(
+    vp: glam::Mat4,
+    plinth_idx: usize,
+    is_enemy: bool,
+    viewport: egui::Rect,
+) -> Option<[egui::Pos2; 4]> {
+    let c = plinth_world_pos(plinth_idx, is_enemy);
+    let hw = 0.675_f32;
+    let hd = 0.925_f32;
+    let y = c.y + 0.02;
+    let bl = project_world_to_screen(vp, Vec3::new(c.x - hw, y, c.z - hd), viewport)?;
+    let br = project_world_to_screen(vp, Vec3::new(c.x + hw, y, c.z - hd), viewport)?;
+    let fr = project_world_to_screen(vp, Vec3::new(c.x + hw, y, c.z + hd), viewport)?;
+    let fl = project_world_to_screen(vp, Vec3::new(c.x - hw, y, c.z + hd), viewport)?;
+    Some([bl, br, fr, fl])
+}
+
+fn quad_center(q: &[egui::Pos2; 4]) -> egui::Pos2 {
+    egui::pos2(
+        (q[0].x + q[1].x + q[2].x + q[3].x) * 0.25,
+        (q[0].y + q[1].y + q[2].y + q[3].y) * 0.25,
+    )
+}
+
+fn point_in_quad(pt: egui::Pos2, q: &[egui::Pos2; 4]) -> bool {
+    let mut pos_count = 0u8;
+    let mut neg_count = 0u8;
+    for i in 0..4 {
+        let a = q[i];
+        let b = q[(i + 1) % 4];
+        let cross = (b.x - a.x) * (pt.y - a.y) - (b.y - a.y) * (pt.x - a.x);
+        if cross >= 0.0 {
+            pos_count += 1;
+        }
+        if cross <= 0.0 {
+            neg_count += 1;
+        }
+    }
+    pos_count == 4 || neg_count == 4
 }
 
 fn pick_beast_3d_mesh(def: &CardDefinition) -> &'static str {
