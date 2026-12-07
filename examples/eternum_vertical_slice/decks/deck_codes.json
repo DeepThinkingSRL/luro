@@ -1,0 +1,56 @@
+{
+  "celestial_dawn": {
+    "analytics": {
+      "average_cost": 2.866666555404663,
+      "creature_count": 25,
+      "draw_tools_count": 2,
+      "energy_curve": [
+        0,
+        8,
+        6,
+        6,
+        5,
+        3,
+        1,
+        1,
+        0,
+        0,
+        0
+      ],
+      "estimated_archetype": "Midrange",
+      "legendary_count": 2,
+      "other_count": 0,
+      "reaction_count": 2,
+      "spell_count": 3,
+      "total_cards": 30
+    },
+    "code": "LURO1-8rDZh3sidiI6MSwibmFtZSI6IkFsYmEgZGUgQXVyZWxpYSAoQ2VsZXN0aWFsKSIsInNvdiI6InNvdl9hdXJlbGlhIiwiZmFjIjoiT3JkZW5DZWxlc3RpYWwiLCJmbXQiOnsiU3RhbmRhcmQiOnsiYWxsb3dlZF9leHBhbnNpb25zIjpbIkNvcmUiXX19LCJlbnRyaWVzIjpbWyJjZWxfMDFfbm92aWNlX2Fjb2x5dGUiLDJdLFsiY2VsXzAyX2Rhd25faW5pdGlhdGUiLDJdLFsiY2VsXzAzX3NhbmN0dW1fc3F1aXJlIiwyXSxbImNlbF8wNV9hZWdpc19mbGFzaCIsMl0sWyJjZWxfMDZfc3VuYmxhZGVfcGFsYWRpbiIsMl0sWyJjZWxfMDdfbGlnaHRfbGFuY2VyIiwyXSxbImNlbF8wOV9zb2xhcl9sYW5jZSIsMl0sWyJjZWxfMTJfYmFzdGlvbl9zZW50aW5lbCIsMl0sWyJjZWxfMTNfZGF3bl90ZW1wbGFyIiwyXSxbImNlbF8xNF9jaG9pcl9oZXJhbGQiLDJdLFsiY2VsXzE4X3NpbHZlcl92YWxreXJpZSIsMl0sWyJjZWxfMTlfY2l0YWRlbF93YXJkZW4iLDJdLFsiY2VsXzIxX2p1ZGdtZW50X2JlYW0iLDFdLFsiY2VsXzIzX3NvbGFyX2NydXNhZGVyIiwyXSxbImNlbF8yNF9zZXJhcGhfb2ZfZGF3biIsMV0sWyJjZWxfMjhfYXVyZWxpdXNfZGF3bmJyaW5nZXIiLDFdLFsiY2VsXzI5X3NlcmFwaGluYV9yYWRpYW50IiwxXV19"
+  },
+  "legion_ashes": {
+    "analytics": {
+      "average_cost": 2.7333333492279053,
+      "creature_count": 23,
+      "draw_tools_count": 0,
+      "energy_curve": [
+        0,
+        8,
+        6,
+        8,
+        5,
+        1,
+        1,
+        1,
+        0,
+        0,
+        0
+      ],
+      "estimated_archetype": "Midrange",
+      "legendary_count": 2,
+      "other_count": 0,
+      "reaction_count": 2,
+      "spell_count": 5,
+      "total_cards": 30
+    },
+    "code": "LURO1-w09-h3sidiI6MSwibmFtZSI6IkNlbml6YXMgZGUgTWFsYWNoYXIgKExlZ2lvbikiLCJzb3YiOiJzb3ZfbWFsYWNoYXIiLCJmYWMiOiJMZWdpb25Db25kZW5hZGEiLCJmbXQiOnsiU3RhbmRhcmQiOnsiYWxsb3dlZF9leHBhbnNpb25zIjpbIkNvcmUiXX19LCJlbnRyaWVzIjpbWyJsZWdfMDFfYXNoX2dob3VsIiwyXSxbImxlZ18wMl9ib25lX3RocmFsbCIsMl0sWyJsZWdfMDRfY2luZGVyX3NwYXJrIiwyXSxbImxlZ18wNV9zaGFkb3dfd2FyZCIsMl0sWyJsZWdfMDZfY3JpbXNvbl9yYWlkZXIiLDJdLFsibGVnXzA3X3BsYWd1ZV92aXBlciIsMl0sWyJsZWdfMDlfc291bF9ib2x0IiwyXSxbImxlZ18xMl9kcmVhZF9yZWFwZXIiLDJdLFsibGVnXzEzX2FzaGVuX2JlcnNlcmtlciIsMl0sWyJsZWdfMTRfYm9uZV9idWx3YXJrIiwyXSxbImxlZ18xNV91bmR5aW5nX2tuaWdodCIsMl0sWyJsZWdfMThfY3JpbXNvbl9leGVjdXRpb25lciIsMl0sWyJsZWdfMjBfYWJ5c3NhbF9zZW50aW5lbCIsMl0sWyJsZWdfMjFfc291bF9oYXJ2ZXN0IiwxXSxbImxlZ18yM19vYnNpZGlhbl9kcmVhZG5vdWdodCIsMV0sWyJsZWdfMjhfdmFlbGdvcl9zb3VscmVhcGVyIiwxXSxbImxlZ18yOV9tb3JnYXRoX3VuZHlpbmciLDFdXX0"
+  }
+}

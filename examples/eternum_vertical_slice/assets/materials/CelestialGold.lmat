@@ -1,0 +1,11 @@
+(
+    name: "CelestialGold",
+    version: "1.0",
+    albedo_texture: None,
+    base_color: (0.95, 0.78, 0.26, 1.0),
+    metallic: 0.92,
+    roughness: 0.18,
+    emissive_color: (0.95, 0.75, 0.2),
+    emissive_strength: 0.65,
+    cast_shadows: true,
+)

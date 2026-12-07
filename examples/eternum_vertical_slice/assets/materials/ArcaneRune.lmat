@@ -1,0 +1,11 @@
+(
+    name: "ArcaneRune",
+    version: "1.0",
+    albedo_texture: None,
+    base_color: (0.22, 0.68, 1.0, 1.0),
+    metallic: 0.55,
+    roughness: 0.15,
+    emissive_color: (0.22, 0.68, 1.0),
+    emissive_strength: 2.4,
+    cast_shadows: true,
+)

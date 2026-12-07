@@ -1,0 +1,3985 @@
+{
+  "match_id": "sim_replay_202601",
+  "ruleset": {
+    "ruleset_id": "eternum.ccg.v1",
+    "ruleset_version": 1,
+    "player_count": 2,
+    "starting_health": 30,
+    "deck_size": 30,
+    "max_copies_ordinary": 2,
+    "max_copies_legendary": 1,
+    "max_board_slots": 7,
+    "max_hand_size": 10,
+    "max_artifacts": 2,
+    "max_traps": 3,
+    "starting_energy": 1,
+    "max_natural_energy": 10,
+    "max_total_energy_cap": 12,
+    "max_reaction_reserve": 2,
+    "max_reactions_per_enemy_turn": 2,
+    "starting_hand_first": 3,
+    "starting_hand_second": 4,
+    "second_player_initiative_token": true,
+    "allow_hand_reorganize": true,
+    "reorganize_min_own_turn": 2,
+    "reorganize_max_own_turn": 5,
+    "reorganize_energy_cost": 1,
+    "sovereign_power_cost": 2,
+    "turn_clock_seconds": 60,
+    "reaction_clock_seconds": 8,
+    "max_total_turns": 60,
+    "max_effect_depth": 16,
+    "max_events_per_command": 256
+  },
+  "catalog_version": 1,
+  "seed": 202601,
+  "seed_commitment": "6d17349f2d2deae36f708eead014391bcee95a82857c582423f64664f86d7615",
+  "player_sovereigns": [
+    "sov_aurelia",
+    "sov_malachar"
+  ],
+  "initial_decks": [
+    [
+      "cel_01_novice_acolyte",
+      "cel_01_novice_acolyte",
+      "cel_02_dawn_initiate",
+      "cel_02_dawn_initiate",
+      "cel_03_sanctum_squire",
+      "cel_03_sanctum_squire",
+      "cel_05_aegis_flash",
+      "cel_05_aegis_flash",
+      "cel_06_sunblade_paladin",
+      "cel_06_sunblade_paladin",
+      "cel_07_light_lancer",
+      "cel_07_light_lancer",
+      "cel_09_solar_lance",
+      "cel_09_solar_lance",
+      "cel_12_bastion_sentinel",
+      "cel_12_bastion_sentinel",
+      "cel_13_dawn_templar",
+      "cel_13_dawn_templar",
+      "cel_14_choir_herald",
+      "cel_14_choir_herald",
+      "cel_18_silver_valkyrie",
+      "cel_18_silver_valkyrie",
+      "cel_19_citadel_warden",
+      "cel_19_citadel_warden",
+      "cel_21_judgment_beam",
+      "cel_23_solar_crusader",
+      "cel_23_solar_crusader",
+      "cel_24_seraph_of_dawn",
+      "cel_28_aurelius_dawnbringer",
+      "cel_29_seraphina_radiant"
+    ],
+    [
+      "leg_01_ash_ghoul",
+      "leg_01_ash_ghoul",
+      "leg_02_bone_thrall",
+      "leg_02_bone_thrall",
+      "leg_04_cinder_spark",
+      "leg_04_cinder_spark",
+      "leg_05_shadow_ward",
+      "leg_05_shadow_ward",
+      "leg_06_crimson_raider",
+      "leg_06_crimson_raider",
+      "leg_07_plague_viper",
+      "leg_07_plague_viper",
+      "leg_09_soul_bolt",
+      "leg_09_soul_bolt",
+      "leg_12_dread_reaper",
+      "leg_12_dread_reaper",
+      "leg_13_ashen_berserker",
+      "leg_13_ashen_berserker",
+      "leg_14_bone_bulwark",
+      "leg_14_bone_bulwark",
+      "leg_15_undying_knight",
+      "leg_15_undying_knight",
+      "leg_18_crimson_executioner",
+      "leg_18_crimson_executioner",
+      "leg_20_abyssal_sentinel",
+      "leg_20_abyssal_sentinel",
+      "leg_21_soul_harvest",
+      "leg_23_obsidian_dreadnought",
+      "leg_28_vaelgor_soulreaper",
+      "leg_29_morgath_undying"
+    ]
+  ],
+  "commands": [
+    {
+      "command_id": "sample_202601_1",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 0,
+      "actor": 0,
+      "command": {
+        "SubmitMulligan": {
+          "replace_instance_ids": [
+            29,
+            26
+          ]
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_2",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 1,
+      "actor": 1,
+      "command": {
+        "SubmitMulligan": {
+          "replace_instance_ids": []
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_3",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 2,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 1,
+          "board_position": 0,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_4",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 3,
+      "actor": 0,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_5",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 4,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 33,
+          "board_position": 0,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_6",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 5,
+      "actor": 1,
+      "command": "UseInitiativeToken"
+    },
+    {
+      "command_id": "sample_202601_7",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 6,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 34,
+          "board_position": 1,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_8",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 7,
+      "actor": 1,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_9",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 8,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 2,
+          "board_position": 1,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_10",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 9,
+      "actor": 0,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 1
+          },
+          "target": {
+            "Sovereign": 1
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_11",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 10,
+      "actor": 0,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_12",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 11,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 33
+          },
+          "target": {
+            "Entity": 1
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_13",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 12,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 34
+          },
+          "target": {
+            "Entity": 2
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_14",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 13,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 44,
+          "board_position": null,
+          "target": {
+            "Sovereign": 0
+          },
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_15",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 14,
+      "actor": 1,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_16",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 15,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 18,
+          "board_position": 0,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_17",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 16,
+      "actor": 0,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_18",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 17,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 46,
+          "board_position": 2,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_19",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 18,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 33
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_20",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 19,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 34
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_21",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 20,
+      "actor": 1,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_22",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 21,
+      "actor": 0,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 18
+          },
+          "target": {
+            "Entity": 46
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_23",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 22,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 24,
+          "board_position": 1,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_24",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 23,
+      "actor": 0,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_25",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 24,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 54,
+          "board_position": 2,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_26",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 25,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 54
+          },
+          "target": {
+            "Entity": 24
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_27",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 26,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 33
+          },
+          "target": {
+            "Entity": 24
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_28",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 27,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 34
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_29",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 28,
+      "actor": 1,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_30",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 29,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 26,
+          "board_position": 1,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_31",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 30,
+      "actor": 0,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 18
+          },
+          "target": {
+            "Entity": 34
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_32",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 31,
+      "actor": 0,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_33",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 32,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 47,
+          "board_position": 1,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_34",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 33,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 54
+          },
+          "target": {
+            "Entity": 26
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_35",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 34,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 47
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_36",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 35,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 31,
+          "board_position": 1,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_37",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 36,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 31
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_38",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 37,
+      "actor": 1,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_39",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 38,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 22,
+          "board_position": 1,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_40",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 39,
+      "actor": 0,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 22
+          },
+          "target": {
+            "Entity": 31
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_41",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 40,
+      "actor": 0,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 18
+          },
+          "target": {
+            "Sovereign": 1
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_42",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 41,
+      "actor": 0,
+      "command": {
+        "UseSovereignPower": {
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_43",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 42,
+      "actor": 0,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_44",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 43,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 55,
+          "board_position": 1,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_45",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 44,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 47
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_46",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 45,
+      "actor": 1,
+      "command": {
+        "UseSovereignPower": {
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_47",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 46,
+      "actor": 1,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_48",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 47,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 15,
+          "board_position": 2,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_49",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 48,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 20,
+          "board_position": 3,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_50",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 49,
+      "actor": 0,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_51",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 50,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 60,
+          "board_position": 2,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_52",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 51,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 55
+          },
+          "target": {
+            "Entity": 15
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_53",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 52,
+      "actor": 0,
+      "command": {
+        "RespondReaction": {
+          "card_instance_id": 7
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_54",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 53,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 47
+          },
+          "target": {
+            "Entity": 15
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_55",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 54,
+      "actor": 1,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_56",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 55,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 17,
+          "board_position": 3,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_57",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 56,
+      "actor": 0,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 18
+          },
+          "target": {
+            "Entity": 55
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_58",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 57,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 5,
+          "board_position": 3,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_59",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 58,
+      "actor": 0,
+      "command": {
+        "UseSovereignPower": {
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_60",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 59,
+      "actor": 0,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_61",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 60,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 60
+          },
+          "target": {
+            "Entity": 22
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_62",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 61,
+      "actor": 0,
+      "command": {
+        "RespondReaction": {
+          "card_instance_id": 8
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_63",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 62,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 48,
+          "board_position": 1,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_64",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 63,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 51,
+          "board_position": 2,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_65",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 64,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 48
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_66",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 65,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 42,
+          "board_position": 3,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_67",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 66,
+      "actor": 1,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_68",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 67,
+      "actor": 0,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 17
+          },
+          "target": {
+            "Entity": 60
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_69",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 68,
+      "actor": 0,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 5
+          },
+          "target": {
+            "Entity": 61
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_70",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 69,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 4,
+          "board_position": 2,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_71",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 70,
+      "actor": 0,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 20
+          },
+          "target": {
+            "Sovereign": 1
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_72",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 71,
+      "actor": 0,
+      "command": {
+        "UseSovereignPower": {
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_73",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 72,
+      "actor": 0,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_74",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 73,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 51
+          },
+          "target": {
+            "Entity": 20
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_75",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 74,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 48
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_76",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 75,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 42
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_77",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 76,
+      "actor": 1,
+      "command": {
+        "UseSovereignPower": {
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_78",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 77,
+      "actor": 1,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_79",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 78,
+      "actor": 0,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 4
+          },
+          "target": {
+            "Entity": 51
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_80",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 79,
+      "actor": 1,
+      "command": {
+        "RespondReaction": {
+          "card_instance_id": 38
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_81",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 80,
+      "actor": 0,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 16,
+          "board_position": 2,
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_82",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 81,
+      "actor": 0,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 17
+          },
+          "target": {
+            "Sovereign": 1
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_83",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 82,
+      "actor": 0,
+      "command": {
+        "UseSovereignPower": {
+          "target": null,
+          "choose_option": 0
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_84",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 83,
+      "actor": 0,
+      "command": "EndTurn"
+    },
+    {
+      "command_id": "sample_202601_85",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 84,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 42
+          },
+          "target": {
+            "Entity": 16
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_86",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 85,
+      "actor": 1,
+      "command": {
+        "Attack": {
+          "attacker": {
+            "Entity": 48
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "command_id": "sample_202601_87",
+      "match_id": "sim_replay_202601",
+      "expected_state_version": 86,
+      "actor": 1,
+      "command": {
+        "PlayCard": {
+          "card_instance_id": 43,
+          "board_position": null,
+          "target": {
+            "Sovereign": 0
+          },
+          "choose_option": 0
+        }
+      }
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "kind": {
+        "MatchStarted": {
+          "starting_player": 0,
+          "seed_commitment": "6d17349f2d2deae36f708eead014391bcee95a82857c582423f64664f86d7615"
+        }
+      }
+    },
+    {
+      "seq": 2,
+      "kind": {
+        "MulliganCompleted": {
+          "player": 0,
+          "replaced_count": 2
+        }
+      }
+    },
+    {
+      "seq": 3,
+      "kind": {
+        "MulliganCompleted": {
+          "player": 1,
+          "replaced_count": 0
+        }
+      }
+    },
+    {
+      "seq": 4,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 1,
+          "player": 0,
+          "natural_energy": 1,
+          "current_energy": 1
+        }
+      }
+    },
+    {
+      "seq": 5,
+      "kind": {
+        "CardDrawn": {
+          "player": 0,
+          "instance_id": 22,
+          "def_id": "cel_18_silver_valkyrie"
+        }
+      }
+    },
+    {
+      "seq": 6,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 1,
+          "def_id": "cel_01_novice_acolyte",
+          "energy_spent": 1
+        }
+      }
+    },
+    {
+      "seq": 7,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 1,
+          "def_id": "cel_01_novice_acolyte",
+          "slot_index": 0
+        }
+      }
+    },
+    {
+      "seq": 8,
+      "kind": {
+        "TurnEnded": {
+          "player": 0,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 9,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 2,
+          "player": 1,
+          "natural_energy": 1,
+          "current_energy": 1
+        }
+      }
+    },
+    {
+      "seq": 10,
+      "kind": {
+        "CardDrawn": {
+          "player": 1,
+          "instance_id": 54,
+          "def_id": "leg_18_crimson_executioner"
+        }
+      }
+    },
+    {
+      "seq": 11,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 33,
+          "def_id": "leg_02_bone_thrall",
+          "energy_spent": 1
+        }
+      }
+    },
+    {
+      "seq": 12,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 33,
+          "def_id": "leg_02_bone_thrall",
+          "slot_index": 0
+        }
+      }
+    },
+    {
+      "seq": 13,
+      "kind": {
+        "EnergyUpdated": {
+          "player": 1,
+          "current_energy": 1,
+          "natural_energy": 1,
+          "reaction_reserve": 0
+        }
+      }
+    },
+    {
+      "seq": 14,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 34,
+          "def_id": "leg_02_bone_thrall",
+          "energy_spent": 1
+        }
+      }
+    },
+    {
+      "seq": 15,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 34,
+          "def_id": "leg_02_bone_thrall",
+          "slot_index": 1
+        }
+      }
+    },
+    {
+      "seq": 16,
+      "kind": {
+        "TurnEnded": {
+          "player": 1,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 17,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 3,
+          "player": 0,
+          "natural_energy": 2,
+          "current_energy": 2
+        }
+      }
+    },
+    {
+      "seq": 18,
+      "kind": {
+        "CardDrawn": {
+          "player": 0,
+          "instance_id": 18,
+          "def_id": "cel_13_dawn_templar"
+        }
+      }
+    },
+    {
+      "seq": 19,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 2,
+          "def_id": "cel_01_novice_acolyte",
+          "energy_spent": 1
+        }
+      }
+    },
+    {
+      "seq": 20,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 2,
+          "def_id": "cel_01_novice_acolyte",
+          "slot_index": 1
+        }
+      }
+    },
+    {
+      "seq": 21,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 1
+          },
+          "target": {
+            "Sovereign": 1
+          }
+        }
+      }
+    },
+    {
+      "seq": 22,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 1
+          },
+          "target": {
+            "Sovereign": 1
+          },
+          "raw_amount": 1,
+          "effective_amount": 1
+        }
+      }
+    },
+    {
+      "seq": 23,
+      "kind": {
+        "TurnEnded": {
+          "player": 0,
+          "reaction_reserve_saved": 1
+        }
+      }
+    },
+    {
+      "seq": 24,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 4,
+          "player": 1,
+          "natural_energy": 2,
+          "current_energy": 2
+        }
+      }
+    },
+    {
+      "seq": 25,
+      "kind": {
+        "CardDrawn": {
+          "player": 1,
+          "instance_id": 31,
+          "def_id": "leg_01_ash_ghoul"
+        }
+      }
+    },
+    {
+      "seq": 26,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 33
+          },
+          "target": {
+            "Entity": 1
+          }
+        }
+      }
+    },
+    {
+      "seq": 27,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 33
+          },
+          "target": {
+            "Entity": 1
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 28,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 1
+          },
+          "target": {
+            "Entity": 33
+          },
+          "raw_amount": 1,
+          "effective_amount": 1
+        }
+      }
+    },
+    {
+      "seq": 29,
+      "kind": {
+        "CreatureDied": {
+          "owner": 0,
+          "entity_id": 1,
+          "def_id": "cel_01_novice_acolyte"
+        }
+      }
+    },
+    {
+      "seq": 30,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 34
+          },
+          "target": {
+            "Entity": 2
+          }
+        }
+      }
+    },
+    {
+      "seq": 31,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 34
+          },
+          "target": {
+            "Entity": 2
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 32,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 2
+          },
+          "target": {
+            "Entity": 34
+          },
+          "raw_amount": 1,
+          "effective_amount": 1
+        }
+      }
+    },
+    {
+      "seq": 33,
+      "kind": {
+        "CreatureDied": {
+          "owner": 0,
+          "entity_id": 2,
+          "def_id": "cel_01_novice_acolyte"
+        }
+      }
+    },
+    {
+      "seq": 34,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 44,
+          "def_id": "leg_09_soul_bolt",
+          "energy_spent": 2
+        }
+      }
+    },
+    {
+      "seq": 35,
+      "kind": {
+        "DamageDealt": {
+          "source": null,
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 36,
+      "kind": {
+        "TurnEnded": {
+          "player": 1,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 37,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 5,
+          "player": 0,
+          "natural_energy": 3,
+          "current_energy": 3
+        }
+      }
+    },
+    {
+      "seq": 38,
+      "kind": {
+        "CardDrawn": {
+          "player": 0,
+          "instance_id": 20,
+          "def_id": "cel_14_choir_herald"
+        }
+      }
+    },
+    {
+      "seq": 39,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 18,
+          "def_id": "cel_13_dawn_templar",
+          "energy_spent": 3
+        }
+      }
+    },
+    {
+      "seq": 40,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 18,
+          "def_id": "cel_13_dawn_templar",
+          "slot_index": 0
+        }
+      }
+    },
+    {
+      "seq": 41,
+      "kind": {
+        "TurnEnded": {
+          "player": 0,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 42,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 6,
+          "player": 1,
+          "natural_energy": 3,
+          "current_energy": 3
+        }
+      }
+    },
+    {
+      "seq": 43,
+      "kind": {
+        "CardDrawn": {
+          "player": 1,
+          "instance_id": 47,
+          "def_id": "leg_13_ashen_berserker"
+        }
+      }
+    },
+    {
+      "seq": 44,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 46,
+          "def_id": "leg_12_dread_reaper",
+          "energy_spent": 3
+        }
+      }
+    },
+    {
+      "seq": 45,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 46,
+          "def_id": "leg_12_dread_reaper",
+          "slot_index": 2
+        }
+      }
+    },
+    {
+      "seq": 46,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 33
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "seq": 47,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 33
+          },
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 48,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 34
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "seq": 49,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 34
+          },
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 50,
+      "kind": {
+        "TurnEnded": {
+          "player": 1,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 51,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 7,
+          "player": 0,
+          "natural_energy": 4,
+          "current_energy": 4
+        }
+      }
+    },
+    {
+      "seq": 52,
+      "kind": {
+        "CardDrawn": {
+          "player": 0,
+          "instance_id": 8,
+          "def_id": "cel_05_aegis_flash"
+        }
+      }
+    },
+    {
+      "seq": 53,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 18
+          },
+          "target": {
+            "Entity": 46
+          }
+        }
+      }
+    },
+    {
+      "seq": 54,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 18
+          },
+          "target": {
+            "Entity": 46
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 55,
+      "kind": {
+        "DamagePrevented": {
+          "target": {
+            "Entity": 18
+          },
+          "amount": 4,
+          "reason": "shield"
+        }
+      }
+    },
+    {
+      "seq": 56,
+      "kind": {
+        "CreatureDied": {
+          "owner": 1,
+          "entity_id": 46,
+          "def_id": "leg_12_dread_reaper"
+        }
+      }
+    },
+    {
+      "seq": 57,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 24,
+          "def_id": "cel_19_citadel_warden",
+          "energy_spent": 4
+        }
+      }
+    },
+    {
+      "seq": 58,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 24,
+          "def_id": "cel_19_citadel_warden",
+          "slot_index": 1
+        }
+      }
+    },
+    {
+      "seq": 59,
+      "kind": {
+        "TurnEnded": {
+          "player": 0,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 60,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 8,
+          "player": 1,
+          "natural_energy": 4,
+          "current_energy": 4
+        }
+      }
+    },
+    {
+      "seq": 61,
+      "kind": {
+        "CardDrawn": {
+          "player": 1,
+          "instance_id": 48,
+          "def_id": "leg_13_ashen_berserker"
+        }
+      }
+    },
+    {
+      "seq": 62,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 54,
+          "def_id": "leg_18_crimson_executioner",
+          "energy_spent": 4
+        }
+      }
+    },
+    {
+      "seq": 63,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 54,
+          "def_id": "leg_18_crimson_executioner",
+          "slot_index": 2
+        }
+      }
+    },
+    {
+      "seq": 64,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 54
+          },
+          "target": {
+            "Entity": 24
+          }
+        }
+      }
+    },
+    {
+      "seq": 65,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 54
+          },
+          "target": {
+            "Entity": 24
+          },
+          "raw_amount": 5,
+          "effective_amount": 5
+        }
+      }
+    },
+    {
+      "seq": 66,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 24
+          },
+          "target": {
+            "Entity": 54
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 67,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 33
+          },
+          "target": {
+            "Entity": 24
+          }
+        }
+      }
+    },
+    {
+      "seq": 68,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 33
+          },
+          "target": {
+            "Entity": 24
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 69,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 24
+          },
+          "target": {
+            "Entity": 33
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 70,
+      "kind": {
+        "CreatureDied": {
+          "owner": 1,
+          "entity_id": 33,
+          "def_id": "leg_02_bone_thrall"
+        }
+      }
+    },
+    {
+      "seq": 71,
+      "kind": {
+        "CreatureDied": {
+          "owner": 0,
+          "entity_id": 24,
+          "def_id": "cel_19_citadel_warden"
+        }
+      }
+    },
+    {
+      "seq": 72,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 34
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "seq": 73,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 34
+          },
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 74,
+      "kind": {
+        "TurnEnded": {
+          "player": 1,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 75,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 9,
+          "player": 0,
+          "natural_energy": 5,
+          "current_energy": 5
+        }
+      }
+    },
+    {
+      "seq": 76,
+      "kind": {
+        "CardDrawn": {
+          "player": 0,
+          "instance_id": 26,
+          "def_id": "cel_23_solar_crusader"
+        }
+      }
+    },
+    {
+      "seq": 77,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 26,
+          "def_id": "cel_23_solar_crusader",
+          "energy_spent": 5
+        }
+      }
+    },
+    {
+      "seq": 78,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 26,
+          "def_id": "cel_23_solar_crusader",
+          "slot_index": 1
+        }
+      }
+    },
+    {
+      "seq": 79,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 18
+          },
+          "target": {
+            "Entity": 34
+          }
+        }
+      }
+    },
+    {
+      "seq": 80,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 18
+          },
+          "target": {
+            "Entity": 34
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 81,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 34
+          },
+          "target": {
+            "Entity": 18
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 82,
+      "kind": {
+        "CreatureDied": {
+          "owner": 1,
+          "entity_id": 34,
+          "def_id": "leg_02_bone_thrall"
+        }
+      }
+    },
+    {
+      "seq": 83,
+      "kind": {
+        "TurnEnded": {
+          "player": 0,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 84,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 10,
+          "player": 1,
+          "natural_energy": 5,
+          "current_energy": 5
+        }
+      }
+    },
+    {
+      "seq": 85,
+      "kind": {
+        "CardDrawn": {
+          "player": 1,
+          "instance_id": 60,
+          "def_id": "leg_29_morgath_undying"
+        }
+      }
+    },
+    {
+      "seq": 86,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 47,
+          "def_id": "leg_13_ashen_berserker",
+          "energy_spent": 3
+        }
+      }
+    },
+    {
+      "seq": 87,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 47,
+          "def_id": "leg_13_ashen_berserker",
+          "slot_index": 1
+        }
+      }
+    },
+    {
+      "seq": 88,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 54
+          },
+          "target": {
+            "Entity": 26
+          }
+        }
+      }
+    },
+    {
+      "seq": 89,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 54
+          },
+          "target": {
+            "Entity": 26
+          },
+          "raw_amount": 5,
+          "effective_amount": 5
+        }
+      }
+    },
+    {
+      "seq": 90,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 26
+          },
+          "target": {
+            "Entity": 54
+          },
+          "raw_amount": 5,
+          "effective_amount": 5
+        }
+      }
+    },
+    {
+      "seq": 91,
+      "kind": {
+        "CreatureDied": {
+          "owner": 1,
+          "entity_id": 54,
+          "def_id": "leg_18_crimson_executioner"
+        }
+      }
+    },
+    {
+      "seq": 92,
+      "kind": {
+        "CreatureDied": {
+          "owner": 0,
+          "entity_id": 26,
+          "def_id": "cel_23_solar_crusader"
+        }
+      }
+    },
+    {
+      "seq": 93,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 47
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "seq": 94,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 47
+          },
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 4,
+          "effective_amount": 4
+        }
+      }
+    },
+    {
+      "seq": 95,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 31,
+          "def_id": "leg_01_ash_ghoul",
+          "energy_spent": 1
+        }
+      }
+    },
+    {
+      "seq": 96,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 31,
+          "def_id": "leg_01_ash_ghoul",
+          "slot_index": 1
+        }
+      }
+    },
+    {
+      "seq": 97,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 31
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "seq": 98,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 31
+          },
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 99,
+      "kind": {
+        "TurnEnded": {
+          "player": 1,
+          "reaction_reserve_saved": 1
+        }
+      }
+    },
+    {
+      "seq": 100,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 11,
+          "player": 0,
+          "natural_energy": 6,
+          "current_energy": 6
+        }
+      }
+    },
+    {
+      "seq": 101,
+      "kind": {
+        "CardDrawn": {
+          "player": 0,
+          "instance_id": 7,
+          "def_id": "cel_05_aegis_flash"
+        }
+      }
+    },
+    {
+      "seq": 102,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 22,
+          "def_id": "cel_18_silver_valkyrie",
+          "energy_spent": 4
+        }
+      }
+    },
+    {
+      "seq": 103,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 22,
+          "def_id": "cel_18_silver_valkyrie",
+          "slot_index": 1
+        }
+      }
+    },
+    {
+      "seq": 104,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 22
+          },
+          "target": {
+            "Entity": 31
+          }
+        }
+      }
+    },
+    {
+      "seq": 105,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 22
+          },
+          "target": {
+            "Entity": 31
+          },
+          "raw_amount": 4,
+          "effective_amount": 4
+        }
+      }
+    },
+    {
+      "seq": 106,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 31
+          },
+          "target": {
+            "Entity": 22
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 107,
+      "kind": {
+        "CreatureDied": {
+          "owner": 1,
+          "entity_id": 31,
+          "def_id": "leg_01_ash_ghoul"
+        }
+      }
+    },
+    {
+      "seq": 108,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 18
+          },
+          "target": {
+            "Sovereign": 1
+          }
+        }
+      }
+    },
+    {
+      "seq": 109,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 18
+          },
+          "target": {
+            "Sovereign": 1
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 110,
+      "kind": {
+        "SovereignPowerUsed": {
+          "player": 0,
+          "sovereign_id": "sov_aurelia"
+        }
+      }
+    },
+    {
+      "seq": 111,
+      "kind": {
+        "Healed": {
+          "target": {
+            "Sovereign": 0
+          },
+          "amount": 2
+        }
+      }
+    },
+    {
+      "seq": 112,
+      "kind": {
+        "TurnEnded": {
+          "player": 0,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 113,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 12,
+          "player": 1,
+          "natural_energy": 6,
+          "current_energy": 6
+        }
+      }
+    },
+    {
+      "seq": 114,
+      "kind": {
+        "CardDrawn": {
+          "player": 1,
+          "instance_id": 55,
+          "def_id": "leg_20_abyssal_sentinel"
+        }
+      }
+    },
+    {
+      "seq": 115,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 55,
+          "def_id": "leg_20_abyssal_sentinel",
+          "energy_spent": 4
+        }
+      }
+    },
+    {
+      "seq": 116,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 55,
+          "def_id": "leg_20_abyssal_sentinel",
+          "slot_index": 1
+        }
+      }
+    },
+    {
+      "seq": 117,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 47
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "seq": 118,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 47
+          },
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 4,
+          "effective_amount": 4
+        }
+      }
+    },
+    {
+      "seq": 119,
+      "kind": {
+        "SovereignPowerUsed": {
+          "player": 1,
+          "sovereign_id": "sov_malachar"
+        }
+      }
+    },
+    {
+      "seq": 120,
+      "kind": {
+        "DamageDealt": {
+          "source": null,
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 121,
+      "kind": {
+        "TurnEnded": {
+          "player": 1,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 122,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 13,
+          "player": 0,
+          "natural_energy": 7,
+          "current_energy": 7
+        }
+      }
+    },
+    {
+      "seq": 123,
+      "kind": {
+        "CardDrawn": {
+          "player": 0,
+          "instance_id": 15,
+          "def_id": "cel_12_bastion_sentinel"
+        }
+      }
+    },
+    {
+      "seq": 124,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 15,
+          "def_id": "cel_12_bastion_sentinel",
+          "energy_spent": 3
+        }
+      }
+    },
+    {
+      "seq": 125,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 15,
+          "def_id": "cel_12_bastion_sentinel",
+          "slot_index": 2
+        }
+      }
+    },
+    {
+      "seq": 126,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 20,
+          "def_id": "cel_14_choir_herald",
+          "energy_spent": 3
+        }
+      }
+    },
+    {
+      "seq": 127,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 20,
+          "def_id": "cel_14_choir_herald",
+          "slot_index": 3
+        }
+      }
+    },
+    {
+      "seq": 128,
+      "kind": {
+        "CardDrawn": {
+          "player": 0,
+          "instance_id": 17,
+          "def_id": "cel_13_dawn_templar"
+        }
+      }
+    },
+    {
+      "seq": 129,
+      "kind": {
+        "TurnEnded": {
+          "player": 0,
+          "reaction_reserve_saved": 1
+        }
+      }
+    },
+    {
+      "seq": 130,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 14,
+          "player": 1,
+          "natural_energy": 7,
+          "current_energy": 7
+        }
+      }
+    },
+    {
+      "seq": 131,
+      "kind": {
+        "CardDrawn": {
+          "player": 1,
+          "instance_id": 42,
+          "def_id": "leg_07_plague_viper"
+        }
+      }
+    },
+    {
+      "seq": 132,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 60,
+          "def_id": "leg_29_morgath_undying",
+          "energy_spent": 7
+        }
+      }
+    },
+    {
+      "seq": 133,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 60,
+          "def_id": "leg_29_morgath_undying",
+          "slot_index": 2
+        }
+      }
+    },
+    {
+      "seq": 134,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 55
+          },
+          "target": {
+            "Entity": 15
+          }
+        }
+      }
+    },
+    {
+      "seq": 135,
+      "kind": {
+        "ReactionWindowOpened": {
+          "responder": 0,
+          "trigger": "AttackDeclared"
+        }
+      }
+    },
+    {
+      "seq": 136,
+      "kind": {
+        "ReactionPlayed": {
+          "responder": 0,
+          "instance_id": 7,
+          "def_id": "cel_05_aegis_flash",
+          "reserve_spent": 1
+        }
+      }
+    },
+    {
+      "seq": 137,
+      "kind": {
+        "DamagePrevented": {
+          "target": {
+            "Entity": 15
+          },
+          "amount": 3,
+          "reason": "cel_05_aegis_flash"
+        }
+      }
+    },
+    {
+      "seq": 138,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 55
+          },
+          "target": {
+            "Entity": 15
+          },
+          "raw_amount": 1,
+          "effective_amount": 1
+        }
+      }
+    },
+    {
+      "seq": 139,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 15
+          },
+          "target": {
+            "Entity": 55
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 140,
+      "kind": {
+        "Healed": {
+          "target": {
+            "Sovereign": 1
+          },
+          "amount": 1
+        }
+      }
+    },
+    {
+      "seq": 141,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 47
+          },
+          "target": {
+            "Entity": 15
+          }
+        }
+      }
+    },
+    {
+      "seq": 142,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 47
+          },
+          "target": {
+            "Entity": 15
+          },
+          "raw_amount": 4,
+          "effective_amount": 4
+        }
+      }
+    },
+    {
+      "seq": 143,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 15
+          },
+          "target": {
+            "Entity": 47
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 144,
+      "kind": {
+        "CreatureDied": {
+          "owner": 1,
+          "entity_id": 47,
+          "def_id": "leg_13_ashen_berserker"
+        }
+      }
+    },
+    {
+      "seq": 145,
+      "kind": {
+        "CreatureDied": {
+          "owner": 0,
+          "entity_id": 15,
+          "def_id": "cel_12_bastion_sentinel"
+        }
+      }
+    },
+    {
+      "seq": 146,
+      "kind": {
+        "TurnEnded": {
+          "player": 1,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 147,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 15,
+          "player": 0,
+          "natural_energy": 8,
+          "current_energy": 8
+        }
+      }
+    },
+    {
+      "seq": 148,
+      "kind": {
+        "CardDrawn": {
+          "player": 0,
+          "instance_id": 5,
+          "def_id": "cel_03_sanctum_squire"
+        }
+      }
+    },
+    {
+      "seq": 149,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 17,
+          "def_id": "cel_13_dawn_templar",
+          "energy_spent": 3
+        }
+      }
+    },
+    {
+      "seq": 150,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 17,
+          "def_id": "cel_13_dawn_templar",
+          "slot_index": 3
+        }
+      }
+    },
+    {
+      "seq": 151,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 18
+          },
+          "target": {
+            "Entity": 55
+          }
+        }
+      }
+    },
+    {
+      "seq": 152,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 18
+          },
+          "target": {
+            "Entity": 55
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 153,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 55
+          },
+          "target": {
+            "Entity": 18
+          },
+          "raw_amount": 4,
+          "effective_amount": 4
+        }
+      }
+    },
+    {
+      "seq": 154,
+      "kind": {
+        "Healed": {
+          "target": {
+            "Sovereign": 1
+          },
+          "amount": 3
+        }
+      }
+    },
+    {
+      "seq": 155,
+      "kind": {
+        "CreatureDied": {
+          "owner": 0,
+          "entity_id": 18,
+          "def_id": "cel_13_dawn_templar"
+        }
+      }
+    },
+    {
+      "seq": 156,
+      "kind": {
+        "CreatureDied": {
+          "owner": 1,
+          "entity_id": 55,
+          "def_id": "leg_20_abyssal_sentinel"
+        }
+      }
+    },
+    {
+      "seq": 157,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 5,
+          "def_id": "cel_03_sanctum_squire",
+          "energy_spent": 1
+        }
+      }
+    },
+    {
+      "seq": 158,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 5,
+          "def_id": "cel_03_sanctum_squire",
+          "slot_index": 3
+        }
+      }
+    },
+    {
+      "seq": 159,
+      "kind": {
+        "SovereignPowerUsed": {
+          "player": 0,
+          "sovereign_id": "sov_aurelia"
+        }
+      }
+    },
+    {
+      "seq": 160,
+      "kind": {
+        "Healed": {
+          "target": {
+            "Sovereign": 0
+          },
+          "amount": 2
+        }
+      }
+    },
+    {
+      "seq": 161,
+      "kind": {
+        "TurnEnded": {
+          "player": 0,
+          "reaction_reserve_saved": 2
+        }
+      }
+    },
+    {
+      "seq": 162,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 16,
+          "player": 1,
+          "natural_energy": 8,
+          "current_energy": 8
+        }
+      }
+    },
+    {
+      "seq": 163,
+      "kind": {
+        "CardDrawn": {
+          "player": 1,
+          "instance_id": 51,
+          "def_id": "leg_15_undying_knight"
+        }
+      }
+    },
+    {
+      "seq": 164,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 60
+          },
+          "target": {
+            "Entity": 22
+          }
+        }
+      }
+    },
+    {
+      "seq": 165,
+      "kind": {
+        "ReactionWindowOpened": {
+          "responder": 0,
+          "trigger": "AttackDeclared"
+        }
+      }
+    },
+    {
+      "seq": 166,
+      "kind": {
+        "ReactionPlayed": {
+          "responder": 0,
+          "instance_id": 8,
+          "def_id": "cel_05_aegis_flash",
+          "reserve_spent": 1
+        }
+      }
+    },
+    {
+      "seq": 167,
+      "kind": {
+        "DamagePrevented": {
+          "target": {
+            "Entity": 22
+          },
+          "amount": 3,
+          "reason": "cel_05_aegis_flash"
+        }
+      }
+    },
+    {
+      "seq": 168,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 60
+          },
+          "target": {
+            "Entity": 22
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 169,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 22
+          },
+          "target": {
+            "Entity": 60
+          },
+          "raw_amount": 4,
+          "effective_amount": 4
+        }
+      }
+    },
+    {
+      "seq": 170,
+      "kind": {
+        "CreatureDied": {
+          "owner": 0,
+          "entity_id": 22,
+          "def_id": "cel_18_silver_valkyrie"
+        }
+      }
+    },
+    {
+      "seq": 171,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 48,
+          "def_id": "leg_13_ashen_berserker",
+          "energy_spent": 3
+        }
+      }
+    },
+    {
+      "seq": 172,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 48,
+          "def_id": "leg_13_ashen_berserker",
+          "slot_index": 1
+        }
+      }
+    },
+    {
+      "seq": 173,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 51,
+          "def_id": "leg_15_undying_knight",
+          "energy_spent": 3
+        }
+      }
+    },
+    {
+      "seq": 174,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 51,
+          "def_id": "leg_15_undying_knight",
+          "slot_index": 2
+        }
+      }
+    },
+    {
+      "seq": 175,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 48
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "seq": 176,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 48
+          },
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 4,
+          "effective_amount": 4
+        }
+      }
+    },
+    {
+      "seq": 177,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 42,
+          "def_id": "leg_07_plague_viper",
+          "energy_spent": 2
+        }
+      }
+    },
+    {
+      "seq": 178,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 42,
+          "def_id": "leg_07_plague_viper",
+          "slot_index": 3
+        }
+      }
+    },
+    {
+      "seq": 179,
+      "kind": {
+        "TurnEnded": {
+          "player": 1,
+          "reaction_reserve_saved": 0
+        }
+      }
+    },
+    {
+      "seq": 180,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 17,
+          "player": 0,
+          "natural_energy": 9,
+          "current_energy": 9
+        }
+      }
+    },
+    {
+      "seq": 181,
+      "kind": {
+        "CardDrawn": {
+          "player": 0,
+          "instance_id": 4,
+          "def_id": "cel_02_dawn_initiate"
+        }
+      }
+    },
+    {
+      "seq": 182,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 17
+          },
+          "target": {
+            "Entity": 60
+          }
+        }
+      }
+    },
+    {
+      "seq": 183,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 17
+          },
+          "target": {
+            "Entity": 60
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 184,
+      "kind": {
+        "DamagePrevented": {
+          "target": {
+            "Entity": 17
+          },
+          "amount": 6,
+          "reason": "shield"
+        }
+      }
+    },
+    {
+      "seq": 185,
+      "kind": {
+        "CreatureDied": {
+          "owner": 1,
+          "entity_id": 60,
+          "def_id": "leg_29_morgath_undying"
+        }
+      }
+    },
+    {
+      "seq": 186,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 1,
+          "instance_id": 61,
+          "def_id": "leg_29_morgath_undying",
+          "slot_index": 3
+        }
+      }
+    },
+    {
+      "seq": 187,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 5
+          },
+          "target": {
+            "Entity": 61
+          }
+        }
+      }
+    },
+    {
+      "seq": 188,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 5
+          },
+          "target": {
+            "Entity": 61
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 189,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 61
+          },
+          "target": {
+            "Entity": 5
+          },
+          "raw_amount": 6,
+          "effective_amount": 6
+        }
+      }
+    },
+    {
+      "seq": 190,
+      "kind": {
+        "CreatureDied": {
+          "owner": 0,
+          "entity_id": 5,
+          "def_id": "cel_03_sanctum_squire"
+        }
+      }
+    },
+    {
+      "seq": 191,
+      "kind": {
+        "CreatureDied": {
+          "owner": 1,
+          "entity_id": 61,
+          "def_id": "leg_29_morgath_undying"
+        }
+      }
+    },
+    {
+      "seq": 192,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 4,
+          "def_id": "cel_02_dawn_initiate",
+          "energy_spent": 1
+        }
+      }
+    },
+    {
+      "seq": 193,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 4,
+          "def_id": "cel_02_dawn_initiate",
+          "slot_index": 2
+        }
+      }
+    },
+    {
+      "seq": 194,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 20
+          },
+          "target": {
+            "Sovereign": 1
+          }
+        }
+      }
+    },
+    {
+      "seq": 195,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 20
+          },
+          "target": {
+            "Sovereign": 1
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 196,
+      "kind": {
+        "SovereignPowerUsed": {
+          "player": 0,
+          "sovereign_id": "sov_aurelia"
+        }
+      }
+    },
+    {
+      "seq": 197,
+      "kind": {
+        "Healed": {
+          "target": {
+            "Sovereign": 0
+          },
+          "amount": 2
+        }
+      }
+    },
+    {
+      "seq": 198,
+      "kind": {
+        "TurnEnded": {
+          "player": 0,
+          "reaction_reserve_saved": 2
+        }
+      }
+    },
+    {
+      "seq": 199,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 18,
+          "player": 1,
+          "natural_energy": 9,
+          "current_energy": 9
+        }
+      }
+    },
+    {
+      "seq": 200,
+      "kind": {
+        "CardDrawn": {
+          "player": 1,
+          "instance_id": 38,
+          "def_id": "leg_05_shadow_ward"
+        }
+      }
+    },
+    {
+      "seq": 201,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 51
+          },
+          "target": {
+            "Entity": 20
+          }
+        }
+      }
+    },
+    {
+      "seq": 202,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 51
+          },
+          "target": {
+            "Entity": 20
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 203,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 20
+          },
+          "target": {
+            "Entity": 51
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 204,
+      "kind": {
+        "CreatureDied": {
+          "owner": 0,
+          "entity_id": 20,
+          "def_id": "cel_14_choir_herald"
+        }
+      }
+    },
+    {
+      "seq": 205,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 48
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "seq": 206,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 48
+          },
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 4,
+          "effective_amount": 4
+        }
+      }
+    },
+    {
+      "seq": 207,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 42
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "seq": 208,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 42
+          },
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 209,
+      "kind": {
+        "SovereignPowerUsed": {
+          "player": 1,
+          "sovereign_id": "sov_malachar"
+        }
+      }
+    },
+    {
+      "seq": 210,
+      "kind": {
+        "DamageDealt": {
+          "source": null,
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 211,
+      "kind": {
+        "TurnEnded": {
+          "player": 1,
+          "reaction_reserve_saved": 2
+        }
+      }
+    },
+    {
+      "seq": 212,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 19,
+          "player": 0,
+          "natural_energy": 10,
+          "current_energy": 10
+        }
+      }
+    },
+    {
+      "seq": 213,
+      "kind": {
+        "CardDrawn": {
+          "player": 0,
+          "instance_id": 16,
+          "def_id": "cel_12_bastion_sentinel"
+        }
+      }
+    },
+    {
+      "seq": 214,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 4
+          },
+          "target": {
+            "Entity": 51
+          }
+        }
+      }
+    },
+    {
+      "seq": 215,
+      "kind": {
+        "ReactionWindowOpened": {
+          "responder": 1,
+          "trigger": "AttackDeclared"
+        }
+      }
+    },
+    {
+      "seq": 216,
+      "kind": {
+        "ReactionPlayed": {
+          "responder": 1,
+          "instance_id": 38,
+          "def_id": "leg_05_shadow_ward",
+          "reserve_spent": 1
+        }
+      }
+    },
+    {
+      "seq": 217,
+      "kind": {
+        "DamagePrevented": {
+          "target": {
+            "Entity": 51
+          },
+          "amount": 3,
+          "reason": "leg_05_shadow_ward"
+        }
+      }
+    },
+    {
+      "seq": 218,
+      "kind": {
+        "DamagePrevented": {
+          "target": {
+            "Entity": 4
+          },
+          "amount": 3,
+          "reason": "shield"
+        }
+      }
+    },
+    {
+      "seq": 219,
+      "kind": {
+        "CardPlayed": {
+          "player": 0,
+          "instance_id": 16,
+          "def_id": "cel_12_bastion_sentinel",
+          "energy_spent": 3
+        }
+      }
+    },
+    {
+      "seq": 220,
+      "kind": {
+        "CreatureSummoned": {
+          "player": 0,
+          "instance_id": 16,
+          "def_id": "cel_12_bastion_sentinel",
+          "slot_index": 2
+        }
+      }
+    },
+    {
+      "seq": 221,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 17
+          },
+          "target": {
+            "Sovereign": 1
+          }
+        }
+      }
+    },
+    {
+      "seq": 222,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 17
+          },
+          "target": {
+            "Sovereign": 1
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 223,
+      "kind": {
+        "SovereignPowerUsed": {
+          "player": 0,
+          "sovereign_id": "sov_aurelia"
+        }
+      }
+    },
+    {
+      "seq": 224,
+      "kind": {
+        "Healed": {
+          "target": {
+            "Sovereign": 0
+          },
+          "amount": 2
+        }
+      }
+    },
+    {
+      "seq": 225,
+      "kind": {
+        "TurnEnded": {
+          "player": 0,
+          "reaction_reserve_saved": 2
+        }
+      }
+    },
+    {
+      "seq": 226,
+      "kind": {
+        "TurnStarted": {
+          "turn_number": 20,
+          "player": 1,
+          "natural_energy": 10,
+          "current_energy": 10
+        }
+      }
+    },
+    {
+      "seq": 227,
+      "kind": {
+        "CardDrawn": {
+          "player": 1,
+          "instance_id": 43,
+          "def_id": "leg_09_soul_bolt"
+        }
+      }
+    },
+    {
+      "seq": 228,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 42
+          },
+          "target": {
+            "Entity": 16
+          }
+        }
+      }
+    },
+    {
+      "seq": 229,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 42
+          },
+          "target": {
+            "Entity": 16
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 230,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 16
+          },
+          "target": {
+            "Entity": 42
+          },
+          "raw_amount": 2,
+          "effective_amount": 2
+        }
+      }
+    },
+    {
+      "seq": 231,
+      "kind": {
+        "CreatureDied": {
+          "owner": 0,
+          "entity_id": 16,
+          "def_id": "cel_12_bastion_sentinel"
+        }
+      }
+    },
+    {
+      "seq": 232,
+      "kind": {
+        "AttackDeclared": {
+          "attacker": {
+            "Entity": 48
+          },
+          "target": {
+            "Sovereign": 0
+          }
+        }
+      }
+    },
+    {
+      "seq": 233,
+      "kind": {
+        "DamageDealt": {
+          "source": {
+            "Entity": 48
+          },
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 4,
+          "effective_amount": 4
+        }
+      }
+    },
+    {
+      "seq": 234,
+      "kind": {
+        "CardPlayed": {
+          "player": 1,
+          "instance_id": 43,
+          "def_id": "leg_09_soul_bolt",
+          "energy_spent": 2
+        }
+      }
+    },
+    {
+      "seq": 235,
+      "kind": {
+        "DamageDealt": {
+          "source": null,
+          "target": {
+            "Sovereign": 0
+          },
+          "raw_amount": 3,
+          "effective_amount": 3
+        }
+      }
+    },
+    {
+      "seq": 236,
+      "kind": {
+        "MatchEnded": {
+          "outcome": {
+            "Winner": {
+              "player": 1,
+              "reason": "sovereign_defeated"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "outcome": {
+    "Winner": {
+      "player": 1,
+      "reason": "sovereign_defeated"
+    }
+  }
+}

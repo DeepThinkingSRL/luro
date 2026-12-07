@@ -1,0 +1,32 @@
+{
+  "screen_id": "CombatBoard",
+  "version": 1,
+  "title_key": "ui.combat.title",
+  "nodes": [
+    {
+      "TurnClockSlot": {
+        "slot_id": "match_turn_clock"
+      }
+    },
+    {
+      "HorizontalRow": {
+        "children": [
+          {
+            "ActionButton": {
+              "label_key": "ui.combat.sovereign_power",
+              "action_id": "use_sovereign_power",
+              "primary": false
+            }
+          },
+          {
+            "ActionButton": {
+              "label_key": "ui.combat.end_turn",
+              "action_id": "end_turn",
+              "primary": true
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

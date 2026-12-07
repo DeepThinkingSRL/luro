@@ -1,0 +1,2011 @@
+{
+  "catalog_version": 1,
+  "cards": {
+    "cel_01_novice_acolyte": {
+      "id": "cel_01_novice_acolyte",
+      "version": 1,
+      "name_key": "cards.cel_01_novice_acolyte.name",
+      "description_key": "cards.cel_01_novice_acolyte.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 1,
+      "attack": 1,
+      "health": 2,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Guard"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_02_dawn_initiate": {
+      "id": "cel_02_dawn_initiate",
+      "version": 1,
+      "name_key": "cards.cel_02_dawn_initiate.name",
+      "description_key": "cards.cel_02_dawn_initiate.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 1,
+      "attack": 1,
+      "health": 2,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Shield"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_03_sanctum_squire": {
+      "id": "cel_03_sanctum_squire",
+      "version": 1,
+      "name_key": "cards.cel_03_sanctum_squire.name",
+      "description_key": "cards.cel_03_sanctum_squire.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 1,
+      "attack": 2,
+      "health": 2,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_04_radiant_mending": {
+      "id": "cel_04_radiant_mending",
+      "version": 1,
+      "name_key": "cards.cel_04_radiant_mending.name",
+      "description_key": "cards.cel_04_radiant_mending.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Spell",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 1,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "OwnSovereign",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "OwnSovereign",
+          "op": {
+            "Heal": {
+              "amount": 4
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_05_aegis_flash": {
+      "id": "cel_05_aegis_flash",
+      "version": 1,
+      "name_key": "cards.cel_05_aegis_flash.name",
+      "description_key": "cards.cel_05_aegis_flash.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Reaction",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 1,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [
+        "AttackDeclared"
+      ],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnReaction",
+          "target": "PendingActionTarget",
+          "op": {
+            "PreventDamage": {
+              "amount": 3
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_06_sunblade_paladin": {
+      "id": "cel_06_sunblade_paladin",
+      "version": 1,
+      "name_key": "cards.cel_06_sunblade_paladin.name",
+      "description_key": "cards.cel_06_sunblade_paladin.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 2,
+      "health": 3,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Guard"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_07_light_lancer": {
+      "id": "cel_07_light_lancer",
+      "version": 1,
+      "name_key": "cards.cel_07_light_lancer.name",
+      "description_key": "cards.cel_07_light_lancer.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 3,
+      "health": 2,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Assault"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_08_cathedral_cleric": {
+      "id": "cel_08_cathedral_cleric",
+      "version": 1,
+      "name_key": "cards.cel_08_cathedral_cleric.name",
+      "description_key": "cards.cel_08_cathedral_cleric.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 2,
+      "health": 3,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "OwnSovereign",
+          "op": {
+            "Heal": {
+              "amount": 2
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_09_solar_lance": {
+      "id": "cel_09_solar_lance",
+      "version": 1,
+      "name_key": "cards.cel_09_solar_lance.name",
+      "description_key": "cards.cel_09_solar_lance.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Spell",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "AnyEnemy",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "AnyEnemy",
+          "op": {
+            "DealDamage": {
+              "amount": 3,
+              "pierce_armor": false
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_10_purifying_light": {
+      "id": "cel_10_purifying_light",
+      "version": 1,
+      "name_key": "cards.cel_10_purifying_light.name",
+      "description_key": "cards.cel_10_purifying_light.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Spell",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "EnemyCreature",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "EnemyCreature",
+          "op": "Silence",
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_11_martyr_deflection": {
+      "id": "cel_11_martyr_deflection",
+      "version": 1,
+      "name_key": "cards.cel_11_martyr_deflection.name",
+      "description_key": "cards.cel_11_martyr_deflection.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Reaction",
+      "rarity": "Rare",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [
+        "AttackDeclared",
+        "SpellCast"
+      ],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnReaction",
+          "target": "PendingActionTarget",
+          "op": {
+            "PreventDamage": {
+              "amount": 5
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_12_bastion_sentinel": {
+      "id": "cel_12_bastion_sentinel",
+      "version": 1,
+      "name_key": "cards.cel_12_bastion_sentinel.name",
+      "description_key": "cards.cel_12_bastion_sentinel.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 2,
+      "health": 5,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Guard"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_13_dawn_templar": {
+      "id": "cel_13_dawn_templar",
+      "version": 1,
+      "name_key": "cards.cel_13_dawn_templar.name",
+      "description_key": "cards.cel_13_dawn_templar.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 3,
+      "health": 3,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Shield"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_14_choir_herald": {
+      "id": "cel_14_choir_herald",
+      "version": 1,
+      "name_key": "cards.cel_14_choir_herald.name",
+      "description_key": "cards.cel_14_choir_herald.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 2,
+      "health": 3,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "None",
+          "op": {
+            "DrawCard": {
+              "count": 1
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_15_winged_justicar": {
+      "id": "cel_15_winged_justicar",
+      "version": 1,
+      "name_key": "cards.cel_15_winged_justicar.name",
+      "description_key": "cards.cel_15_winged_justicar.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Rare",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 4,
+      "health": 2,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Assault"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_16_blessing_of_valor": {
+      "id": "cel_16_blessing_of_valor",
+      "version": 1,
+      "name_key": "cards.cel_16_blessing_of_valor.name",
+      "description_key": "cards.cel_16_blessing_of_valor.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Spell",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "FriendlyCreature",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "FriendlyCreature",
+          "op": {
+            "ModifyStats": {
+              "attack_delta": 2,
+              "health_delta": 3
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_17_radiant_arsenal": {
+      "id": "cel_17_radiant_arsenal",
+      "version": 1,
+      "name_key": "cards.cel_17_radiant_arsenal.name",
+      "description_key": "cards.cel_17_radiant_arsenal.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Spell",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "None",
+          "op": {
+            "EquipWeapon": {
+              "attack": 3,
+              "durability": 2
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_18_silver_valkyrie": {
+      "id": "cel_18_silver_valkyrie",
+      "version": 1,
+      "name_key": "cards.cel_18_silver_valkyrie.name",
+      "description_key": "cards.cel_18_silver_valkyrie.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 4,
+      "attack": 4,
+      "health": 4,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Assault"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_19_citadel_warden": {
+      "id": "cel_19_citadel_warden",
+      "version": 1,
+      "name_key": "cards.cel_19_citadel_warden.name",
+      "description_key": "cards.cel_19_citadel_warden.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 4,
+      "attack": 3,
+      "health": 6,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Guard"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_20_archon_healer": {
+      "id": "cel_20_archon_healer",
+      "version": 1,
+      "name_key": "cards.cel_20_archon_healer.name",
+      "description_key": "cards.cel_20_archon_healer.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Rare",
+      "expansion": "Core",
+      "cost": 4,
+      "attack": 3,
+      "health": 5,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "OwnSovereign",
+          "op": {
+            "Heal": {
+              "amount": 4
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_21_judgment_beam": {
+      "id": "cel_21_judgment_beam",
+      "version": 1,
+      "name_key": "cards.cel_21_judgment_beam.name",
+      "description_key": "cards.cel_21_judgment_beam.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Spell",
+      "rarity": "Rare",
+      "expansion": "Core",
+      "cost": 4,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "AnyEnemy",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "AnyEnemy",
+          "op": {
+            "DealDamage": {
+              "amount": 5,
+              "pierce_armor": true
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_22_divine_counsel": {
+      "id": "cel_22_divine_counsel",
+      "version": 1,
+      "name_key": "cards.cel_22_divine_counsel.name",
+      "description_key": "cards.cel_22_divine_counsel.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Spell",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 4,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "None",
+          "op": {
+            "DrawCard": {
+              "count": 2
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_23_solar_crusader": {
+      "id": "cel_23_solar_crusader",
+      "version": 1,
+      "name_key": "cards.cel_23_solar_crusader.name",
+      "description_key": "cards.cel_23_solar_crusader.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 5,
+      "attack": 5,
+      "health": 5,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Guard"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_24_seraph_of_dawn": {
+      "id": "cel_24_seraph_of_dawn",
+      "version": 1,
+      "name_key": "cards.cel_24_seraph_of_dawn.name",
+      "description_key": "cards.cel_24_seraph_of_dawn.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Rare",
+      "expansion": "Core",
+      "cost": 5,
+      "attack": 4,
+      "health": 5,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Shield"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "OwnSovereign",
+          "op": {
+            "CheckWinCondition": {
+              "bonus_armor": 2
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_25_blade_seraphim": {
+      "id": "cel_25_blade_seraphim",
+      "version": 1,
+      "name_key": "cards.cel_25_blade_seraphim.name",
+      "description_key": "cards.cel_25_blade_seraphim.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Epic",
+      "expansion": "Core",
+      "cost": 5,
+      "attack": 4,
+      "health": 4,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "DoubleAttack"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_26_banish_heresy": {
+      "id": "cel_26_banish_heresy",
+      "version": 1,
+      "name_key": "cards.cel_26_banish_heresy.name",
+      "description_key": "cards.cel_26_banish_heresy.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Spell",
+      "rarity": "Epic",
+      "expansion": "Core",
+      "cost": 5,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "EnemyCreature",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "EnemyCreature",
+          "op": "Exile",
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_27_celestial_colossus": {
+      "id": "cel_27_celestial_colossus",
+      "version": 1,
+      "name_key": "cards.cel_27_celestial_colossus.name",
+      "description_key": "cards.cel_27_celestial_colossus.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Epic",
+      "expansion": "Core",
+      "cost": 6,
+      "attack": 6,
+      "health": 7,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Guard"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_28_aurelius_dawnbringer": {
+      "id": "cel_28_aurelius_dawnbringer",
+      "version": 1,
+      "name_key": "cards.cel_28_aurelius_dawnbringer.name",
+      "description_key": "cards.cel_28_aurelius_dawnbringer.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Legendary",
+      "expansion": "Core",
+      "cost": 6,
+      "attack": 4,
+      "health": 6,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Guard"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "BeforeDamageDeath",
+          "target": "SelfEntity",
+          "op": {
+            "PreventDeath": {
+              "remaining_health": 2
+            }
+          },
+          "usage_scope": "PerMatch",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_29_seraphina_radiant": {
+      "id": "cel_29_seraphina_radiant",
+      "version": 1,
+      "name_key": "cards.cel_29_seraphina_radiant.name",
+      "description_key": "cards.cel_29_seraphina_radiant.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Legendary",
+      "expansion": "Core",
+      "cost": 7,
+      "attack": 6,
+      "health": 6,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Assault"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "AllFriendlyCreatures",
+          "op": {
+            "ModifyStats": {
+              "attack_delta": 1,
+              "health_delta": 2
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "cel_30_solaris_avatar": {
+      "id": "cel_30_solaris_avatar",
+      "version": 1,
+      "name_key": "cards.cel_30_solaris_avatar.name",
+      "description_key": "cards.cel_30_solaris_avatar.desc",
+      "faction": "OrdenCelestial",
+      "card_type": "Creature",
+      "rarity": "Legendary",
+      "expansion": "Core",
+      "cost": 8,
+      "attack": 7,
+      "health": 8,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Shield",
+        "Reborn"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_01_ash_ghoul": {
+      "id": "leg_01_ash_ghoul",
+      "version": 1,
+      "name_key": "cards.leg_01_ash_ghoul.name",
+      "description_key": "cards.leg_01_ash_ghoul.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 1,
+      "attack": 2,
+      "health": 1,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Charge"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_02_bone_thrall": {
+      "id": "leg_02_bone_thrall",
+      "version": 1,
+      "name_key": "cards.leg_02_bone_thrall.name",
+      "description_key": "cards.leg_02_bone_thrall.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 1,
+      "attack": 2,
+      "health": 2,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_03_crypt_stalker": {
+      "id": "leg_03_crypt_stalker",
+      "version": 1,
+      "name_key": "cards.leg_03_crypt_stalker.name",
+      "description_key": "cards.leg_03_crypt_stalker.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 1,
+      "attack": 2,
+      "health": 1,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Stealth"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_04_cinder_spark": {
+      "id": "leg_04_cinder_spark",
+      "version": 1,
+      "name_key": "cards.leg_04_cinder_spark.name",
+      "description_key": "cards.leg_04_cinder_spark.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Spell",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 1,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "AnyEnemy",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "AnyEnemy",
+          "op": {
+            "DealDamage": {
+              "amount": 2,
+              "pierce_armor": false
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_05_shadow_ward": {
+      "id": "leg_05_shadow_ward",
+      "version": 1,
+      "name_key": "cards.leg_05_shadow_ward.name",
+      "description_key": "cards.leg_05_shadow_ward.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Reaction",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 1,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [
+        "AttackDeclared"
+      ],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnReaction",
+          "target": "PendingActionTarget",
+          "op": {
+            "PreventDamage": {
+              "amount": 3
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_06_crimson_raider": {
+      "id": "leg_06_crimson_raider",
+      "version": 1,
+      "name_key": "cards.leg_06_crimson_raider.name",
+      "description_key": "cards.leg_06_crimson_raider.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 3,
+      "health": 3,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Assault"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_07_plague_viper": {
+      "id": "leg_07_plague_viper",
+      "version": 1,
+      "name_key": "cards.leg_07_plague_viper.name",
+      "description_key": "cards.leg_07_plague_viper.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 2,
+      "health": 3,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Poison"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_08_blood_acolyte": {
+      "id": "leg_08_blood_acolyte",
+      "version": 1,
+      "name_key": "cards.leg_08_blood_acolyte.name",
+      "description_key": "cards.leg_08_blood_acolyte.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 2,
+      "health": 3,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Drain"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_09_soul_bolt": {
+      "id": "leg_09_soul_bolt",
+      "version": 1,
+      "name_key": "cards.leg_09_soul_bolt.name",
+      "description_key": "cards.leg_09_soul_bolt.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Spell",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "AnyEnemy",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "AnyEnemy",
+          "op": {
+            "DealDamage": {
+              "amount": 3,
+              "pierce_armor": false
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_10_dark_pact": {
+      "id": "leg_10_dark_pact",
+      "version": 1,
+      "name_key": "cards.leg_10_dark_pact.name",
+      "description_key": "cards.leg_10_dark_pact.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Spell",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "None",
+          "op": {
+            "DrawCard": {
+              "count": 2
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_11_hellfire_retort": {
+      "id": "leg_11_hellfire_retort",
+      "version": 1,
+      "name_key": "cards.leg_11_hellfire_retort.name",
+      "description_key": "cards.leg_11_hellfire_retort.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Reaction",
+      "rarity": "Rare",
+      "expansion": "Core",
+      "cost": 2,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [
+        "AttackDeclared",
+        "SpellCast"
+      ],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnReaction",
+          "target": "PendingActionTarget",
+          "op": {
+            "DealDamage": {
+              "amount": 2,
+              "pierce_armor": true
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_12_dread_reaper": {
+      "id": "leg_12_dread_reaper",
+      "version": 1,
+      "name_key": "cards.leg_12_dread_reaper.name",
+      "description_key": "cards.leg_12_dread_reaper.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 4,
+      "health": 3,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Drain"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_13_ashen_berserker": {
+      "id": "leg_13_ashen_berserker",
+      "version": 1,
+      "name_key": "cards.leg_13_ashen_berserker.name",
+      "description_key": "cards.leg_13_ashen_berserker.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 4,
+      "health": 2,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Charge"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_14_bone_bulwark": {
+      "id": "leg_14_bone_bulwark",
+      "version": 1,
+      "name_key": "cards.leg_14_bone_bulwark.name",
+      "description_key": "cards.leg_14_bone_bulwark.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 2,
+      "health": 5,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Guard"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_15_undying_knight": {
+      "id": "leg_15_undying_knight",
+      "version": 1,
+      "name_key": "cards.leg_15_undying_knight.name",
+      "description_key": "cards.leg_15_undying_knight.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Rare",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 3,
+      "health": 3,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Reborn"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_16_frost_curse": {
+      "id": "leg_16_frost_curse",
+      "version": 1,
+      "name_key": "cards.leg_16_frost_curse.name",
+      "description_key": "cards.leg_16_frost_curse.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Spell",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "EnemyCreature",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "EnemyCreature",
+          "op": {
+            "ApplyStatus": {
+              "status": {
+                "Frozen": {
+                  "turns_remaining": 1
+                }
+              }
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_17_reaper_scythe": {
+      "id": "leg_17_reaper_scythe",
+      "version": 1,
+      "name_key": "cards.leg_17_reaper_scythe.name",
+      "description_key": "cards.leg_17_reaper_scythe.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Spell",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 3,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "None",
+          "op": {
+            "EquipWeapon": {
+              "attack": 3,
+              "durability": 2
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_18_crimson_executioner": {
+      "id": "leg_18_crimson_executioner",
+      "version": 1,
+      "name_key": "cards.leg_18_crimson_executioner.name",
+      "description_key": "cards.leg_18_crimson_executioner.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 4,
+      "attack": 5,
+      "health": 4,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Assault"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_19_necromancer_lord": {
+      "id": "leg_19_necromancer_lord",
+      "version": 1,
+      "name_key": "cards.leg_19_necromancer_lord.name",
+      "description_key": "cards.leg_19_necromancer_lord.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Rare",
+      "expansion": "Core",
+      "cost": 4,
+      "attack": 3,
+      "health": 4,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "None",
+          "op": {
+            "Resurrect": {
+              "count": 1
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_20_abyssal_sentinel": {
+      "id": "leg_20_abyssal_sentinel",
+      "version": 1,
+      "name_key": "cards.leg_20_abyssal_sentinel.name",
+      "description_key": "cards.leg_20_abyssal_sentinel.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 4,
+      "attack": 4,
+      "health": 5,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Guard",
+        "Drain"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_21_soul_harvest": {
+      "id": "leg_21_soul_harvest",
+      "version": 1,
+      "name_key": "cards.leg_21_soul_harvest.name",
+      "description_key": "cards.leg_21_soul_harvest.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Spell",
+      "rarity": "Rare",
+      "expansion": "Core",
+      "cost": 4,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "EnemyCreature",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "EnemyCreature",
+          "op": "Destroy",
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_22_searing_ash": {
+      "id": "leg_22_searing_ash",
+      "version": 1,
+      "name_key": "cards.leg_22_searing_ash.name",
+      "description_key": "cards.leg_22_searing_ash.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Spell",
+      "rarity": "Uncommon",
+      "expansion": "Core",
+      "cost": 4,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "AllEnemyCreatures",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "AllEnemyCreatures",
+          "op": {
+            "DealDamage": {
+              "amount": 2,
+              "pierce_armor": false
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_23_obsidian_dreadnought": {
+      "id": "leg_23_obsidian_dreadnought",
+      "version": 1,
+      "name_key": "cards.leg_23_obsidian_dreadnought.name",
+      "description_key": "cards.leg_23_obsidian_dreadnought.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Common",
+      "expansion": "Core",
+      "cost": 5,
+      "attack": 6,
+      "health": 5,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Guard"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_24_vampiric_duke": {
+      "id": "leg_24_vampiric_duke",
+      "version": 1,
+      "name_key": "cards.leg_24_vampiric_duke.name",
+      "description_key": "cards.leg_24_vampiric_duke.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Rare",
+      "expansion": "Core",
+      "cost": 5,
+      "attack": 5,
+      "health": 5,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Drain"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_25_twinblade_wraith": {
+      "id": "leg_25_twinblade_wraith",
+      "version": 1,
+      "name_key": "cards.leg_25_twinblade_wraith.name",
+      "description_key": "cards.leg_25_twinblade_wraith.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Epic",
+      "expansion": "Core",
+      "cost": 5,
+      "attack": 4,
+      "health": 4,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "DoubleAttack"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_26_cataclysm_flame": {
+      "id": "leg_26_cataclysm_flame",
+      "version": 1,
+      "name_key": "cards.leg_26_cataclysm_flame.name",
+      "description_key": "cards.leg_26_cataclysm_flame.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Spell",
+      "rarity": "Epic",
+      "expansion": "Core",
+      "cost": 5,
+      "attack": 0,
+      "health": 0,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "AnyEnemy",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "AnyEnemy",
+          "op": {
+            "DealDamage": {
+              "amount": 6,
+              "pierce_armor": true
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_27_bone_behemoth": {
+      "id": "leg_27_bone_behemoth",
+      "version": 1,
+      "name_key": "cards.leg_27_bone_behemoth.name",
+      "description_key": "cards.leg_27_bone_behemoth.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Epic",
+      "expansion": "Core",
+      "cost": 6,
+      "attack": 7,
+      "health": 6,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_28_vaelgor_soulreaper": {
+      "id": "leg_28_vaelgor_soulreaper",
+      "version": 1,
+      "name_key": "cards.leg_28_vaelgor_soulreaper.name",
+      "description_key": "cards.leg_28_vaelgor_soulreaper.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Legendary",
+      "expansion": "Core",
+      "cost": 6,
+      "attack": 6,
+      "health": 6,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Drain"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [
+        {
+          "trigger": "OnPlay",
+          "target": "EnemySovereign",
+          "op": {
+            "DealDamage": {
+              "amount": 3,
+              "pierce_armor": false
+            }
+          },
+          "usage_scope": "Unlimited",
+          "usage_limit": 1
+        }
+      ],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_29_morgath_undying": {
+      "id": "leg_29_morgath_undying",
+      "version": 1,
+      "name_key": "cards.leg_29_morgath_undying.name",
+      "description_key": "cards.leg_29_morgath_undying.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Legendary",
+      "expansion": "Core",
+      "cost": 7,
+      "attack": 6,
+      "health": 6,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Guard",
+        "Reborn"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    },
+    "leg_30_cinder_overlord": {
+      "id": "leg_30_cinder_overlord",
+      "version": 1,
+      "name_key": "cards.leg_30_cinder_overlord.name",
+      "description_key": "cards.leg_30_cinder_overlord.desc",
+      "faction": "LegionCondenada",
+      "card_type": "Creature",
+      "rarity": "Legendary",
+      "expansion": "Core",
+      "cost": 8,
+      "attack": 8,
+      "health": 7,
+      "durability": 0,
+      "tribes": [],
+      "keywords": [
+        "Charge"
+      ],
+      "reaction_triggers": [],
+      "play_target": "None",
+      "effects": [],
+      "assets": {
+        "artwork": "",
+        "summon_vfx": "",
+        "voice_set": ""
+      },
+      "collectible": true,
+      "enabled": true
+    }
+  },
+  "sovereigns": {
+    "sov_aurelia": {
+      "id": "sov_aurelia",
+      "name_key": "eternum.sov.aurelia.name",
+      "faction": "OrdenCelestial",
+      "power_cost": 2,
+      "power_target": "OwnSovereign",
+      "power_op": {
+        "Heal": {
+          "amount": 2
+        }
+      }
+    },
+    "sov_malachar": {
+      "id": "sov_malachar",
+      "name_key": "eternum.sov.malachar.name",
+      "faction": "LegionCondenada",
+      "power_cost": 2,
+      "power_target": "EnemySovereign",
+      "power_op": {
+        "DealDamage": {
+          "amount": 2,
+          "pierce_armor": false
+        }
+      }
+    }
+  }
+}

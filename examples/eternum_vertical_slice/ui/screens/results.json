@@ -1,0 +1,41 @@
+{
+  "screen_id": "Results",
+  "version": 1,
+  "title_key": "ui.results.title",
+  "nodes": [
+    {
+      "Header": {
+        "title_key": "ui.results.title",
+        "subtitle_key": "ui.results.subtitle",
+        "show_back_button": false
+      }
+    },
+    {
+      "ProgressTrack": {
+        "label_key": "ui.results.rank_progress",
+        "value": 65.0,
+        "max_value": 100.0
+      }
+    },
+    {
+      "HorizontalRow": {
+        "children": [
+          {
+            "ActionButton": {
+              "label_key": "ui.results.watch_replay",
+              "action_id": "open_replay",
+              "primary": false
+            }
+          },
+          {
+            "ActionButton": {
+              "label_key": "ui.results.continue",
+              "action_id": "return_main_menu",
+              "primary": true
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

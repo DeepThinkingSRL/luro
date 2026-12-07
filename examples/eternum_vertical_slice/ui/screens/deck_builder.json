@@ -1,0 +1,45 @@
+{
+  "screen_id": "DeckBuilder",
+  "version": 1,
+  "title_key": "ui.deck_builder.title",
+  "nodes": [
+    {
+      "Header": {
+        "title_key": "ui.deck_builder.title",
+        "subtitle_key": "ui.deck_builder.subtitle",
+        "show_back_button": true
+      }
+    },
+    {
+      "EnergyCurveSlot": {
+        "slot_id": "active_deck_curve"
+      }
+    },
+    {
+      "CardGridSlot": {
+        "slot_id": "collection_catalog_grid",
+        "columns": 4
+      }
+    },
+    {
+      "HorizontalRow": {
+        "children": [
+          {
+            "ActionButton": {
+              "label_key": "ui.deck_builder.export_code",
+              "action_id": "deck_export_code",
+              "primary": false
+            }
+          },
+          {
+            "ActionButton": {
+              "label_key": "ui.deck_builder.save",
+              "action_id": "deck_save",
+              "primary": true
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

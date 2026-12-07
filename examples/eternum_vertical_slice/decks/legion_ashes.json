@@ -1,0 +1,44 @@
+{
+  "name": "Cenizas de Malachar (Legion)",
+  "sovereign_id": "sov_malachar",
+  "faction": "LegionCondenada",
+  "format": {
+    "Standard": {
+      "allowed_expansions": [
+        "Core"
+      ]
+    }
+  },
+  "cards": [
+    "leg_01_ash_ghoul",
+    "leg_01_ash_ghoul",
+    "leg_02_bone_thrall",
+    "leg_02_bone_thrall",
+    "leg_04_cinder_spark",
+    "leg_04_cinder_spark",
+    "leg_05_shadow_ward",
+    "leg_05_shadow_ward",
+    "leg_06_crimson_raider",
+    "leg_06_crimson_raider",
+    "leg_07_plague_viper",
+    "leg_07_plague_viper",
+    "leg_09_soul_bolt",
+    "leg_09_soul_bolt",
+    "leg_12_dread_reaper",
+    "leg_12_dread_reaper",
+    "leg_13_ashen_berserker",
+    "leg_13_ashen_berserker",
+    "leg_14_bone_bulwark",
+    "leg_14_bone_bulwark",
+    "leg_15_undying_knight",
+    "leg_15_undying_knight",
+    "leg_18_crimson_executioner",
+    "leg_18_crimson_executioner",
+    "leg_20_abyssal_sentinel",
+    "leg_20_abyssal_sentinel",
+    "leg_21_soul_harvest",
+    "leg_23_obsidian_dreadnought",
+    "leg_28_vaelgor_soulreaper",
+    "leg_29_morgath_undying"
+  ]
+}

@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `109/109` tests en verde (`cargo test --workspace`), **16 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprints v5.1–v5.7 COMPLETADOS ✅ (7/8)**: `luro-rules`, `luro-ui`, `luro-stdlib::tabletop`, shaders de cartas, `luro-audio` v2, `luro-net` v2, `.lpak` v3 CDN streaming, **`Rules & Cards Studio`** en `luro-editor` (editor visual + simulador de balance + replay viewer) y **`luro-mcp` con 22 tools** (+5 tools de reglas/balance/replays/UI).
+> **Estado del workspace:** Limpio, compila con 0 warnings, `110/110` tests en verde (`cargo test --workspace`), **16 crates Rust**, **Planes Maestros v1.0–v5.0 COMPLETADOS AL 100% ✅ (8/8 Sprints v5.0)**: `luro-rules`, `luro-ui`, `luro-stdlib::tabletop`, shaders de cartas, `luro-audio` v2, `luro-net` v2, `.lpak` v3 CDN streaming, `Rules & Cards Studio` en `luro-editor`, `luro-mcp` (22 tools), y **Vertical Slice verificado E2E de *Eternum* (`examples/eternum_vertical_slice/`)** (60 cartas, 2 Soberanos, 47%/53% balance verificado en 100 partidas con P0=49%, arena 2.5D/3D PBR QA `A+`, online 1v1 autoritativo y `.lpak` v3).
 
 ---
 

@@ -1,0 +1,44 @@
+{
+  "name": "Alba de Aurelia (Celestial)",
+  "sovereign_id": "sov_aurelia",
+  "faction": "OrdenCelestial",
+  "format": {
+    "Standard": {
+      "allowed_expansions": [
+        "Core"
+      ]
+    }
+  },
+  "cards": [
+    "cel_01_novice_acolyte",
+    "cel_01_novice_acolyte",
+    "cel_02_dawn_initiate",
+    "cel_02_dawn_initiate",
+    "cel_03_sanctum_squire",
+    "cel_03_sanctum_squire",
+    "cel_05_aegis_flash",
+    "cel_05_aegis_flash",
+    "cel_06_sunblade_paladin",
+    "cel_06_sunblade_paladin",
+    "cel_07_light_lancer",
+    "cel_07_light_lancer",
+    "cel_09_solar_lance",
+    "cel_09_solar_lance",
+    "cel_12_bastion_sentinel",
+    "cel_12_bastion_sentinel",
+    "cel_13_dawn_templar",
+    "cel_13_dawn_templar",
+    "cel_14_choir_herald",
+    "cel_14_choir_herald",
+    "cel_18_silver_valkyrie",
+    "cel_18_silver_valkyrie",
+    "cel_19_citadel_warden",
+    "cel_19_citadel_warden",
+    "cel_21_judgment_beam",
+    "cel_23_solar_crusader",
+    "cel_23_solar_crusader",
+    "cel_24_seraph_of_dawn",
+    "cel_28_aurelius_dawnbringer",
+    "cel_29_seraphina_radiant"
+  ]
+}

@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "active_locale": "es",
+  "fallback_locale": "en",
+  "tables": {
+    "en": {
+      "kw.Drain.name": "Drain",
+      "kw.Drain.tip": "Heals your Sovereign equal to effective damage dealt.",
+      "kw.Guard.name": "Guard",
+      "kw.Guard.tip": "Enemies must attack creatures with Guard first.",
+      "kw.Poison.name": "Poison",
+      "kw.Poison.tip": "Destroys any creature damaged in combat by this unit.",
+      "kw.Reaction.name": "Reaction",
+      "kw.Reaction.tip": "May be played during the enemy turn using reaction reserve.",
+      "kw.Reborn.name": "Reborn",
+      "kw.Reborn.tip": "Returns to the board once with 1 health upon death.",
+      "kw.Shield.name": "Shield",
+      "kw.Shield.tip": "Absorbs the next positive instance of damage.",
+      "kw.Stealth.name": "Stealth",
+      "kw.Stealth.tip": "Cannot be directly targeted by enemies until it attacks or is revealed.",
+      "ui.combat.title": "CombatBoard Screen",
+      "ui.deck_builder.title": "DeckBuilder Screen",
+      "ui.main_menu.title": "MainMenu Screen",
+      "ui.results.title": "Results Screen"
+    },
+    "es": {
+      "kw.Drain.name": "Drenaje",
+      "kw.Drain.tip": "Cura a tu Soberano según el daño efectivo infligido.",
+      "kw.Guard.name": "Guardia",
+      "kw.Guard.tip": "Los enemigos deben atacar primero a criaturas con Guardia.",
+      "kw.Poison.name": "Veneno",
+      "kw.Poison.tip": "Destruye a cualquier criatura que reciba daño de combate de esta unidad.",
+      "kw.Reaction.name": "Reacción",
+      "kw.Reaction.tip": "Puede jugarse durante el turno enemigo usando reserva de reacción.",
+      "kw.Reborn.name": "Renacer",
+      "kw.Reborn.tip": "Regresa una vez al tablero con 1 de salud al morir.",
+      "kw.Shield.name": "Escudo",
+      "kw.Shield.tip": "Absorbe la siguiente instancia positiva de daño.",
+      "kw.Stealth.name": "Sigilo",
+      "kw.Stealth.tip": "No puede ser objetivo directo enemigo hasta atacar o revelarse.",
+      "ui.combat.title": "Pantalla CombatBoard",
+      "ui.deck_builder.title": "Pantalla DeckBuilder",
+      "ui.main_menu.title": "Pantalla MainMenu",
+      "ui.results.title": "Pantalla Results"
+    }
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "screen_id": "MainMenu",
+  "version": 1,
+  "title_key": "ui.main_menu.title",
+  "nodes": [
+    {
+      "Header": {
+        "title_key": "ui.main_menu.title",
+        "subtitle_key": "ui.main_menu.tagline",
+        "show_back_button": false
+      }
+    },
+    {
+      "RichParagraph": {
+        "text_key": "ui.main_menu.news"
+      }
+    },
+    {
+      "HorizontalRow": {
+        "children": [
+          {
+            "ActionButton": {
+              "label_key": "ui.main_menu.play",
+              "action_id": "nav_mode_select",
+              "primary": true
+            }
+          },
+          {
+            "ActionButton": {
+              "label_key": "ui.main_menu.decks",
+              "action_id": "nav_deck_builder",
+              "primary": false
+            }
+          },
+          {
+            "ActionButton": {
+              "label_key": "ui.main_menu.store",
+              "action_id": "nav_store",
+              "primary": false
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

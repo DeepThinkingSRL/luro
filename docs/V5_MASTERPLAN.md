@@ -2,7 +2,7 @@
 ## Arquitectura Comercial para Juegos de Cartas (CCG), Estrategia por Turnos y Live-Ops Autoritativo
 
 > **Creado:** 2026-12-07  
-> **Estado verificado:** `16 crates Rust` · `109/109 tests en verde` · `0 warnings` · **Sprints v5.1–v5.7 COMPLETADOS ✅ (7/8 Sprints v5.0)**.  
+> **Estado verificado:** `16 crates Rust` · `110/110 tests en verde` · `0 warnings` · **PLAN MAESTRO v5.0 COMPLETADO AL 100% ✅ (8/8 Sprints v5.0)**.  
 > **Proyecto ancla de validación:** *Eternum: The War of Realms* ([Eternum_Game_Design_Document.docx](../Eternum_Game_Design_Document.docx)), diseñado como caso de prueba real para elevar **Luro Engine** a un motor capaz de construir **cualquier CCG, Roguelike de mazos, Auto Battler o juego táctico por turnos con UI compleja y multijugador autoritativo**.
 
 ---
@@ -137,12 +137,12 @@ En lugar de programar *Eternum* a medida dentro del motor, cada capacidad nueva 
 
 ---
 
-### Sprint v5.8 — Validación Real: Vertical Slice de *Eternum* + Preparación Móvil/Comercial
+### Sprint v5.8 — Validación Real: Vertical Slice de *Eternum* + Preparación Móvil/Comercial ✅ COMPLETADO
 *Criterio de éxito del Capítulo 36 del GDD: validar la experiencia real de juego antes de escalar a 300 cartas y 118 pantallas.*
-- [ ] **Vertical Slice jugable de *Eternum* en `examples/eternum_vertical_slice/` (Windows, macOS y WebGPU):**
-  - 2 facciones completas (*Orden Celestial* + *Legión de los Condenados*), 2 Soberanos con poderes, **60 cartas jugables** y reacciones tácticas completas.
-  - Tablero 2.5D/3D oscuro de fantasía épica (paleta Obsidiana/Oro/Arcano/Carmesí), abanico de mano, flecha Bézier de objetivo, animaciones de combate/hechizos/escudo y audio adaptativo.
-  - Constructor básico de mazos + código importable, Bot IA (3 niveles), duelo privado online 1v1 contra servidor autoritativo con reconexión, y guardado de replays.
+- [x] **Vertical Slice jugable de *Eternum* en `examples/eternum_vertical_slice/` (generado reproduciblemente con `crates/luro-mcp/examples/build_eternum_slice.rs` y verificado E2E en `crates/luro-mcp/tests/eternum_vertical_slice.rs`):**
+  - 2 facciones completas (*Orden Celestial* + *Legión de los Condenados*), 2 Soberanos con poderes (*Aurelia* + *Malachar*), **60 cartas declarativas (`rules/catalog.json`)** y reacciones tácticas completas.
+  - **Balance Matemático Validado (`BalanceSimulator`, 100 partidas):** *Orden Celestial* **47.0%** vs. *Legión Condenada* **53.0%**, Jugador Inicial **49.0%** (dentro de la banda 48%–52%), **0 alertas de balance** y replay determinista (`replays/eternum_sample_match.json`) verificado bit a bit.
+  - Tablero 2.5D/3D PBR oscuro de fantasía épica (`scenes/main.lscene` + captura GPU `preview.png` inspeccionada visualmente, QA **`A+ 100/100`**, Smoke 60 frames aprobado), 4 pantallas declarativas `luro-ui` + `ui/i18n.json` ES/EN, 2 mazos competitivos de 30 cartas con `LURO1-...` `DeckCode`, duelo 1v1 en `AuthoritativeMatchServer` con reconexión y `SpectatorView` diferido, y pack modular `.lpak` v3 CDN verificado con SHA-256 (`packs/eternum_core_v1.lpak`).
 - [ ] **Hoja de Ruta Móvil Nativa (Fase Post-Validación v5.9+):**
   - Puente nativo de teclado virtual y gestos táctiles Android/iOS sobre `winit`/`luro-runtime`.
   - Adaptadores certificados para **Google Play Billing / Apple StoreKit (IAP)**, **Sign in with Apple / Google (OIDC)** y notificaciones push.

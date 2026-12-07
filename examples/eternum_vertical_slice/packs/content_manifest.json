@@ -1,0 +1,16 @@
+{
+  "manifest_version": 1,
+  "ruleset_version": 1,
+  "catalog_version": 1,
+  "packs": [
+    {
+      "pack_id": "eternum_core",
+      "kind": "CoreCatalog",
+      "version": 1,
+      "url": "https://cdn.eternum.luro.gg/packs/eternum_core_v1.lpak",
+      "sha256": "610101c7e44f0fcb4fb19f34cf446dda74fe1689a8b640a459d677d90460c662",
+      "bytes": 5249,
+      "required": true
+    }
+  ]
+}

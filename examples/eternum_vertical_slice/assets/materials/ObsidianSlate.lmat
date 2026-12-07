@@ -1,0 +1,11 @@
+(
+    name: "ObsidianSlate",
+    version: "1.0",
+    albedo_texture: None,
+    base_color: (0.07, 0.08, 0.12, 1.0),
+    metallic: 0.35,
+    roughness: 0.28,
+    emissive_color: (0.02, 0.03, 0.06),
+    emissive_strength: 0.1,
+    cast_shadows: true,
+)
