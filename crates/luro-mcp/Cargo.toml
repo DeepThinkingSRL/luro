@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 glam.workspace = true
+image.workspace = true
 luro-ai.workspace = true
 luro-core.workspace = true
 luro-render.workspace = true

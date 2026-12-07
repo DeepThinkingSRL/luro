@@ -1784,6 +1784,7 @@ name = "luro-mcp"
 version = "0.2.0-alpha.1"
 dependencies = [
  "glam",
+ "image",
  "luro-ai",
  "luro-core",
  "luro-render",

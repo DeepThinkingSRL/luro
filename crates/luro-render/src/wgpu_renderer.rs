@@ -2112,6 +2112,7 @@ impl WgpuSceneRenderer {
         struct DrawItem {
             mesh_uri: String,
             mat_key: String,
+            sort_order: i32,
             cast_shadows: bool,
             is_water: bool,
             world_pos: Vec3,
@@ -2196,6 +2197,7 @@ impl WgpuSceneRenderer {
                 items.push(DrawItem {
                     mesh_uri: mesh_comp.mesh_uri.clone(),
                     mat_key,
+                    sort_order: 0,
                     cast_shadows: mesh_comp.cast_shadows && !is_water,
                     is_water,
                     world_pos,
@@ -2254,6 +2256,7 @@ impl WgpuSceneRenderer {
                 items.push(DrawItem {
                     mesh_uri: sprite_mesh_uri,
                     mat_key: sprite.texture_path.clone(),
+                    sort_order: sprite.sorting_layer,
                     cast_shadows: false,
                     is_water: false,
                     world_pos,
@@ -2339,7 +2342,7 @@ impl WgpuSceneRenderer {
 
         // Frustum Culling + Automatic GPU Instancing batching (static meshes + GPU-skinned rigs!)
         let mut shadow_groups: BTreeMap<String, Vec<InstanceGpuData>> = BTreeMap::new();
-        let mut main_groups: BTreeMap<(bool, String, String), Vec<InstanceGpuData>> = BTreeMap::new();
+        let mut main_groups: BTreeMap<(bool, i32, String, String), Vec<InstanceGpuData>> = BTreeMap::new();
         let mut skinned_shadow_groups: BTreeMap<String, Vec<InstanceGpuData>> = BTreeMap::new();
         let mut skinned_main_groups: BTreeMap<(String, String), Vec<InstanceGpuData>> = BTreeMap::new();
         let mut rendered_entities = 0usize;
@@ -2429,7 +2432,7 @@ impl WgpuSceneRenderer {
                 item.mat_key.clone()
             };
             main_groups
-                .entry((item.is_water, final_mesh_key, effective_mat_key))
+                .entry((item.is_water, item.sort_order, final_mesh_key, effective_mat_key))
                 .or_default()
                 .push(item.instance);
         }
@@ -2445,7 +2448,7 @@ impl WgpuSceneRenderer {
 
         let mut main_instances: Vec<InstanceGpuData> = Vec::new();
         let mut main_batches: Vec<(String, String, u32, u32)> = Vec::new();
-        for ((_is_water, mesh_key, mat_key), group) in main_groups {
+        for ((_is_water, _sort_order, mesh_key, mat_key), group) in main_groups {
             let start = main_instances.len() as u32;
             main_instances.extend(group);
             let end = main_instances.len() as u32;

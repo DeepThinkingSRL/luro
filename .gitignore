@@ -6,6 +6,7 @@
 # Luro local cache, builds & vault indexes
 .luro/
 /dist/
+**/dist/
 *.lpak
 *.lpkg
 

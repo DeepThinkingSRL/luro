@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `85/85` tests en verde (`cargo test --workspace`), **14 crates Rust**, **Planes Maestros v1.0, v2.0, v3.0 y v4.0 (`docs/V4_MASTERPLAN.md`) COMPLETADOS AL 100%**: incluye el nuevo servidor **Luro MCP (`crates/luro-mcp` + `luro mcp`)** con **16 tools MCP**, **4 resources**, capturas PNG reales en GPU (`luro_render_screenshot`), **Live-Link TCP (`127.0.0.1:7799`)** hacia `luro-editor` con indicador `MCP: ON` + Undo atómico, y guía plug-and-play ([`docs/MCP_GUIDE.md`](./MCP_GUIDE.md) + `mcp_config.example.json`).
+> **Estado del workspace:** Limpio, compila con 0 warnings, `86/86` tests en verde (`cargo test --workspace`), **14 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS AL 100%**: servidor **Luro MCP (`crates/luro-mcp` + `luro mcp`)** con **17 tools MCP** (incluyendo generador de sprites 2D caricatura `luro_generate_2d_sprite`), **4 resources**, capturas PNG reales en GPU (`luro_render_screenshot`), **Live-Link TCP (`127.0.0.1:7799`)** hacia `luro-editor`, mecánica arcade 2D `luro.arcade.cannon_defense_2d` + ordenamiento 2D `sorting_layer`, y primer juego 2D completo creado desde cero vía `luro-mcp`: [`examples/picapiedras_egg_defense/`](../examples/picapiedras_egg_defense/README.md).
 
 ---
 

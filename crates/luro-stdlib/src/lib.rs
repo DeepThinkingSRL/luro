@@ -18,10 +18,12 @@ use uuid::Uuid;
 
 pub mod behavior_tree;
 pub mod capabilities;
+pub mod egg_defense;
 pub mod procedural;
 
 pub use behavior_tree::{BehaviorNode, BehaviorStatus, BossPhase};
 pub use capabilities::builtin_capabilities;
+pub use egg_defense::{BirdStealPhase, EggDefenseState};
 use behavior_tree::{build_boss_behavior_tree, BossBtContext};
 
 #[derive(Debug, Clone)]
@@ -186,6 +188,7 @@ pub struct StdlibRuntimeState {
     nav_built_for_count: usize,
     nav_repath_timer: f32,
     pub enemy_paths: HashMap<Uuid, Vec<Vec3>>,
+    pub egg_defense: EggDefenseState,
 }
 
 impl Default for StdlibRuntimeState {
@@ -240,6 +243,7 @@ impl Default for StdlibRuntimeState {
             nav_built_for_count: 0,
             nav_repath_timer: 0.0,
             enemy_paths: HashMap::new(),
+            egg_defense: EggDefenseState::default(),
         }
     }
 }
@@ -299,6 +303,7 @@ impl StdlibRuntimeState {
         self.nav_built_for_count = 0;
         self.nav_repath_timer = 0.0;
         self.enemy_paths.clear();
+        self.egg_defense = EggDefenseState::default();
     }
 
     /// Resets per-level runtime caches while preserving player HP, score, and inventory across portal transitions.
@@ -333,6 +338,7 @@ impl StdlibRuntimeState {
         self.nav_built_for_count = 0;
         self.nav_repath_timer = 0.0;
         self.enemy_paths.clear();
+        self.egg_defense = EggDefenseState::default();
     }
 
     pub fn spawn_popup(&mut self, world_pos: Vec3, text: impl Into<String>, color: [u8; 3]) {
@@ -566,6 +572,9 @@ impl StdlibRuntimeState {
     ) where
         F: Fn(f32, f32) -> f32,
     {
+        if egg_defense::tick_cannon_defense_2d(self, world, input, dt) {
+            return;
+        }
         self.elapsed += dt;
         self.nav_repath_timer += dt;
         self.player_invuln_timer = (self.player_invuln_timer - dt).max(0.0);

@@ -27,6 +27,8 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+pub mod sprites2d;
+
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 pub const DEFAULT_LIVE_LINK_ADDR: &str = "127.0.0.1:7799";
 
@@ -170,6 +172,7 @@ impl McpServer {
             "luro_validate_wgsl" => self.tool_validate_wgsl(args),
             "luro_search_vault_and_stdlib" => self.tool_search_vault_and_stdlib(args),
             "luro_render_screenshot" => return self.tool_render_screenshot(args),
+            "luro_generate_2d_sprite" => self.tool_generate_2d_sprite(args),
             "luro_run_qa_and_smoke" => self.tool_run_qa_and_smoke(args),
             "luro_export_game" => self.tool_export_game(args),
             _ => Err(format!("Unknown MCP tool '{name}'")),
@@ -364,7 +367,7 @@ impl McpServer {
                     .unwrap_or(true),
             });
         } else if doc.mode == SceneMode::D2 {
-            let color = opt_vec4(args, "base_color", [0.3, 0.8, 1.0, 1.0]);
+            let color = opt_vec4(args, "base_color", [1.0, 1.0, 1.0, 1.0]);
             bp.sprite = Some(SpriteComponent {
                 texture_path: args
                     .get("sprite_texture")
@@ -372,8 +375,28 @@ impl McpServer {
                     .unwrap_or("")
                     .to_string(),
                 color,
-                sorting_layer: 1,
-                ..SpriteComponent::default()
+                flip_x: args.get("flip_x").and_then(Value::as_bool).unwrap_or(false),
+                flip_y: args.get("flip_y").and_then(Value::as_bool).unwrap_or(false),
+                sorting_layer: args
+                    .get("sorting_layer")
+                    .and_then(Value::as_i64)
+                    .unwrap_or(1) as i32,
+                sheet_cols: args
+                    .get("sheet_cols")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1) as u32,
+                sheet_rows: args
+                    .get("sheet_rows")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1) as u32,
+                frame_index: args
+                    .get("frame_index")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0) as u32,
+                anim_fps: args
+                    .get("anim_fps")
+                    .and_then(Value::as_f64)
+                    .unwrap_or(0.0) as f32,
             });
         }
 
@@ -1002,6 +1025,18 @@ impl McpServer {
         }
     }
 
+    fn tool_generate_2d_sprite(&self, args: &Value) -> Result<Value, String> {
+        let kind = req_str(args, "kind")?;
+        let output_path = req_str(args, "output_path")?;
+        let (w, h) = sprites2d::generate_sprite_png(kind, Path::new(output_path))?;
+        Ok(json!({
+            "kind": kind,
+            "output_path": output_path,
+            "width": w,
+            "height": h,
+        }))
+    }
+
     fn tool_run_qa_and_smoke(&self, args: &Value) -> Result<Value, String> {
         let scene_path = req_str(args, "scene_path")?;
         let frames = args.get("frames").and_then(Value::as_u64).unwrap_or(60) as u32;
@@ -1210,6 +1245,11 @@ pub fn tool_definitions() -> Vec<Value> {
                     "rotation_deg": { "type": "array", "items": { "type": "number" } },
                     "scale": { "type": "array", "items": { "type": "number" } },
                     "mesh_uri": { "type": "string", "description": "builtin://hero|pine_tree|rock|house|tower|ruin_arch|crystal|chest|crate_wood|sentinel|cube|sphere|capsule|water or path to .glb" },
+                    "sprite_texture": { "type": "string", "description": "2D PNG texture path for SpriteComponent" },
+                    "sorting_layer": { "type": "integer", "description": "2D back-to-front draw order (lower draws behind)" },
+                    "sheet_cols": { "type": "integer" },
+                    "sheet_rows": { "type": "integer" },
+                    "anim_fps": { "type": "number" },
                     "material_uri": { "type": "string" },
                     "base_color": { "type": "array", "items": { "type": "number" } },
                     "metallic": { "type": "number" },
@@ -1403,6 +1443,18 @@ pub fn tool_definitions() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "luro_generate_2d_sprite",
+            "description": "Synthesizes a crisp cartoon 2D RGBA PNG sprite or backdrop (prehistoric_bg, flintstone_cart, stone_wheel, cannon_barrel, dino_egg, bomb, bird_sheet, cloud).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": { "type": "string", "enum": ["prehistoric_bg", "flintstone_cart", "stone_wheel", "cannon_barrel", "dino_egg", "bomb", "bird_sheet", "cloud"] },
+                    "output_path": { "type": "string" }
+                },
+                "required": ["kind", "output_path"]
+            }
+        }),
+        json!({
             "name": "luro_run_qa_and_smoke",
             "description": "Runs AI QA Playtester audit + deterministic headless simulation smoke test on a .lscene to guarantee playability and performance.",
             "inputSchema": {
@@ -1449,7 +1501,7 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        assert_eq!(tools_resp["result"]["tools"].as_array().unwrap().len(), 16);
+        assert_eq!(tools_resp["result"]["tools"].as_array().unwrap().len(), 17);
 
         let res_resp: Value = serde_json::from_str(
             &srv.handle_json_line(r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#)

@@ -646,3 +646,100 @@ fn perfect_parry_negates_damage_and_stuns_attacker_while_block_mitigates() {
         stdlib.player_hp
     );
 }
+
+#[test]
+fn cannon_defense_2d_shoots_birds_and_defeats_only_after_all_eggs_exit_screen() {
+    let mut scene = SceneDocument::new("PicapiedrasTest", SceneMode::D2);
+    let mut ctrl = EntityBlueprint::new("DefenseController");
+    ctrl.scripts.push(ScriptAttachment {
+        script_uri: "luro.arcade.cannon_defense_2d".into(),
+        params: BTreeMap::from([("vertical_cutoff_x".into(), "-5.0".into())]),
+    });
+    scene.entities.push(ctrl);
+
+    let mut cannon = EntityBlueprint::new("CannonBarrel");
+    cannon.transform = Transform3D::from_xyz(-5.0, -2.5, 0.45);
+    scene.entities.push(cannon);
+
+    // Place 2 eggs for fast deterministic loss-condition verification
+    for i in 0..2 {
+        let mut egg = EntityBlueprint::new(format!("DinoEgg_{}", i + 1));
+        egg.tag = Some("Egg".into());
+        egg.transform = Transform3D::from_xyz(-7.0 - i as f32 * 0.8, -2.5, 0.35);
+        scene.entities.push(egg);
+    }
+
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    let mut input = InputState::new(InputMap::default_action_map());
+
+    // Initialize controller
+    stdlib.tick(&mut world, &input, 0.05);
+    assert_eq!(stdlib.egg_defense.eggs_total, 2);
+    assert_eq!(stdlib.egg_defense.eggs_remaining(), 2);
+
+    // 1. Place a bird directly in the cannon firing line and fire a bomb -> bird destroyed +100 pts!
+    let mut bird = EntityBlueprint::new("TestBird");
+    bird.tag = Some("Enemy".into());
+    bird.transform = Transform3D::from_xyz(-2.2, -0.3, 0.6);
+    let bird_id = bird.uuid;
+    world.spawn_blueprint(&bird);
+    stdlib.egg_defense.birds.push(crate::egg_defense::EggDefenseBird {
+        uuid: bird_id,
+        speed: 1.0,
+        base_y: -0.3,
+        phase_offset: 0.0,
+        state: BirdStealPhase::FlyingApproach,
+    });
+    stdlib.egg_defense.cannon_angle_deg = 38.0;
+
+    input.begin_frame();
+    input.set_source(InputSource::Key("Space".into()), true);
+    stdlib.tick(&mut world, &input, 0.04);
+    input.begin_frame();
+    input.set_source(InputSource::Key("Space".into()), false);
+    for _ in 0..10 {
+        stdlib.tick(&mut world, &input, 0.04);
+        if stdlib.score >= 100 {
+            break;
+        }
+    }
+    assert!(stdlib.score >= 100, "Bomb hitting bird should award +100 pts, got {}", stdlib.score);
+    assert!(world.entity_by_uuid(bird_id).is_none());
+
+    // 2. Let 2 birds cross vertical_cutoff_x -> swoop down, steal both eggs, and verify Defeated triggers ONLY AFTER they exit left!
+    for idx in 0..2 {
+        let mut thief = EntityBlueprint::new(format!("ThiefBird_{idx}"));
+        thief.tag = Some("Enemy".into());
+        thief.transform = Transform3D::from_xyz(-5.2, 2.0, 0.6);
+        let tid = thief.uuid;
+        world.spawn_blueprint(&thief);
+        stdlib.egg_defense.birds.push(crate::egg_defense::EggDefenseBird {
+            uuid: tid,
+            speed: 4.5,
+            base_y: 2.0,
+            phase_offset: 0.0,
+            state: BirdStealPhase::FlyingApproach,
+        });
+    }
+
+    let mut saw_zero_eggs_while_still_playing = false;
+    for _ in 0..140 {
+        stdlib.tick(&mut world, &input, 0.05);
+        if stdlib.egg_defense.eggs_remaining() == 0 && stdlib.game_status == GamePlayStatus::Playing {
+            saw_zero_eggs_while_still_playing = true;
+        }
+        if stdlib.game_status == GamePlayStatus::Defeated {
+            break;
+        }
+    }
+    assert!(
+        saw_zero_eggs_while_still_playing,
+        "Game must stay Playing while the last egg-carrying bird is still flying off-screen"
+    );
+    assert_eq!(
+        stdlib.game_status,
+        GamePlayStatus::Defeated,
+        "Game must transition to Defeated once all eggs are stolen and birds exit screen"
+    );
+}

@@ -255,5 +255,48 @@ pub fn builtin_capabilities() -> Vec<StdlibCapability> {
             ],
             parameters: BTreeMap::new(),
         },
+        StdlibCapability {
+            id: "luro.arcade.cannon_defense_2d".into(),
+            version: "1.0.0".into(),
+            mode: CapabilityMode::D2,
+            summary: "Arcade 2D de defensa de huevos con cañón balístico rotatorio (arco 8°-85°), oleadas infinitas de pájaros voladores, robo de huevos en picada al cruzar la vertical y puntuación infinita.".into(),
+            capabilities: vec!["cannon_2d".into(), "ballistic_bombs".into(), "egg_defense".into(), "infinite_waves".into()],
+            tags: vec![
+                "2d".into(),
+                "arcade".into(),
+                "cannon".into(),
+                "cañon".into(),
+                "bombas".into(),
+                "huevos".into(),
+                "pajaros".into(),
+                "picapiedras".into(),
+            ],
+            parameters: BTreeMap::from([
+                (
+                    "sprite_dir".into(),
+                    ParameterSpec {
+                        param_type: "string".into(),
+                        default_value: "assets/sprites".into(),
+                        description: "Directory containing 2D PNG sprites (bomb.png, bird_sheet.png, dino_egg.png)".into(),
+                    },
+                ),
+                (
+                    "bomb_speed".into(),
+                    ParameterSpec {
+                        param_type: "f32".into(),
+                        default_value: "17.5".into(),
+                        description: "Initial launch velocity of cannon bombs".into(),
+                    },
+                ),
+                (
+                    "bomb_gravity".into(),
+                    ParameterSpec {
+                        param_type: "f32".into(),
+                        default_value: "11.5".into(),
+                        description: "Gravity pulling bombs along a parabolic arc".into(),
+                    },
+                ),
+            ]),
+        },
     ]
 }

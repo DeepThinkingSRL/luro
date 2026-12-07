@@ -50,7 +50,7 @@ Copia esto en la configuración MCP de **Antigravity**, **Claude Desktop** (`cla
 
 ---
 
-## 4. Las 16 Herramientas MCP Disponibles
+## 4. Las 17 Herramientas MCP Disponibles
 
 | Tool | Qué hace |
 | :--- | :--- |
@@ -67,7 +67,8 @@ Copia esto en la configuración MCP de **Antigravity**, **Claude Desktop** (`cla
 | `luro_write_luau_script` | Valida un script Luau `--!strict` en sandbox, lo guarda y lo adjunta |
 | `luro_validate_wgsl` | Valida shaders WGSL personalizados o presets de `ShaderGraph` con `naga` |
 | `luro_search_vault_and_stdlib` | Busca mecánicas ya existentes en `Luro Vault` y `luro-stdlib` (0 código extra) |
-| `luro_render_screenshot` | Renderiza la escena en GPU (`wgpu` PBR) a PNG y devuelve la imagen al chat |
+| `luro_render_screenshot` | Renderiza la escena en GPU (`wgpu` PBR / 2D) a PNG y devuelve la imagen al chat |
+| `luro_generate_2d_sprite` | Sintetiza sprites 2D estilo caricatura en PNG transparente (`prehistoric_bg`, `flintstone_cart`, `stone_wheel`, `cannon_barrel`, `dino_egg`, `bomb`, `bird_sheet`, `cloud`) |
 | `luro_run_qa_and_smoke` | Ejecuta auditoría AI QA + simulación headless determinista de 60+ frames |
 | `luro_export_game` | Cocina `.lpak` v2 y exporta build listo para `steam-windows`, `steam-linux`, `steam-macos`, `android`, `ios` o `web` (itch.io) |
 
