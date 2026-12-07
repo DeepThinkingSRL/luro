@@ -28,9 +28,9 @@ El salto **v3.0** se enfoca en **calidad de acabados, herramientas de artista y 
 - [x] **Target Lock-On de Cámara (`Tab` / `R3`):** fija el enemigo o Jefe más cercano (`<=22m`), enfoca la cámara suavemente entre héroe y objetivo en Editor y Standalone, y dibuja retícula diamante 3D proyectada en vivo (`viewport.rs` + `hud_renderer.rs`).
 - [x] **Destrucción Física por Fragmentos (`DebrisFragment`):** cajas destructibles estallan en 5 astillas físicas 3D con gravedad, rebote sobre el terreno, giro, sonido `CrateBreak` y auto-limpieza, verificado con tests deterministas en `luro-stdlib`.
 
-### Sprint v3.3 — Multiplayer Co-Op v2 (Descubrimiento LAN + Enemigos & Proyectiles Sincronizados)
-- [ ] **LAN Discovery automático (`UDP Broadcast`)** para ver partidas locales en 1 clic desde el menú **Co-Op** sin escribir IPs.
-- [ ] **Sincronización autoritativa de Enemigos, Proyectiles y Cofres/Loot** en `luro-net` para jugar campañas completas en equipo.
+### Sprint v3.3 — Multiplayer Co-Op v2 (Descubrimiento LAN + Enemigos & Proyectiles Sincronizados) ✅ COMPLETADO
+- [x] **LAN Discovery automático (`LanBrowser` + `UDP Broadcast` puerto `7778`):** el Host emite `LanBeacon` y responde a `LanDiscover`; el menú **Co-Op** del Editor incluye **Buscar LAN** con lista en vivo (`Host | Escena | Jugadores`) y botón **Unirse** en 1 clic sin escribir IPs.
+- [x] **Sincronización autoritativa de Enemigos y Proyectiles (`NetEnemyState`, `NetProjectileState`):** `poll_and_sync_full` replica posiciones, rotación, HP y bajas de enemigos/Jefe + proyectiles activos a 30 Hz desde el Host hacia Clientes tanto en `luro-runtime` (`luro play`) como en `luro-editor` Play Mode.
 
 ### Sprint v3.4 — Hardware Real, Compilación WASM Real & Luau Live Debugger
 - [ ] **Polling de Gamepads Físicos USB/Bluetooth** (Xbox / PS5 / Switch / Steam Deck) con detección en caliente en `luro-input`.

@@ -16,6 +16,7 @@ use thiserror::Error;
 const PROTOCOL_VERSION: u16 = 1;
 const SNAPSHOT_INTERVAL_SECS: f32 = 1.0 / 30.0;
 const PEER_TIMEOUT_SECS: u64 = 10;
+pub const LAN_DISCOVERY_PORT: u16 = 7778;
 
 #[derive(Debug, Error)]
 pub enum NetError {
@@ -84,6 +85,32 @@ pub fn coop_color_for_peer(peer_id: u32) -> [f32; 3] {
     }
 }
 
+/// Replicated Enemy / Boss state synchronized authoritatively from Host to Clients at 30 Hz.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetEnemyState {
+    pub name: String,
+    pub position: [f32; 3],
+    pub yaw: f32,
+    pub hp: f32,
+    pub alive: bool,
+}
+
+/// Replicated active projectile snapshot synchronized from Host to Clients.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetProjectileState {
+    pub position: [f32; 3],
+    pub velocity: [f32; 3],
+}
+
+/// Discovered local-network Co-Op session returned by `LanBrowser`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LanDiscoveredHost {
+    pub host_name: String,
+    pub scene_name: String,
+    pub connect_addr: String,
+    pub player_count: u32,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct WireEnvelope {
     v: u16,
@@ -106,11 +133,22 @@ pub enum NetPacket {
         shared_score: u32,
         enemies_defeated: u32,
         boss_hp: Option<f32>,
+        #[serde(default)]
+        enemies: Vec<NetEnemyState>,
+        #[serde(default)]
+        projectiles: Vec<NetProjectileState>,
     },
     CoopDamageEvent {
         peer_id: u32,
         world_pos: [f32; 3],
         damage: f32,
+    },
+    LanDiscover,
+    LanBeacon {
+        host_name: String,
+        scene_name: String,
+        game_port: u16,
+        player_count: u32,
     },
     Leave {
         peer_id: u32,
@@ -128,6 +166,10 @@ pub struct NetSyncEvents {
     pub authoritative_enemies_defeated: Option<u32>,
     /// Authoritative boss HP received from Host (on Client).
     pub authoritative_boss_hp: Option<f32>,
+    /// Authoritative enemy transforms & HP received from Host (on Client).
+    pub authoritative_enemies: Option<Vec<NetEnemyState>>,
+    /// Authoritative active projectiles received from Host (on Client).
+    pub authoritative_projectiles: Option<Vec<NetProjectileState>>,
     /// Human-readable connection notifications (peer joined/left/connected).
     pub notifications: Vec<String>,
 }
@@ -143,6 +185,7 @@ struct RemotePeerTrack {
 pub struct NetSession {
     role: NetworkRole,
     socket: UdpSocket,
+    discovery_socket: Option<UdpSocket>,
     local_peer_id: u32,
     local_name: String,
     scene_name: String,
@@ -151,6 +194,7 @@ pub struct NetSession {
     next_peer_id: u32,
     tick: u64,
     send_accum: f32,
+    beacon_accum: f32,
     join_retry_accum: f32,
     peers: HashMap<u32, RemotePeerTrack>,
     addr_to_peer: HashMap<SocketAddr, u32>,
@@ -165,9 +209,24 @@ impl NetSession {
     ) -> Result<Self, NetError> {
         let socket = UdpSocket::bind(bind_addr)?;
         socket.set_nonblocking(true)?;
+        let _ = socket.set_broadcast(true);
+        let is_loopback = socket.local_addr().map(|a| a.ip().is_loopback()).unwrap_or(false);
+        // Optional LAN Discovery listener on UDP 7778 (only for non-loopback LAN hosts)
+        let discovery_socket = if is_loopback {
+            None
+        } else {
+            UdpSocket::bind(("0.0.0.0", LAN_DISCOVERY_PORT))
+                .ok()
+                .and_then(|s| {
+                    s.set_nonblocking(true).ok()?;
+                    let _ = s.set_broadcast(true);
+                    Some(s)
+                })
+        };
         Ok(Self {
             role: NetworkRole::Host,
             socket,
+            discovery_socket,
             local_peer_id: 0,
             local_name: host_name.into(),
             scene_name: scene_name.into(),
@@ -176,6 +235,7 @@ impl NetSession {
             next_peer_id: 1,
             tick: 0,
             send_accum: 0.0,
+            beacon_accum: 0.0,
             join_retry_accum: 0.0,
             peers: HashMap::new(),
             addr_to_peer: HashMap::new(),
@@ -199,6 +259,7 @@ impl NetSession {
         let session = Self {
             role: NetworkRole::Client,
             socket,
+            discovery_socket: None,
             local_peer_id: 0,
             local_name: name.clone(),
             scene_name: String::new(),
@@ -207,6 +268,7 @@ impl NetSession {
             next_peer_id: 1,
             tick: 0,
             send_accum: 0.0,
+            beacon_accum: 0.0,
             join_retry_accum: 0.0,
             peers: HashMap::new(),
             addr_to_peer: HashMap::new(),
@@ -301,10 +363,33 @@ impl NetSession {
     pub fn poll_and_sync(
         &mut self,
         dt: f32,
+        local_state: NetPlayerState,
+        shared_score: u32,
+        enemies_defeated: u32,
+        boss_hp: Option<f32>,
+    ) -> NetSyncEvents {
+        self.poll_and_sync_full(
+            dt,
+            local_state,
+            shared_score,
+            enemies_defeated,
+            boss_hp,
+            &[],
+            &[],
+        )
+    }
+
+    /// Full 30 Hz authoritative Co-Op sync including replicated enemies, projectiles, and LAN Discovery beacons.
+    #[allow(clippy::too_many_arguments)]
+    pub fn poll_and_sync_full(
+        &mut self,
+        dt: f32,
         mut local_state: NetPlayerState,
         shared_score: u32,
         enemies_defeated: u32,
         boss_hp: Option<f32>,
+        host_enemies: &[NetEnemyState],
+        host_projectiles: &[NetProjectileState],
     ) -> NetSyncEvents {
         let mut events = NetSyncEvents::default();
         local_state.peer_id = self.local_peer_id;
@@ -313,8 +398,8 @@ impl NetSession {
         }
         local_state.color = coop_color_for_peer(self.local_peer_id);
 
-        // 1. Drain all pending UDP datagrams without blocking
-        let mut buf = [0u8; 4096];
+        // 1. Drain all pending UDP datagrams on main game socket + LAN discovery socket
+        let mut buf = [0u8; 8192];
         for _ in 0..64 {
             match self.socket.recv_from(&mut buf) {
                 Ok((len, src)) => {
@@ -326,6 +411,27 @@ impl NetSession {
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
                 Err(_) => break,
+            }
+        }
+        if self.role == NetworkRole::Host {
+            let mut discover_requesters = Vec::new();
+            if let Some(dsock) = &self.discovery_socket {
+                for _ in 0..16 {
+                    match dsock.recv_from(&mut buf) {
+                        Ok((len, src)) => {
+                            if let Ok(env) = serde_json::from_slice::<WireEnvelope>(&buf[..len]) {
+                                if env.v == PROTOCOL_VERSION && matches!(env.packet, NetPacket::LanDiscover) {
+                                    discover_requesters.push(src);
+                                }
+                            }
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                        Err(_) => break,
+                    }
+                }
+            }
+            for src in discover_requesters {
+                self.send_lan_beacon(src, true);
             }
         }
 
@@ -373,6 +479,13 @@ impl NetSession {
         self.send_accum += dt;
         match self.role {
             NetworkRole::Host => {
+                self.beacon_accum += dt;
+                if self.beacon_accum >= 1.2 {
+                    self.beacon_accum = 0.0;
+                    if let Ok(bcast) = format!("255.255.255.255:{LAN_DISCOVERY_PORT}").parse() {
+                        self.send_lan_beacon(bcast, true);
+                    }
+                }
                 if self.send_accum >= SNAPSHOT_INTERVAL_SECS {
                     self.send_accum = 0.0;
                     self.tick = self.tick.wrapping_add(1);
@@ -387,6 +500,8 @@ impl NetSession {
                         shared_score,
                         enemies_defeated,
                         boss_hp,
+                        enemies: host_enemies.iter().take(24).cloned().collect(),
+                        projectiles: host_projectiles.iter().take(24).cloned().collect(),
                     };
                     let addrs: Vec<SocketAddr> =
                         self.peers.values().filter_map(|t| t.addr).collect();
@@ -480,6 +595,9 @@ impl NetSession {
                         .push((world_pos, damage.clamp(1.0, 250.0)));
                 }
             }
+            (NetworkRole::Host, NetPacket::LanDiscover) => {
+                self.send_lan_beacon(src, false);
+            }
             (NetworkRole::Host, NetPacket::Leave { peer_id }) => {
                 if let Some(removed) = self.peers.remove(&peer_id) {
                     if let Some(addr) = removed.addr {
@@ -514,12 +632,16 @@ impl NetSession {
                     shared_score,
                     enemies_defeated,
                     boss_hp,
+                    enemies,
+                    projectiles,
                     ..
                 },
             ) => {
                 events.authoritative_score = Some(shared_score);
                 events.authoritative_enemies_defeated = Some(enemies_defeated);
                 events.authoritative_boss_hp = boss_hp;
+                events.authoritative_enemies = Some(enemies);
+                events.authoritative_projectiles = Some(projectiles);
 
                 let mut seen_ids = Vec::with_capacity(players.len());
                 for p in players {
@@ -555,6 +677,29 @@ impl NetSession {
         }
     }
 
+    fn send_lan_beacon(&self, target: SocketAddr, use_discovery_sock: bool) {
+        let game_port = self.socket.local_addr().map(|a| a.port()).unwrap_or(7777);
+        let pkt = NetPacket::LanBeacon {
+            host_name: self.local_name.clone(),
+            scene_name: self.scene_name.clone(),
+            game_port,
+            player_count: (self.peers.len() + 1) as u32,
+        };
+        let env = WireEnvelope {
+            v: PROTOCOL_VERSION,
+            packet: pkt,
+        };
+        if let Ok(bytes) = serde_json::to_vec(&env) {
+            if use_discovery_sock {
+                if let Some(dsock) = &self.discovery_socket {
+                    let _ = dsock.send_to(&bytes, target);
+                    return;
+                }
+            }
+            let _ = self.socket.send_to(&bytes, target);
+        }
+    }
+
     fn send_packet(&self, target: SocketAddr, packet: &NetPacket) {
         let env = WireEnvelope {
             v: PROTOCOL_VERSION,
@@ -563,6 +708,124 @@ impl NetSession {
         if let Ok(bytes) = serde_json::to_vec(&env) {
             let _ = self.socket.send_to(&bytes, target);
         }
+    }
+}
+
+/// Non-blocking UDP LAN Server Browser that discovers active Luro Co-Op hosts on the local network.
+pub struct LanBrowser {
+    socket: UdpSocket,
+    loopback_socket: Option<UdpSocket>,
+    discovered: HashMap<String, (LanDiscoveredHost, Instant)>,
+}
+
+impl LanBrowser {
+    pub fn new() -> Result<Self, NetError> {
+        let socket = UdpSocket::bind("0.0.0.0:0")
+            .or_else(|_| UdpSocket::bind("127.0.0.1:0"))?;
+        socket.set_nonblocking(true)?;
+        let _ = socket.set_broadcast(true);
+        let loopback_socket = UdpSocket::bind("127.0.0.1:0").ok().and_then(|s| {
+            s.set_nonblocking(true).ok()?;
+            Some(s)
+        });
+        Ok(Self {
+            socket,
+            loopback_socket,
+            discovered: HashMap::new(),
+        })
+    }
+
+    /// Broadcasts a `LanDiscover` probe to LAN (`255.255.255.255:7778`) and local default ports (`7777`, `7778`).
+    pub fn scan_now(&self) {
+        let env = WireEnvelope {
+            v: PROTOCOL_VERSION,
+            packet: NetPacket::LanDiscover,
+        };
+        if let Ok(bytes) = serde_json::to_vec(&env) {
+            if let Ok(addr) = format!("255.255.255.255:{LAN_DISCOVERY_PORT}").parse::<SocketAddr>() {
+                let _ = self.socket.send_to(&bytes, addr);
+            }
+            let local_sock = self.loopback_socket.as_ref().unwrap_or(&self.socket);
+            for addr_str in [
+                format!("127.0.0.1:{LAN_DISCOVERY_PORT}"),
+                "127.0.0.1:7777".to_string(),
+            ] {
+                if let Ok(addr) = addr_str.parse::<SocketAddr>() {
+                    let _ = local_sock.send_to(&bytes, addr);
+                }
+            }
+        }
+    }
+
+    /// Sends a direct `LanDiscover` probe to a specific address (useful for custom ports or tests).
+    pub fn probe_addr(&self, addr: SocketAddr) -> Result<(), NetError> {
+        let env = WireEnvelope {
+            v: PROTOCOL_VERSION,
+            packet: NetPacket::LanDiscover,
+        };
+        let bytes = serde_json::to_vec(&env)?;
+        let sock = if addr.ip().is_loopback() {
+            self.loopback_socket.as_ref().unwrap_or(&self.socket)
+        } else {
+            &self.socket
+        };
+        sock.send_to(&bytes, addr)?;
+        Ok(())
+    }
+
+    /// Polls incoming `LanBeacon` replies and returns active hosts seen in the last 6 seconds.
+    pub fn poll(&mut self) -> Vec<LanDiscoveredHost> {
+        let mut buf = [0u8; 2048];
+        let now = Instant::now();
+        let mut incoming = Vec::new();
+        for sock in std::iter::once(&self.socket).chain(self.loopback_socket.iter()) {
+            for _ in 0..32 {
+                match sock.recv_from(&mut buf) {
+                    Ok((len, src)) => {
+                        if let Ok(env) = serde_json::from_slice::<WireEnvelope>(&buf[..len]) {
+                            if env.v == PROTOCOL_VERSION {
+                                if let NetPacket::LanBeacon {
+                                    host_name,
+                                    scene_name,
+                                    game_port,
+                                    player_count,
+                                } = env.packet
+                                {
+                                    incoming.push((src.ip(), host_name, scene_name, game_port, player_count));
+                                }
+                            }
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => break,
+                    Err(_) => break,
+                }
+            }
+        }
+        for (ip, host_name, scene_name, game_port, player_count) in incoming {
+            let connect_addr = format!("{ip}:{game_port}");
+            self.discovered.insert(
+                connect_addr.clone(),
+                (
+                    LanDiscoveredHost {
+                        host_name,
+                        scene_name,
+                        connect_addr,
+                        player_count,
+                    },
+                    now,
+                ),
+            );
+        }
+        let max_age = Duration::from_secs(6);
+        self.discovered
+            .retain(|_, (_, seen)| now.duration_since(*seen) <= max_age);
+        let mut list: Vec<LanDiscoveredHost> = self
+            .discovered
+            .values()
+            .map(|(h, _)| h.clone())
+            .collect();
+        list.sort_by(|a, b| a.connect_addr.cmp(&b.connect_addr));
+        list
     }
 }
 
@@ -601,6 +864,8 @@ mod tests {
                 shared_score: 450,
                 enemies_defeated: 4,
                 boss_hp: Some(220.0),
+                enemies: vec![],
+                projectiles: vec![],
             },
         };
         let bytes = serde_json::to_vec(&env).expect("serialize wire envelope");
@@ -722,5 +987,127 @@ mod tests {
             (host_received_damage - 45.0).abs() < 1e-4,
             "host should receive 45.0 Co-Op damage from client 1"
         );
+    }
+
+    #[test]
+    fn lan_discovery_beacon_finds_host_and_replicates_enemies_and_projectiles() {
+        // 1. Always verify wire serialization & deserialization of LAN beacons + Enemies + Projectiles (works offline/sandboxed)
+        let host_enemies = vec![NetEnemyState {
+            name: "TitanBoss".into(),
+            position: [2.5, 1.0, -9.0],
+            yaw: 0.75,
+            hp: 145.0,
+            alive: true,
+        }];
+        let host_projectiles = vec![NetProjectileState {
+            position: [1.0, 1.2, -4.0],
+            velocity: [0.0, 0.0, -22.0],
+        }];
+        let beacon_env = WireEnvelope {
+            v: PROTOCOL_VERSION,
+            packet: NetPacket::LanBeacon {
+                host_name: "CitadelHost".into(),
+                scene_name: "BossCitadel".into(),
+                game_port: 7777,
+                player_count: 2,
+            },
+        };
+        let beacon_bytes = serde_json::to_vec(&beacon_env).expect("encode beacon");
+        let beacon_dec: WireEnvelope = serde_json::from_slice(&beacon_bytes).expect("decode beacon");
+        assert!(matches!(
+            beacon_dec.packet,
+            NetPacket::LanBeacon {
+                game_port: 7777,
+                player_count: 2,
+                ..
+            }
+        ));
+
+        let snap_env = WireEnvelope {
+            v: PROTOCOL_VERSION,
+            packet: NetPacket::WorldSnapshot {
+                tick: 99,
+                players: vec![],
+                shared_score: 120,
+                enemies_defeated: 1,
+                boss_hp: Some(145.0),
+                enemies: host_enemies.clone(),
+                projectiles: host_projectiles.clone(),
+            },
+        };
+        let snap_bytes = serde_json::to_vec(&snap_env).expect("encode world snapshot");
+        let snap_dec: WireEnvelope = serde_json::from_slice(&snap_bytes).expect("decode world snapshot");
+        if let NetPacket::WorldSnapshot { enemies, projectiles, .. } = snap_dec.packet {
+            assert_eq!(enemies, host_enemies);
+            assert_eq!(projectiles, host_projectiles);
+        } else {
+            panic!("expected WorldSnapshot");
+        }
+
+        // 2. Probe whether OS firewall / sandbox permits live local UDP loopback delivery.
+        if let (Ok(probe_rx), Ok(probe_tx)) = (
+            UdpSocket::bind("127.0.0.1:0"),
+            UdpSocket::bind("127.0.0.1:0"),
+        ) {
+            let _ = probe_rx.set_read_timeout(Some(Duration::from_millis(30)));
+            if let Ok(rx_addr) = probe_rx.local_addr() {
+                let mut pbuf = [0u8; 16];
+                if probe_tx.send_to(b"luro_probe", rx_addr).is_err()
+                    || probe_rx.recv_from(&mut pbuf).is_err()
+                {
+                    return;
+                }
+            }
+        }
+
+        let mut host = NetSession::host("127.0.0.1:0", "CitadelHost", "BossCitadel").expect("bind host");
+        let host_addr = host.local_addr().expect("host addr");
+
+        let mut browser = LanBrowser::new().expect("lan browser");
+        browser.probe_addr(host_addr).expect("probe send");
+
+        let mut found = Vec::new();
+        for _ in 0..10 {
+            let _ = host.poll_and_sync(0.04, NetPlayerState::default(), 0, 0, None);
+            found = browser.poll();
+            if !found.is_empty() {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(found.len(), 1, "LAN browser should discover active host");
+        assert_eq!(found[0].host_name, "CitadelHost");
+        assert_eq!(found[0].scene_name, "BossCitadel");
+        assert_eq!(found[0].connect_addr, host_addr.to_string());
+
+        let mut client = NetSession::join(&found[0].connect_addr, "LanJoiner").expect("join");
+        let mut saw_enemies = None;
+        let mut saw_projectiles = None;
+        for _ in 0..20 {
+            let _ = host.poll_and_sync_full(
+                0.04,
+                NetPlayerState::default(),
+                120,
+                1,
+                Some(145.0),
+                &host_enemies,
+                &host_projectiles,
+            );
+            let ev = client.poll_and_sync(0.04, NetPlayerState::default(), 0, 0, None);
+            if ev.authoritative_enemies.as_ref().is_some_and(|e| !e.is_empty()) {
+                saw_enemies = ev.authoritative_enemies;
+            }
+            if ev.authoritative_projectiles.as_ref().is_some_and(|p| !p.is_empty()) {
+                saw_projectiles = ev.authoritative_projectiles;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let enemies = saw_enemies.expect("client received replicated enemies");
+        assert_eq!(enemies[0].name, "TitanBoss");
+        assert!((enemies[0].hp - 145.0).abs() < 1e-3);
+        let projs = saw_projectiles.expect("client received replicated projectiles");
+        assert_eq!(projs.len(), 1);
+        assert!((projs[0].position[2] - (-4.0)).abs() < 1e-3);
     }
 }

@@ -13,7 +13,10 @@ pub use cooker::{
     cook_and_export, inspect_lpak_index, CookReport, ExportTarget, StreamingChunkEntry,
     StreamingLpakIndex,
 };
-pub use luro_net::{coop_color_for_peer, NetLaunchMode, NetPlayerState, NetSession, NetworkRole};
+pub use luro_net::{
+    coop_color_for_peer, LanBrowser, LanDiscoveredHost, NetEnemyState, NetLaunchMode,
+    NetPlayerState, NetProjectileState, NetSession, NetworkRole,
+};
 pub use mods::{load_workshop_mods, ModLoadReport};
 pub use steam::{SteamPlatform, SteamProfileState};
 
@@ -96,6 +99,7 @@ pub struct LuroRuntime {
     pub cinematic_time: Option<f32>,
     pub cinematic_subtitle: Option<String>,
     remote_avatars: HashMap<u32, Uuid>,
+    remote_projectiles: Vec<Uuid>,
 }
 
 impl LuroRuntime {
@@ -151,6 +155,7 @@ impl LuroRuntime {
             cinematic_time,
             cinematic_subtitle: None,
             remote_avatars: HashMap::new(),
+            remote_projectiles: Vec::new(),
         }
     }
 
@@ -173,6 +178,9 @@ impl LuroRuntime {
             session.disconnect();
         }
         for (_, uuid) in self.remote_avatars.drain() {
+            let _ = self.world.despawn_by_uuid(uuid);
+        }
+        for uuid in self.remote_projectiles.drain(..) {
             let _ = self.world.despawn_by_uuid(uuid);
         }
     }
@@ -219,13 +227,52 @@ impl LuroRuntime {
             color: coop_color_for_peer(net.local_peer_id()),
         };
 
+        let host_enemies: Vec<NetEnemyState> = if net.role() == NetworkRole::Host {
+            self.world
+                .ecs
+                .query::<(&StableId, &Tag, &Transform3D, Option<&luro_core::Name>)>()
+                .iter()
+                .filter(|(_, (_, tag, _, _))| tag.0 == "Enemy")
+                .map(|(_, (sid, _, t, name_opt))| {
+                    let (yaw, _, _) = t.rotation.to_euler(glam::EulerRot::YXZ);
+                    NetEnemyState {
+                        name: name_opt.map(|n| n.0.clone()).unwrap_or_else(|| "Enemy".into()),
+                        position: t.position.to_array(),
+                        yaw,
+                        hp: *self.stdlib.enemy_hp.get(&sid.0).unwrap_or(&60.0),
+                        alive: true,
+                    }
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let host_projectiles: Vec<NetProjectileState> = if net.role() == NetworkRole::Host {
+            self.stdlib
+                .projectiles
+                .iter()
+                .filter_map(|p| {
+                    let ent = self.world.entity_by_uuid(p.entity_uuid)?;
+                    let pos = self.world.ecs.get::<&Transform3D>(ent).ok()?.position;
+                    Some(NetProjectileState {
+                        position: pos.to_array(),
+                        velocity: p.velocity.to_array(),
+                    })
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+
         let boss_hp = self.stdlib.active_boss_hud.as_ref().map(|(_, hp, _, _)| *hp);
-        let sync = net.poll_and_sync(
+        let sync = net.poll_and_sync_full(
             dt_f,
             local_state,
             self.stdlib.score,
             self.stdlib.enemies_defeated,
             boss_hp,
+            &host_enemies,
+            &host_projectiles,
         );
 
         // Authoritative Co-Op combat sync on Host
@@ -254,13 +301,69 @@ impl LuroRuntime {
             }
         }
 
-        // Mirror authoritative score/boss HP on Client
+        // Mirror authoritative score, boss HP, enemies & projectiles on Client
         if net.role() == NetworkRole::Client {
             if let Some(sc) = sync.authoritative_score {
                 self.stdlib.score = sc;
             }
             if let Some(ko) = sync.authoritative_enemies_defeated {
                 self.stdlib.enemies_defeated = ko;
+            }
+            if let Some(auth_enemies) = sync.authoritative_enemies {
+                let mut alive_names = HashSet::new();
+                for ae in &auth_enemies {
+                    if ae.alive {
+                        alive_names.insert(ae.name.clone());
+                    }
+                }
+                let mut to_despawn = Vec::new();
+                for (_e, (sid, tag, name)) in
+                    self.world.ecs.query::<(&StableId, &Tag, &luro_core::Name)>().iter()
+                {
+                    if tag.0 == "Enemy" && !alive_names.contains(&name.0) {
+                        to_despawn.push(sid.0);
+                    }
+                }
+                for id in to_despawn {
+                    let _ = self.world.despawn_by_uuid(id);
+                    self.stdlib.enemy_hp.remove(&id);
+                }
+                for ae in &auth_enemies {
+                    for (_e, (sid, tag, name, t)) in self
+                        .world
+                        .ecs
+                        .query_mut::<(&StableId, &Tag, &luro_core::Name, &mut Transform3D)>()
+                    {
+                        if tag.0 == "Enemy" && name.0 == ae.name {
+                            let target_p = Vec3::from_array(ae.position);
+                            t.position = t.position.lerp(target_p, 0.35);
+                            t.rotation = Quat::from_rotation_y(ae.yaw);
+                            self.stdlib.enemy_hp.insert(sid.0, ae.hp);
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(auth_projs) = sync.authoritative_projectiles {
+                for old in self.remote_projectiles.drain(..) {
+                    let _ = self.world.despawn_by_uuid(old);
+                }
+                for (pi, p) in auth_projs.iter().enumerate() {
+                    let mut bolt = EntityBlueprint::new(format!("CoOpBolt_{pi}"));
+                    bolt.transform = Transform3D::from_xyz(p.position[0], p.position[1], p.position[2]);
+                    bolt.transform.scale = Vec3::splat(0.24);
+                    bolt.mesh = Some(MeshComponent {
+                        mesh_uri: "builtin://sphere".into(),
+                        material_uri: None,
+                        base_color: [0.20, 0.96, 1.0, 1.0],
+                        metallic: 0.9,
+                        roughness: 0.1,
+                        cast_shadows: false,
+                    });
+                    let bid = bolt.uuid;
+                    self.world.spawn_blueprint(&bolt);
+                    self.remote_projectiles.push(bid);
+                }
             }
         }
 

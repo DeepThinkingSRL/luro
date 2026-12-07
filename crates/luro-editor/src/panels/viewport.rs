@@ -819,6 +819,9 @@ impl LuroEditorApp {
                         .unwrap_or_else(|| "Co-Op".into());
                     ui.menu_button(egui::RichText::new(coop_label).size(10.5), |ui| {
                         ui.label(egui::RichText::new("MULTIPLAYER CO-OP (UDP / LAN)").size(10.5).color(egui::Color32::from_rgb(56, 189, 248)));
+                        if let Some(browser) = &mut self.lan_browser {
+                            self.lan_hosts = browser.poll();
+                        }
                         if let Some(net) = &self.net_session {
                             ui.label(egui::RichText::new(format!("Activo: {}", net.status_summary())).color(egui::Color32::from_rgb(74, 222, 128)));
                             if ui.button("Desconectar Co-Op").clicked() {
@@ -828,23 +831,60 @@ impl LuroEditorApp {
                                 for (_, uid) in self.coop_avatars.drain() {
                                     let _ = self.world.despawn_by_uuid(uid);
                                 }
+                                for uid in self.coop_projectiles.drain(..) {
+                                    let _ = self.world.despawn_by_uuid(uid);
+                                }
                                 self.toast("Sesión Co-Op cerrada");
                                 ui.close_menu();
                             }
                         } else {
-                            if ui.button("Host Co-Op (puerto 7777)").clicked() {
+                            if ui.button("Host Co-Op (puerto 7777 + LAN Beacon)").clicked() {
                                 match NetSession::host("0.0.0.0:7777", "EditorHost", &self.world.scene_name) {
                                     Ok(s) => {
                                         let st = s.status_summary();
                                         self.net_session = Some(s);
-                                        self.toast(format!("Co-Op iniciado: {st} (entra en Play o usa `luro play --join 127.0.0.1:7777`)"));
+                                        self.toast(format!("Co-Op iniciado: {st} (visible automáticamente en LAN)"));
                                     }
                                     Err(e) => self.toast(format!("Error iniciando Host Co-Op: {e}")),
                                 }
                                 ui.close_menu();
                             }
                             ui.separator();
-                            ui.label("Unirse a partida (IP:Puerto):");
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("PARTIDAS LAN").size(10.0).color(egui::Color32::from_rgb(148, 163, 184)));
+                                if ui.small_button("Buscar LAN").clicked() {
+                                    if let Some(browser) = &self.lan_browser {
+                                        browser.scan_now();
+                                    }
+                                }
+                            });
+                            if self.lan_hosts.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("Sin partidas LAN detectadas (pulsa Buscar LAN)")
+                                        .size(10.0)
+                                        .color(egui::Color32::from_rgb(120, 134, 156)),
+                                );
+                            } else {
+                                let hosts = self.lan_hosts.clone();
+                                for h in hosts {
+                                    ui.horizontal(|ui| {
+                                        ui.label(format!("{} | {} ({} jug.)", h.host_name, h.scene_name, h.player_count));
+                                        if ui.small_button("Unirse").clicked() {
+                                            match NetSession::join(&h.connect_addr, "EditorAlly") {
+                                                Ok(s) => {
+                                                    self.coop_join_addr = h.connect_addr.clone();
+                                                    self.net_session = Some(s);
+                                                    self.toast(format!("Conectando a {} ({})...", h.host_name, h.connect_addr));
+                                                }
+                                                Err(e) => self.toast(format!("Error conectando LAN: {e}")),
+                                            }
+                                            ui.close_menu();
+                                        }
+                                    });
+                                }
+                            }
+                            ui.separator();
+                            ui.label("Conexión directa (IP:Puerto):");
                             ui.add(egui::TextEdit::singleline(&mut self.coop_join_addr).desired_width(170.0));
                             if ui.button("Conectar como Cliente").clicked() {
                                 let addr = self.coop_join_addr.trim().to_string();
