@@ -93,6 +93,22 @@ impl InputMap {
                 InputSource::TouchVirtualButton("Dodge".into()),
             ],
         );
+        actions.insert(
+            "block".to_string(),
+            vec![
+                InputSource::Key("V".into()),
+                InputSource::MouseButton("Right".into()),
+                InputSource::GamepadButton("LeftShoulder".into()),
+                InputSource::TouchVirtualButton("Block".into()),
+            ],
+        );
+        actions.insert(
+            "lock_on".to_string(),
+            vec![
+                InputSource::Key("Tab".into()),
+                InputSource::GamepadButton("RightThumb".into()),
+            ],
+        );
         actions.insert("choice_1".to_string(), vec![InputSource::Key("1".into())]);
         actions.insert("choice_2".to_string(), vec![InputSource::Key("2".into())]);
         actions.insert("choice_3".to_string(), vec![InputSource::Key("3".into())]);
@@ -111,6 +127,8 @@ impl InputMap {
             ("interact", "Interactuar / Hablar / Portal"),
             ("use_potion", "Usar Poción de Vida"),
             ("dodge", "Esquivar / Dash (i-frames)"),
+            ("block", "Escudo / Parry Perfecto"),
+            ("lock_on", "Fijar Objetivo (Lock-On)"),
         ]
     }
 

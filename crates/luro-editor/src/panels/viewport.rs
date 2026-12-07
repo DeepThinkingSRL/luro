@@ -1235,6 +1235,67 @@ impl LuroEditorApp {
                     );
                 }
 
+                // Target Lock-On 3D Diamond Reticle (`Tab`)
+                if let Some((lock_pos, lock_name)) = self.stdlib.locked_target_world_pos(&self.world) {
+                    if let Some((nx, ny)) = self.camera.world_to_screen_norm(lock_pos + Vec3::Y * 1.1, self.world.mode) {
+                        if (0.0..=1.0).contains(&nx) && (0.0..=1.0).contains(&ny) {
+                            let cx = rect.min.x + nx * rect.width();
+                            let cy = rect.min.y + ny * rect.height();
+                            let pulse = 15.0 + (self.stdlib.elapsed * 6.0).sin() * 2.5;
+                            let gold = egui::Color32::from_rgb(250, 204, 21);
+                            let pts = vec![
+                                egui::pos2(cx, cy - pulse),
+                                egui::pos2(cx + pulse, cy),
+                                egui::pos2(cx, cy + pulse),
+                                egui::pos2(cx - pulse, cy),
+                                egui::pos2(cx, cy - pulse),
+                            ];
+                            ui.painter().add(egui::Shape::line(pts, egui::Stroke::new(2.2_f32, gold)));
+                            ui.painter().circle_filled(egui::pos2(cx, cy), 3.0, gold);
+                            ui.painter().text(
+                                egui::pos2(cx, cy - pulse - 10.0),
+                                egui::Align2::CENTER_CENTER,
+                                format!("LOCK: {lock_name}"),
+                                egui::FontId::proportional(11.0),
+                                gold,
+                            );
+                        }
+                    }
+                }
+
+                // Active Melee Combo x1..x3 & Shield Block Combat Pill
+                if self.stdlib.melee_combo_step >= 2 || self.stdlib.player_blocking {
+                    let pill_txt = if self.stdlib.player_blocking {
+                        if self.stdlib.parry_window_timer > 0.0 {
+                            "PARRY LISTO!".to_string()
+                        } else {
+                            "ESCUDO ACTIVO (-70% DMG)".to_string()
+                        }
+                    } else if self.stdlib.melee_combo_step >= 3 {
+                        "COMBO x3 · FINISHER (1.75x)".to_string()
+                    } else {
+                        "COMBO x2 (1.25x)".to_string()
+                    };
+                    let pill_col = if self.stdlib.player_blocking {
+                        egui::Color32::from_rgb(56, 189, 248)
+                    } else {
+                        egui::Color32::from_rgb(250, 204, 21)
+                    };
+                    let pill_rect = egui::Rect::from_center_size(
+                        egui::pos2(rect.center().x, rect.max.y - 68.0),
+                        egui::vec2(230.0, 24.0),
+                    );
+                    ui.painter().rect_filled(pill_rect, 6.0, egui::Color32::from_rgba_unmultiplied(12, 18, 30, 215));
+                    ui.painter().rect_stroke(pill_rect, 6.0, egui::Stroke::new(1.5_f32, pill_col));
+                    ui.painter().text(
+                        pill_rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        pill_txt,
+                        egui::FontId::proportional(12.0),
+                        pill_col,
+                    );
+                }
+
                 // Floating 3D-Projected Damage / Score / Heal Popups ("Game Feel Juice")
                 for pop in &self.stdlib.floating_popups {
                     if let Some((nx, ny)) = self.camera.world_to_screen_norm(pop.world_pos, self.world.mode) {

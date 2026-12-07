@@ -124,6 +124,16 @@ pub struct ActiveProjectile {
     pub damage: f32,
 }
 
+#[derive(Debug, Clone)]
+pub struct DebrisFragment {
+    pub entity_uuid: Uuid,
+    pub velocity: Vec3,
+    pub angular_vel: Vec3,
+    pub lifetime: f32,
+    pub max_lifetime: f32,
+    pub base_scale: Vec3,
+}
+
 /// Live runtime gameplay state for deterministic `luro-stdlib` controllers & systems.
 #[derive(Debug)]
 pub struct StdlibRuntimeState {
@@ -137,6 +147,13 @@ pub struct StdlibRuntimeState {
     pub player_melee_damage: f32,
     pub player_invuln_timer: f32,
     pub player_attack_cooldown: f32,
+    pub melee_combo_step: u8,
+    pub melee_combo_window: f32,
+    pub player_blocking: bool,
+    pub parry_window_timer: f32,
+    pub locked_target_uuid: Option<Uuid>,
+    pub enemy_stun_timers: HashMap<Uuid, f32>,
+    pub debris_fragments: Vec<DebrisFragment>,
     pub player_dodge_cooldown: f32,
     pub player_dodge_timer: f32,
     pub player_dodge_dir: Vec3,
@@ -184,6 +201,13 @@ impl Default for StdlibRuntimeState {
             player_melee_damage: 35.0,
             player_invuln_timer: 0.0,
             player_attack_cooldown: 0.0,
+            melee_combo_step: 0,
+            melee_combo_window: 0.0,
+            player_blocking: false,
+            parry_window_timer: 0.0,
+            locked_target_uuid: None,
+            enemy_stun_timers: HashMap::new(),
+            debris_fragments: Vec::new(),
             player_dodge_cooldown: 0.0,
             player_dodge_timer: 0.0,
             player_dodge_dir: Vec3::NEG_Z,
@@ -231,6 +255,13 @@ impl StdlibRuntimeState {
         self.player_melee_damage = 35.0;
         self.player_invuln_timer = 0.0;
         self.player_attack_cooldown = 0.0;
+        self.melee_combo_step = 0;
+        self.melee_combo_window = 0.0;
+        self.player_blocking = false;
+        self.parry_window_timer = 0.0;
+        self.locked_target_uuid = None;
+        self.enemy_stun_timers.clear();
+        self.debris_fragments.clear();
         self.player_dodge_cooldown = 0.0;
         self.player_dodge_timer = 0.0;
         self.player_ammo = self.player_max_ammo;
@@ -242,6 +273,13 @@ impl StdlibRuntimeState {
         self.projectiles.clear();
         self.hit_flashes.clear();
         self.transient_vfx.clear();
+        self.debris_fragments.clear();
+        self.enemy_stun_timers.clear();
+        self.locked_target_uuid = None;
+        self.melee_combo_step = 0;
+        self.melee_combo_window = 0.0;
+        self.player_blocking = false;
+        self.parry_window_timer = 0.0;
         self.platform_anchors.clear();
         self.inventory = BTreeMap::from([("HealthPotion".into(), 2)]);
         self.quests.clear();
@@ -274,6 +312,13 @@ impl StdlibRuntimeState {
         self.projectiles.clear();
         self.hit_flashes.clear();
         self.transient_vfx.clear();
+        self.debris_fragments.clear();
+        self.enemy_stun_timers.clear();
+        self.locked_target_uuid = None;
+        self.melee_combo_step = 0;
+        self.melee_combo_window = 0.0;
+        self.player_blocking = false;
+        self.parry_window_timer = 0.0;
         self.platform_anchors.clear();
         self.quests.clear();
         self.quests_initialized = false;
@@ -525,6 +570,19 @@ impl StdlibRuntimeState {
         self.nav_repath_timer += dt;
         self.player_invuln_timer = (self.player_invuln_timer - dt).max(0.0);
         self.player_attack_cooldown = (self.player_attack_cooldown - dt).max(0.0);
+        self.melee_combo_window = (self.melee_combo_window - dt).max(0.0);
+        if self.melee_combo_window <= 0.0 {
+            self.melee_combo_step = 0;
+        }
+        self.parry_window_timer = (self.parry_window_timer - dt).max(0.0);
+        if input.is_action_just_pressed("block") {
+            self.parry_window_timer = 0.28;
+        }
+        self.player_blocking = input.is_action_pressed("block") && self.player_dodge_timer <= 0.0;
+        self.enemy_stun_timers.retain(|_, t| {
+            *t -= dt;
+            *t > 0.0
+        });
         self.player_dodge_cooldown = (self.player_dodge_cooldown - dt).max(0.0);
         self.player_dodge_timer = (self.player_dodge_timer - dt).max(0.0);
 
@@ -617,6 +675,51 @@ impl StdlibRuntimeState {
             self.transient_vfx.retain(|(id, _, _)| !expired_vfx.contains(id));
             for vid in expired_vfx {
                 world.despawn_by_uuid(vid);
+            }
+        }
+
+        // Tick ballistic wood/stone destruction debris fragments (gravity + terrain bounce + auto-cleanup)
+        let mut expired_debris = Vec::new();
+        for frag in &mut self.debris_fragments {
+            frag.lifetime -= dt;
+            if frag.lifetime <= 0.0 {
+                expired_debris.push(frag.entity_uuid);
+                continue;
+            }
+            frag.velocity.y -= 18.0 * dt;
+            if let Some(ent) = world.entity_by_uuid(frag.entity_uuid) {
+                if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(ent) {
+                    t.position += frag.velocity * dt;
+                    let floor_y = ground_height(t.position.x, t.position.z) + 0.10;
+                    if t.position.y < floor_y {
+                        t.position.y = floor_y;
+                        if frag.velocity.y < -0.5 {
+                            frag.velocity.y = -frag.velocity.y * 0.42;
+                            frag.velocity.x *= 0.72;
+                            frag.velocity.z *= 0.72;
+                        } else {
+                            frag.velocity.y = 0.0;
+                            frag.velocity.x *= 0.85;
+                            frag.velocity.z *= 0.85;
+                        }
+                    }
+                    let spin = Quat::from_euler(
+                        glam::EulerRot::XYZ,
+                        frag.angular_vel.x * dt,
+                        frag.angular_vel.y * dt,
+                        frag.angular_vel.z * dt,
+                    );
+                    t.rotation = (t.rotation * spin).normalize();
+                    let fade = (frag.lifetime / 0.35).clamp(0.0, 1.0);
+                    t.scale = frag.base_scale * fade.max(0.05);
+                }
+            }
+        }
+        if !expired_debris.is_empty() {
+            self.debris_fragments
+                .retain(|f| !expired_debris.contains(&f.entity_uuid));
+            for did in expired_debris {
+                world.despawn_by_uuid(did);
             }
         }
 
@@ -874,6 +977,12 @@ impl StdlibRuntimeState {
                     }
                 }
                 "luro.ai.patrol_enemy" => {
+                    if self.enemy_stun_timers.contains_key(uuid) {
+                        if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
+                            t.rotation = Quat::from_rotation_z((self.elapsed * 22.0).sin() * 0.22);
+                        }
+                        continue;
+                    }
                     let speed = parse_f32(params, "patrol_speed", 2.4);
                     let radius = parse_f32(params, "patrol_radius", 3.5);
                     let aggro_range = parse_f32(params, "aggro_range", 8.5);
@@ -970,6 +1079,13 @@ impl StdlibRuntimeState {
                         .map(|n| n.0.clone())
                         .unwrap_or_else(|| "Boss Guardian".into());
                     let Some(cur_pos) = cur_pos else { continue };
+                    if self.enemy_stun_timers.contains_key(uuid) {
+                        self.active_boss_hud = Some((boss_name, cur_hp.max(0.0), max_hp, BossPhase::Patrol));
+                        if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
+                            t.rotation = Quat::from_rotation_z((self.elapsed * 18.0).sin() * 0.16);
+                        }
+                        continue;
+                    }
 
                     let dist_to_player = player_pos
                         .map(|p| Vec3::new(p.x - cur_pos.x, 0.0, p.z - cur_pos.z).length())
@@ -1020,15 +1136,33 @@ impl StdlibRuntimeState {
                             self.transient_vfx.push((ring_id, 0.0, 0.42));
 
                             if dist_to_player < 4.5 && self.player_invuln_timer <= 0.0 {
-                                self.player_hp = (self.player_hp - 22.0).max(0.0);
-                                self.player_invuln_timer = 0.9;
-                                self.events_emitted.push("sfx:player_hurt".into());
-                                if let Some(pp) = player_pos {
-                                    self.spawn_popup(pp, "-22 NOVA!", [248, 113, 113]);
-                                }
-                                if self.player_hp <= 0.0 {
-                                    self.game_status = GamePlayStatus::Defeated;
-                                    self.events_emitted.push("game:defeated".into());
+                                if self.parry_window_timer > 0.0 {
+                                    self.player_invuln_timer = 0.75;
+                                    self.parry_window_timer = 0.0;
+                                    self.enemy_stun_timers.insert(*uuid, 2.2);
+                                    self.add_camera_shake(0.45);
+                                    self.events_emitted.push("sfx:parry".into());
+                                    if let Some(pp) = player_pos {
+                                        self.spawn_popup(pp, "PARRY NOVA!", [250, 204, 21]);
+                                    }
+                                } else {
+                                    let nova_dmg = if self.player_blocking { 7.0 } else { 22.0 };
+                                    self.player_hp = (self.player_hp - nova_dmg).max(0.0);
+                                    self.player_invuln_timer = 0.9;
+                                    self.events_emitted.push(if self.player_blocking { "sfx:parry" } else { "sfx:player_hurt" }.into());
+                                    if let Some(pp) = player_pos {
+                                        let label = if self.player_blocking {
+                                            format!("BLOQ -{nova_dmg:.0}")
+                                        } else {
+                                            "-22 NOVA!".into()
+                                        };
+                                        let col = if self.player_blocking { [56, 189, 248] } else { [248, 113, 113] };
+                                        self.spawn_popup(pp, label, col);
+                                    }
+                                    if self.player_hp <= 0.0 {
+                                        self.game_status = GamePlayStatus::Defeated;
+                                        self.events_emitted.push("game:defeated".into());
+                                    }
                                 }
                             }
                         }
@@ -1246,7 +1380,51 @@ impl StdlibRuntimeState {
                 }
             }
 
-            // Player Attack: Melee Slash (Adventure/2D) or Ranged Plasma Shot (FPS Arena)
+            // Target Lock-On toggle (`Tab` / Right Stick) & auto-validation
+            if input.is_action_just_pressed("lock_on") {
+                if self.locked_target_uuid.is_some() {
+                    self.locked_target_uuid = None;
+                } else {
+                    let mut best: Option<(Uuid, f32)> = None;
+                    for (_e, (stable, t, tag)) in
+                        world.ecs.query::<(&StableId, &Transform3D, &Tag)>().iter()
+                    {
+                        if tag.0 == "Enemy" {
+                            let d = (t.position - p_pos).length();
+                            if d <= 22.0 && best.map(|(_, bd)| d < bd).unwrap_or(true) {
+                                best = Some((stable.0, d));
+                            }
+                        }
+                    }
+                    self.locked_target_uuid = best.map(|(id, _)| id);
+                }
+            }
+            if let Some(lid) = self.locked_target_uuid {
+                let valid = world
+                    .entity_by_uuid(lid)
+                    .and_then(|e| world.ecs.get::<&Transform3D>(e).ok().map(|t| t.position))
+                    .map(|tp| (tp - p_pos).length() <= 28.0)
+                    .unwrap_or(false);
+                if !valid {
+                    self.locked_target_uuid = None;
+                } else if self.player_blocking || attack_pressed {
+                    if let Some((tp, _)) = self.locked_target_world_pos(world) {
+                        let to_t = Vec3::new(tp.x - p_pos.x, 0.0, tp.z - p_pos.z);
+                        if to_t.length_squared() > 0.01 {
+                            let yaw = to_t.x.atan2(to_t.z);
+                            if let Some(pid) = player_uuid {
+                                if let Some(pe) = world.entity_by_uuid(pid) {
+                                    if let Ok(mut pt) = world.ecs.get::<&mut Transform3D>(pe) {
+                                        pt.rotation = Quat::from_rotation_y(yaw);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Player Attack: Melee 3-Hit Combo (Adventure/2D) or Ranged Plasma Shot (FPS Arena)
             if attack_pressed && self.player_attack_cooldown <= 0.0 {
                 if player_is_shooter && self.player_ammo > 0 {
                     self.player_attack_cooldown = 0.22;
@@ -1284,7 +1462,19 @@ impl StdlibRuntimeState {
                     self.add_camera_shake(0.12);
                     self.events_emitted.push("sfx:laser".into());
                 } else {
-                    self.player_attack_cooldown = 0.38;
+                    // 3-Hit Melee Combo progression: 1.0x -> 1.25x -> 1.75x Finisher!
+                    self.melee_combo_step = if self.melee_combo_window > 0.0 {
+                        (self.melee_combo_step % 3) + 1
+                    } else {
+                        1
+                    };
+                    self.melee_combo_window = 1.15;
+                    let (combo_mult, cd, kb_force) = match self.melee_combo_step {
+                        1 => (1.00_f32, 0.30_f32, 1.25_f32),
+                        2 => (1.25_f32, 0.30_f32, 1.45_f32),
+                        _ => (1.75_f32, 0.44_f32, 2.25_f32),
+                    };
+                    self.player_attack_cooldown = cd;
                     self.events_emitted.push("sfx:slash".into());
                     let mut hits: Vec<(Uuid, Vec3, Vec3)> = Vec::new();
                     for (_e, (stable, t, tag)) in
@@ -1293,31 +1483,40 @@ impl StdlibRuntimeState {
                         if tag.0 == "Enemy" {
                             let delta = t.position - p_pos;
                             let flat_dist = Vec3::new(delta.x, delta.y * 0.4, delta.z).length();
-                            if flat_dist <= 3.35 {
+                            if flat_dist <= 3.45 {
                                 let kb = Vec3::new(delta.x, 0.0, delta.z).normalize_or_zero();
                                 hits.push((stable.0, kb, t.position));
                             }
                         }
                     }
                     for (enemy_id, kb, e_pos) in hits {
-                        let dmg = self.player_melee_damage;
+                        let dmg = (self.player_melee_damage * combo_mult).round();
                         let hp = self.enemy_hp.entry(enemy_id).or_insert(60.0);
                         *hp -= dmg;
                         if *hp <= 0.0 {
                             defeated_enemies.push(enemy_id);
                             self.score += 50;
                             self.enemies_defeated += 1;
-                            self.add_camera_shake(0.38);
+                            self.add_camera_shake(0.42);
                             self.spawn_popup(e_pos, "KO +50!", [250, 204, 21]);
                             self.events_emitted.push("sfx:enemy_defeated".into());
                         } else {
-                            self.add_camera_shake(0.24);
-                            self.spawn_popup(e_pos, format!("-{dmg:.0}"), [251, 146, 60]);
+                            let is_finisher = self.melee_combo_step == 3;
+                            self.add_camera_shake(if is_finisher { 0.42 } else { 0.24 });
+                            let popup_txt = if is_finisher {
+                                format!("COMBO x3! -{dmg:.0}")
+                            } else if self.melee_combo_step == 2 {
+                                format!("x2 -{dmg:.0}")
+                            } else {
+                                format!("-{dmg:.0}")
+                            };
+                            let popup_col = if is_finisher { [250, 204, 21] } else { [251, 146, 60] };
+                            self.spawn_popup(e_pos, popup_txt, popup_col);
                             self.trigger_hit_flash(world, enemy_id);
                             self.events_emitted.push("sfx:enemy_hit".into());
                             if let Some(ent) = world.entity_by_uuid(enemy_id) {
                                 if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(ent) {
-                                    t.position += kb * 1.25;
+                                    t.position += kb * kb_force;
                                 }
                             }
                         }
@@ -1338,8 +1537,8 @@ impl StdlibRuntimeState {
                     }
                     for (crate_id, c_pos) in broken_crates {
                         world.despawn_by_uuid(crate_id);
-                        self.add_camera_shake(0.22);
-                        self.events_emitted.push("sfx:enemy_hit".into());
+                        self.add_camera_shake(0.26);
+                        self.events_emitted.push("sfx:crate_break".into());
                         // Spawn brief spark debris burst
                         let mut burst = EntityBlueprint::new("CrateDebris");
                         burst.transform = Transform3D::from_xyz(c_pos.x, c_pos.y + 0.3, c_pos.z);
@@ -1347,6 +1546,39 @@ impl StdlibRuntimeState {
                         let bid = burst.uuid;
                         world.spawn_blueprint(&burst);
                         self.transient_vfx.push((bid, 0.0, 0.45));
+
+                        // Spawn 5 physical ballistic wood splinter fragments!
+                        for fi in 0..5usize {
+                            let angle = (fi as f32 / 5.0) * std::f32::consts::TAU + self.elapsed * 1.7;
+                            let spd = 2.6 + (fi % 3) as f32 * 0.9;
+                            let mut shard = EntityBlueprint::new(format!("WoodSplinter_{fi}"));
+                            shard.transform = Transform3D::from_xyz(
+                                c_pos.x + angle.cos() * 0.25,
+                                c_pos.y + 0.42,
+                                c_pos.z + angle.sin() * 0.25,
+                            );
+                            let base_scale = Vec3::new(0.28, 0.12, 0.18);
+                            shard.transform.scale = base_scale;
+                            shard.mesh = Some(MeshComponent {
+                                mesh_uri: "builtin://cube".into(),
+                                material_uri: Some("tex://wood".into()),
+                                base_color: [0.72, 0.50, 0.28, 1.0],
+                                metallic: 0.05,
+                                roughness: 0.78,
+                                cast_shadows: false,
+                            });
+                            let sid = shard.uuid;
+                            world.spawn_blueprint(&shard);
+                            self.debris_fragments.push(DebrisFragment {
+                                entity_uuid: sid,
+                                velocity: Vec3::new(angle.cos() * spd, 4.4 + (fi % 2) as f32 * 1.4, angle.sin() * spd),
+                                angular_vel: Vec3::new(6.0 + fi as f32, 8.5, -5.0),
+                                lifetime: 1.35,
+                                max_lifetime: 1.35,
+                                base_scale,
+                            });
+                        }
+
                         // Drop loot: Potion or +20 gold points!
                         if ((self.score + self.collected_count) % 2) == 0 {
                             *self.inventory.entry("HealthPotion".into()).or_insert(0) += 1;
@@ -1359,37 +1591,80 @@ impl StdlibRuntimeState {
                 }
             }
 
-            // Enemy contact damage against Player (with invulnerability frames + knockback)
+            // Enemy contact damage against Player (with Perfect Parry Stun, Shield Block 70%, or i-frames + knockback)
             if self.player_invuln_timer <= 0.0 {
-                let mut hit_dir: Option<Vec3> = None;
+                let mut hit_info: Option<(Uuid, Vec3, Vec3)> = None;
                 for (_e, (stable, t, tag)) in
                     world.ecs.query::<(&StableId, &Transform3D, &Tag)>().iter()
                 {
-                    if tag.0 == "Enemy" && !defeated_enemies.contains(&stable.0) {
+                    if tag.0 == "Enemy"
+                        && !defeated_enemies.contains(&stable.0)
+                        && !self.enemy_stun_timers.contains_key(&stable.0)
+                    {
                         let delta = p_pos - t.position;
                         let dist = Vec3::new(delta.x, delta.y * 0.5, delta.z).length();
                         if dist < 1.18 {
-                            hit_dir = Some(Vec3::new(delta.x, 0.0, delta.z).normalize_or_zero());
+                            hit_info = Some((
+                                stable.0,
+                                Vec3::new(delta.x, 0.0, delta.z).normalize_or_zero(),
+                                t.position,
+                            ));
                             break;
                         }
                     }
                 }
-                if let Some(dir) = hit_dir {
-                    self.player_hp = (self.player_hp - 15.0).max(0.0);
-                    self.player_invuln_timer = 0.85;
-                    self.add_camera_shake(0.48);
-                    self.spawn_popup(p_pos, "-15 HP", [248, 113, 113]);
-                    self.events_emitted.push("sfx:player_hurt".into());
-                    if let Some(pid) = player_uuid {
-                        if let Some(pe) = world.entity_by_uuid(pid) {
-                            if let Ok(mut pt) = world.ecs.get::<&mut Transform3D>(pe) {
-                                pt.position += dir * 1.1;
+                if let Some((attacker_id, dir, attacker_pos)) = hit_info {
+                    if self.parry_window_timer > 0.0 {
+                        // PERFECT PARRY: 0 damage, golden flash, enemy stunned 2.2s & knocked back!
+                        self.player_invuln_timer = 0.65;
+                        self.parry_window_timer = 0.0;
+                        self.enemy_stun_timers.insert(attacker_id, 2.2);
+                        self.add_camera_shake(0.42);
+                        self.trigger_hit_flash(world, attacker_id);
+                        self.spawn_popup(p_pos, "PARRY PERFECTO!", [250, 204, 21]);
+                        self.spawn_popup(attacker_pos, "ATURDIDO!", [250, 204, 21]);
+                        self.events_emitted.push("sfx:parry".into());
+                        if let Some(ae) = world.entity_by_uuid(attacker_id) {
+                            if let Ok(mut at) = world.ecs.get::<&mut Transform3D>(ae) {
+                                at.position -= dir * 1.65;
                             }
                         }
-                    }
-                    if self.player_hp <= 0.0 {
-                        self.game_status = GamePlayStatus::Defeated;
-                        self.events_emitted.push("game:defeated".into());
+                    } else if self.player_blocking {
+                        // SHIELD BLOCK: 70% damage mitigation
+                        let reduced = 4.5_f32;
+                        self.player_hp = (self.player_hp - reduced).max(0.0);
+                        self.player_invuln_timer = 0.65;
+                        self.add_camera_shake(0.22);
+                        self.spawn_popup(p_pos, "BLOQUEADO -5", [56, 189, 248]);
+                        self.events_emitted.push("sfx:parry".into());
+                        if let Some(pid) = player_uuid {
+                            if let Some(pe) = world.entity_by_uuid(pid) {
+                                if let Ok(mut pt) = world.ecs.get::<&mut Transform3D>(pe) {
+                                    pt.position += dir * 0.45;
+                                }
+                            }
+                        }
+                        if self.player_hp <= 0.0 {
+                            self.game_status = GamePlayStatus::Defeated;
+                            self.events_emitted.push("game:defeated".into());
+                        }
+                    } else {
+                        self.player_hp = (self.player_hp - 15.0).max(0.0);
+                        self.player_invuln_timer = 0.85;
+                        self.add_camera_shake(0.48);
+                        self.spawn_popup(p_pos, "-15 HP", [248, 113, 113]);
+                        self.events_emitted.push("sfx:player_hurt".into());
+                        if let Some(pid) = player_uuid {
+                            if let Some(pe) = world.entity_by_uuid(pid) {
+                                if let Ok(mut pt) = world.ecs.get::<&mut Transform3D>(pe) {
+                                    pt.position += dir * 1.1;
+                                }
+                            }
+                        }
+                        if self.player_hp <= 0.0 {
+                            self.game_status = GamePlayStatus::Defeated;
+                            self.events_emitted.push("game:defeated".into());
+                        }
                     }
                 }
             }
@@ -1457,6 +1732,10 @@ impl StdlibRuntimeState {
         for id in defeated_enemies {
             self.enemy_hp.remove(&id);
             self.enemy_paths.remove(&id);
+            self.enemy_stun_timers.remove(&id);
+            if self.locked_target_uuid == Some(id) {
+                self.locked_target_uuid = None;
+            }
             world.despawn_by_uuid(id);
         }
 
@@ -1490,6 +1769,20 @@ impl StdlibRuntimeState {
 
         self.update_quest_progress();
         self.sync_ui_canvas(world);
+    }
+
+    /// Returns the world position and display name of the currently locked-on Enemy/Boss, if any.
+    pub fn locked_target_world_pos(&self, world: &LuroWorld) -> Option<(Vec3, String)> {
+        let lid = self.locked_target_uuid?;
+        let ent = world.entity_by_uuid(lid)?;
+        let pos = world.ecs.get::<&Transform3D>(ent).ok()?.position;
+        let name = world
+            .ecs
+            .get::<&Name>(ent)
+            .ok()
+            .map(|n| n.0.clone())
+            .unwrap_or_else(|| "Target".into());
+        Some((pos, name))
     }
 }
 

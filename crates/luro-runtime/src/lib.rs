@@ -362,6 +362,8 @@ impl LuroRuntime {
             "sfx:enemy_hit" | "sfx:enemy_defeated" => Some((ProceduralSfxPreset::EnemyHit, 0.62)),
             "sfx:player_hurt" => Some((ProceduralSfxPreset::PlayerHurt, 0.65)),
             "sfx:victory" => Some((ProceduralSfxPreset::VictoryFanfare, 0.72)),
+            "sfx:parry" => Some((ProceduralSfxPreset::ShieldParry, 0.70)),
+            "sfx:crate_break" => Some((ProceduralSfxPreset::CrateBreak, 0.62)),
             _ => None,
         };
         if let Some((p, vol)) = preset {
@@ -512,13 +514,25 @@ impl LuroRuntime {
         } else {
             Vec3::ZERO
         };
+        let locked_pos = self.stdlib.locked_target_world_pos(&self.world).map(|(p, _)| p);
         if !cinematic_active {
             for (_e, (tag, t)) in self.world.ecs.query::<(&Tag, &Transform3D)>().iter() {
                 if tag.0 == "Player" {
                     match self.world.mode {
                         SceneMode::D3 => {
-                            let desired_target = t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec;
-                            let desired_pos = t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec;
+                            let (desired_target, desired_pos) = if let Some(tp) = locked_pos {
+                                let to_target = Vec3::new(tp.x - t.position.x, 0.0, tp.z - t.position.z).normalize_or_zero();
+                                let back = if to_target.length_squared() > 0.01 { -to_target } else { Vec3::Z };
+                                (
+                                    t.position.lerp(tp, 0.35) + Vec3::new(0.0, 1.15, 0.0) + shake_vec,
+                                    t.position + back * 8.6 + Vec3::new(0.0, 4.9, 0.0) + shake_vec,
+                                )
+                            } else {
+                                (
+                                    t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec,
+                                    t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec,
+                                )
+                            };
                             let smooth = 1.0 - (-dt_f * 8.5).exp();
                             self.camera.target = self.camera.target.lerp(desired_target, smooth);
                             self.camera.position = self.camera.position.lerp(desired_pos, smooth);
@@ -769,6 +783,8 @@ impl ApplicationHandler for StandaloneApp {
                         KeyCode::KeyE => Some("E"),
                         KeyCode::KeyQ => Some("Q"),
                         KeyCode::KeyC => Some("C"),
+                        KeyCode::KeyV => Some("V"),
+                        KeyCode::Tab => Some("Tab"),
                         KeyCode::Digit1 => Some("1"),
                         KeyCode::Digit2 => Some("2"),
                         KeyCode::Digit3 => Some("3"),
@@ -891,6 +907,16 @@ impl ApplicationHandler for StandaloneApp {
                         .input
                         .set_source(InputSource::MouseButton("Left".into()), false);
                 }
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Right,
+                ..
+            } => {
+                self.runtime.input.set_source(
+                    InputSource::MouseButton("Right".into()),
+                    state == ElementState::Pressed,
+                );
             }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
@@ -1027,6 +1053,18 @@ impl ApplicationHandler for StandaloneApp {
                                 .or_else(|| self.runtime.stdlib.nearby_npc_prompt.clone()),
                             status_banner,
                             loaded_mods_count: self.runtime.loaded_mods.loaded_mods.len(),
+                            combo_step: self.runtime.stdlib.melee_combo_step,
+                            player_blocking: self.runtime.stdlib.player_blocking,
+                            lock_on_screen: self
+                                .runtime
+                                .stdlib
+                                .locked_target_world_pos(&self.runtime.world)
+                                .and_then(|(lp, lname)| {
+                                    self.runtime
+                                        .camera
+                                        .world_to_screen_norm(lp + Vec3::Y * 1.1, self.runtime.world.mode)
+                                        .map(|(nx, ny)| (nx, ny, lname))
+                                }),
                         };
                         gpu.hud_renderer.render_hud(
                             &gpu.device,

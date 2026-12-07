@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `76/76` tests en verde (`cargo test --workspace`), **13 crates Rust**, **Planes v1.0 y v2.0 al 100% + Sprint v3.1 (`docs/V3_MASTERPLAN.md`) completado**: 0 emojis sueltos en el Editor, Brocha Splatmap de 4 capas en Terreno (`Pasto/Camino/Piedra/Nieve`) persistente en `.lscene`, Depth of Field (DOF) cinematográfico por Depth Buffer y Shader de Agua 3D mejorado con cáusticas y niebla de horizonte.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `78/78` tests en verde (`cargo test --workspace`), **13 crates Rust**, **Planes v1.0 y v2.0 al 100% + Sprints v3.1 y v3.2 (`docs/V3_MASTERPLAN.md`) completados**: AI Studio como layout por defecto, 0 emojis sueltos, Brocha Splatmap 4 capas en Terreno, Depth of Field (DOF) cinematográfico, Agua 3D con cáusticas, **Combo Melee 3 golpes (`1.0x/1.25x/1.75x`)**, **Escudo/Parry Perfecto con aturdimiento**, **Target Lock-On (`Tab`) con cámara y retícula 3D**, y **destrucción física por fragmentos**.
 
 ---
 
@@ -93,8 +93,8 @@
 
 ## 4. Plan Activo: Luro Engine v3.0 (`docs/V3_MASTERPLAN.md`)
 
-Planes v1.0 y v2.0 completados al 100%; **Sprint v3.1 completado** (`76/76` tests, 0 warnings):
-- [x] **Sprint v3.1:** Limpieza total de 45 emojis en Editor + Brocha Splatmap 4 capas en Terreno (`splat_weights` en `.lscene`) + Depth of Field (DOF) Bokeh + Agua 3D con cáusticas y niebla de horizonte.
-- [ ] **Sprint v3.2:** Combate & Física Next-Gen (Combo melee 3 golpes, Escudo/Parry, Lock-On de cámara `Tab`, destrucción física por fragmentos).
+Planes v1.0 y v2.0 completados al 100%; **Sprints v3.1 y v3.2 completados** (`78/78` tests, 0 warnings):
+- [x] **Sprint v3.1:** AI Studio layout por defecto + 0 emojis en Editor + Brocha Splatmap 4 capas en Terreno (`splat_weights` en `.lscene`) + Depth of Field (DOF) Bokeh + Agua 3D con cáusticas y niebla de horizonte.
+- [x] **Sprint v3.2:** Combate & Física Next-Gen (Combo melee 3 golpes `1.0x/1.25x/1.75x`, Escudo/Parry Perfecto `V`/`RMB` con aturdimiento `2.2s`, Lock-On de cámara `Tab` + retícula 3D en Editor y GPU HUD, destrucción física en 5 astillas rebotantes + SFX `ShieldParry`/`CrateBreak`).
 - [ ] **Sprint v3.3:** Multiplayer Co-Op v2 (LAN Auto-Discovery UDP Broadcast + sincronización autoritativa de enemigos/proyectiles/cofres).
 - [ ] **Sprint v3.4:** Polling de Gamepads físicos USB/Bluetooth (`luro-input`), Luau/Blueprints Live Debugger en Play Mode y compilación real `wasm32` WebGPU.

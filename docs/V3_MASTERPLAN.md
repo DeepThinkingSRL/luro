@@ -23,10 +23,10 @@ El salto **v3.0** se enfoca en **calidad de acabados, herramientas de artista y 
 - [x] **Depth of Field (DOF) Cinematográfico en Post-Procesado:** bokeh rotado 8-tap guiado por Depth Buffer (`dof_strength`, `dof_focus_distance`, `dof_focus_range` en `PostProcessSettings` y `fs_composite`) con sliders en vivo en `Sky/AA`, desactivado automáticamente en `LowMobile`.
 - [x] **Shader de Agua 3D Mejorado:** olas multi-direccionales con micro-ondas de ruido, cáusticas submarinas animadas, absorción por ángulo/profundidad, reflejo Fresnel del cielo/HDRI, espuma orgánica e integración con niebla de horizonte.
 
-### Sprint v3.2 — Combate & Física Next-Gen ("AAA Game Feel")
-- [ ] **Combo Melee de 3 Golpes + Escudo / Parry (`RMB` / `Shift+F`)** con ventana de parry perfecto, destello dorado y aturdimiento del enemigo.
-- [ ] **Target Lock-On de Cámara (`Tab`)** hacia el enemigo o Jefe más cercano con retícula 3D proyectada.
-- [ ] **Destrucción Física por Fragmentos + Empuje de Cajas Dinámicas** (cajas/barriles que estallan en astillas físicas temporales).
+### Sprint v3.2 — Combate & Física Next-Gen ("AAA Game Feel") ✅ COMPLETADO
+- [x] **Combo Melee de 3 Golpes (`1.0x -> 1.25x -> 1.75x Finisher`) + Escudo / Parry Perfecto (`V` / `RMB` / `L1`):** ventana de parry de `0.28s` que anula 100% del daño (incluyendo Nova del Jefe), dispara `ProceduralSfxPreset::ShieldParry` y aturde al atacante durante `2.2s`; escudo sostenido mitiga 70% del daño.
+- [x] **Target Lock-On de Cámara (`Tab` / `R3`):** fija el enemigo o Jefe más cercano (`<=22m`), enfoca la cámara suavemente entre héroe y objetivo en Editor y Standalone, y dibuja retícula diamante 3D proyectada en vivo (`viewport.rs` + `hud_renderer.rs`).
+- [x] **Destrucción Física por Fragmentos (`DebrisFragment`):** cajas destructibles estallan en 5 astillas físicas 3D con gravedad, rebote sobre el terreno, giro, sonido `CrateBreak` y auto-limpieza, verificado con tests deterministas en `luro-stdlib`.
 
 ### Sprint v3.3 — Multiplayer Co-Op v2 (Descubrimiento LAN + Enemigos & Proyectiles Sincronizados)
 - [ ] **LAN Discovery automático (`UDP Broadcast`)** para ver partidas locales en 1 clic desde el menú **Co-Op** sin escribir IPs.

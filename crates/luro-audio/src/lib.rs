@@ -29,6 +29,8 @@ pub enum ProceduralSfxPreset {
     EnemyHit,
     PlayerHurt,
     VictoryFanfare,
+    ShieldParry,
+    CrateBreak,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,6 +61,8 @@ pub fn synthesize_sfx(preset: ProceduralSfxPreset) -> (u32, Vec<f32>) {
         ProceduralSfxPreset::EnemyHit => 0.14,
         ProceduralSfxPreset::PlayerHurt => 0.26,
         ProceduralSfxPreset::VictoryFanfare => 0.68,
+        ProceduralSfxPreset::ShieldParry => 0.34,
+        ProceduralSfxPreset::CrateBreak => 0.22,
     };
 
     let count = (sample_rate as f32 * duration_s) as usize;
@@ -116,6 +120,24 @@ pub fn synthesize_sfx(preset: ProceduralSfxPreset) -> (u32, Vec<f32>) {
                 phase += TAU * freq / sample_rate as f32;
                 let saw = (phase / TAU).fract() * 2.0 - 1.0;
                 saw * 0.42 * (1.0 - t).powf(1.4)
+            }
+            ProceduralSfxPreset::ShieldParry => {
+                // Resonant golden metallic clang + harmonic bell shimmer
+                let f1 = 1120.0 + 180.0 * (1.0 - t);
+                phase += TAU * f1 / sample_rate as f32;
+                let ring = phase.sin() * 0.42
+                    + (phase * 1.52).sin() * 0.26
+                    + (phase * 2.74).sin() * 0.16;
+                let spark = if t < 0.08 { (1.0 - t / 0.08) * 0.25 } else { 0.0 };
+                (ring + spark) * (1.0 - t).powf(1.4)
+            }
+            ProceduralSfxPreset::CrateBreak => {
+                // Crisp wooden splinter crunch (burst noise + low wood snap)
+                rng_state = rng_state.wrapping_mul(1664525).wrapping_add(1013904223);
+                let noise = ((rng_state >> 16) as f32 / 32768.0) - 1.0;
+                let freq = 165.0 * (1.0 - 0.55 * t) + 75.0;
+                phase += TAU * freq / sample_rate as f32;
+                (noise * 0.48 + phase.sin() * 0.35) * (1.0 - t).powf(2.1)
             }
             ProceduralSfxPreset::VictoryFanfare => {
                 // C5 -> E5 -> G5 -> C6 heroic arpeggio

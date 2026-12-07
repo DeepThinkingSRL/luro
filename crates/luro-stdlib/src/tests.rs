@@ -511,3 +511,138 @@ fn moving_platform_oscillates_and_jump_pad_launches_player() {
     let plat_pos = world.ecs.get::<&Transform3D>(world.entity_by_uuid(plat_id).unwrap()).unwrap().position;
     assert!(plat_pos.x > 6.5, "Moving platform should oscillate along +X, got {}", plat_pos.x);
 }
+
+#[test]
+fn melee_3hit_combo_target_lock_on_and_physical_crate_debris_work() {
+    let mut scene = SceneDocument::new("CombatV32", SceneMode::D3);
+
+    let mut player = EntityBlueprint::new("Hero");
+    player.tag = Some("Player".into());
+    player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+    player.scripts.push(ScriptAttachment {
+        script_uri: "luro.movement.tps_3d".into(),
+        params: BTreeMap::new(),
+    });
+    scene.entities.push(player);
+
+    // Tough enemy with 300 HP so all 3 combo hits register distinctly
+    let mut enemy = EntityBlueprint::new("IronGolem");
+    enemy.tag = Some("Enemy".into());
+    enemy.transform = Transform3D::from_xyz(0.0, 0.85, -2.0);
+    let enemy_id = enemy.uuid;
+    scene.entities.push(enemy);
+
+    let mut crate_bp = EntityBlueprint::new("SupplyCrate");
+    crate_bp.tag = Some("Destructible".into());
+    crate_bp.transform = Transform3D::from_xyz(1.8, 0.5, 0.0);
+    let crate_id = crate_bp.uuid;
+    scene.entities.push(crate_bp);
+
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    stdlib.enemy_hp.insert(enemy_id, 300.0);
+    let mut input = InputState::new(InputMap::default_action_map());
+
+    // 1. Target Lock-On [Tab] locks onto IronGolem
+    input.begin_frame();
+    input.set_source(InputSource::Key("Tab".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert_eq!(stdlib.locked_target_uuid, Some(enemy_id));
+    assert_eq!(
+        stdlib.locked_target_world_pos(&world).map(|(_, n)| n).as_deref(),
+        Some("IronGolem")
+    );
+
+    // 2. Three sequential melee hits trigger Combo x1 (35), x2 (44), x3 Finisher (61) & shatter crate into 5 debris shards!
+    input.begin_frame();
+    input.set_source(InputSource::Key("Tab".into()), false);
+    input.set_source(InputSource::Key("F".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert_eq!(stdlib.melee_combo_step, 1);
+    assert!(world.entity_by_uuid(crate_id).is_none());
+    assert_eq!(stdlib.debris_fragments.len(), 5, "Crate should burst into 5 physical wood splinters");
+    let hp_after_1 = *stdlib.enemy_hp.get(&enemy_id).unwrap();
+    assert!((hp_after_1 - 265.0).abs() < 1.0, "Hit 1 should deal 35 dmg, got hp={hp_after_1}");
+
+    // Wait out 0.30s cooldown while staying inside 1.15s combo window & reposition enemy back within reach
+    input.begin_frame();
+    input.set_source(InputSource::Key("F".into()), false);
+    stdlib.tick(&mut world, &input, 0.35);
+    world.ecs.get::<&mut Transform3D>(world.entity_by_uuid(enemy_id).unwrap()).unwrap().position = Vec3::new(0.0, 0.85, -2.0);
+
+    input.begin_frame();
+    input.set_source(InputSource::Key("F".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert_eq!(stdlib.melee_combo_step, 2);
+    let hp_after_2 = *stdlib.enemy_hp.get(&enemy_id).unwrap();
+    assert!(hp_after_1 - hp_after_2 >= 43.0, "Hit 2 (1.25x) should deal ~44 dmg, delta={}", hp_after_1 - hp_after_2);
+
+    input.begin_frame();
+    input.set_source(InputSource::Key("F".into()), false);
+    stdlib.tick(&mut world, &input, 0.35);
+    world.ecs.get::<&mut Transform3D>(world.entity_by_uuid(enemy_id).unwrap()).unwrap().position = Vec3::new(0.0, 0.85, -2.0);
+
+    input.begin_frame();
+    input.set_source(InputSource::Key("F".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert_eq!(stdlib.melee_combo_step, 3);
+    let hp_after_3 = *stdlib.enemy_hp.get(&enemy_id).unwrap();
+    assert!(hp_after_2 - hp_after_3 >= 60.0, "Hit 3 Finisher (1.75x) should deal ~61 dmg, delta={}", hp_after_2 - hp_after_3);
+
+    // 3. Advance 1.5s -> all physical debris splinters auto-clean up!
+    input.begin_frame();
+    input.set_source(InputSource::Key("F".into()), false);
+    for _ in 0..10 {
+        stdlib.tick(&mut world, &input, 0.16);
+    }
+    assert!(stdlib.debris_fragments.is_empty(), "Debris fragments should expire & despawn cleanly");
+}
+
+#[test]
+fn perfect_parry_negates_damage_and_stuns_attacker_while_block_mitigates() {
+    let mut scene = SceneDocument::new("ParryTest", SceneMode::D3);
+    let mut player = EntityBlueprint::new("Knight");
+    player.tag = Some("Player".into());
+    player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+    player.scripts.push(ScriptAttachment {
+        script_uri: "luro.movement.tps_3d".into(),
+        params: BTreeMap::new(),
+    });
+    scene.entities.push(player);
+
+    let mut enemy = EntityBlueprint::new("Raider");
+    enemy.tag = Some("Enemy".into());
+    enemy.transform = Transform3D::from_xyz(0.0, 0.85, -0.7);
+    let enemy_id = enemy.uuid;
+    scene.entities.push(enemy);
+
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    let mut input = InputState::new(InputMap::default_action_map());
+
+    // Press Block [V] on contact -> Perfect Parry (0 dmg + enemy stunned + sfx:parry)!
+    input.begin_frame();
+    input.set_source(InputSource::Key("V".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+
+    assert_eq!(stdlib.player_hp, 100.0, "Perfect Parry must negate 100% of damage");
+    assert!(
+        stdlib.enemy_stun_timers.get(&enemy_id).copied().unwrap_or(0.0) > 1.5,
+        "Attacker must be stunned for ~2.2s after Perfect Parry"
+    );
+    assert!(stdlib.events_emitted.iter().any(|e| e == "sfx:parry"));
+
+    // Hold Block past parry window + enemy stun expiry -> mitigated block damage (-4.5 instead of -15)
+    for _ in 0..15 {
+        input.begin_frame();
+        stdlib.tick(&mut world, &input, 0.18);
+    }
+    world.ecs.get::<&mut Transform3D>(world.entity_by_uuid(enemy_id).unwrap()).unwrap().position = Vec3::new(0.0, 0.85, -0.7);
+    input.begin_frame();
+    stdlib.tick(&mut world, &input, 0.05);
+    assert!(
+        stdlib.player_hp > 94.0 && stdlib.player_hp < 96.5,
+        "Held Shield Block should mitigate 70% damage (~95.5 HP left), got {}",
+        stdlib.player_hp
+    );
+}

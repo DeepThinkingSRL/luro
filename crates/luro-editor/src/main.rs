@@ -756,6 +756,7 @@ impl LuroEditorApp {
             self.input.set_source(InputSource::Key("1".into()), i.key_down(egui::Key::Num1));
             self.input.set_source(InputSource::Key("2".into()), i.key_down(egui::Key::Num2));
             self.input.set_source(InputSource::Key("3".into()), i.key_down(egui::Key::Num3));
+            self.input.set_source(InputSource::MouseButton("Right".into()), i.pointer.secondary_down());
             if self.input.is_action_just_pressed("attack") && self.skinned_rig.clips.len() >= 3 && self.anim_attack_timer <= 0.0 {
                 self.anim_attack_timer = self.skinned_rig.clips[2].duration;
                 self.anim_clip_idx = 2;
@@ -868,6 +869,8 @@ impl LuroEditorApp {
                 "sfx:enemy_hit" | "sfx:enemy_defeated" => Some((ProceduralSfxPreset::EnemyHit, 0.62)),
                 "sfx:player_hurt" => Some((ProceduralSfxPreset::PlayerHurt, 0.65)),
                 "sfx:victory" => Some((ProceduralSfxPreset::VictoryFanfare, 0.72)),
+                "sfx:parry" => Some((ProceduralSfxPreset::ShieldParry, 0.70)),
+                "sfx:crate_break" => Some((ProceduralSfxPreset::CrateBreak, 0.62)),
                 _ => None,
             };
             if let Some((p, vol)) = preset {
@@ -892,6 +895,8 @@ impl LuroEditorApp {
                 "sfx:hit" | "sfx:enemy_hit" => ProceduralSfxPreset::EnemyHit,
                 "sfx:hurt" | "sfx:player_hurt" => ProceduralSfxPreset::PlayerHurt,
                 "sfx:victory" => ProceduralSfxPreset::VictoryFanfare,
+                "sfx:parry" => ProceduralSfxPreset::ShieldParry,
+                "sfx:crate_break" => ProceduralSfxPreset::CrateBreak,
                 _ => ProceduralSfxPreset::UiClick,
             };
             self.audio.play_procedural_3d(p, self.camera.position, cam_right, player_pos, 28.0, 0.52);
@@ -951,13 +956,24 @@ impl LuroEditorApp {
             Vec3::ZERO
         };
 
+        let locked_pos = self.stdlib.locked_target_world_pos(&self.world).map(|(p, _)| p);
         if !self.cinematic_playing {
             for (_e, (tag, t)) in self.world.ecs.query::<(&Tag, &Transform3D)>().iter() {
                 if tag.0 == "Player" {
                     match self.world.mode {
                         SceneMode::D3 => {
-                            let desired_target = t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec;
-                            let desired_pos = t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec;
+                            let (desired_target, desired_pos) = if let Some(tp) = locked_pos {
+                                let to_target = Vec3::new(tp.x - t.position.x, 0.0, tp.z - t.position.z).normalize_or_zero();
+                                let back = if to_target.length_squared() > 0.01 { -to_target } else { Vec3::Z };
+                                let mid = t.position.lerp(tp, 0.35) + Vec3::new(0.0, 1.15, 0.0) + shake_vec;
+                                let cam_p = t.position + back * 8.6 + Vec3::new(0.0, 4.9, 0.0) + shake_vec;
+                                (mid, cam_p)
+                            } else {
+                                (
+                                    t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec,
+                                    t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec,
+                                )
+                            };
                             let smooth = 1.0 - (-dt * 8.5).exp();
                             self.camera.target = self.camera.target.lerp(desired_target, smooth);
                             self.camera.position = self.camera.position.lerp(desired_pos, smooth);

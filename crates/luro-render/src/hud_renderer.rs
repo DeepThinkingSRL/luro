@@ -75,6 +75,9 @@ pub struct StandaloneHudState {
     pub nearby_hint: Option<String>,
     pub status_banner: Option<(String, String, [f32; 4])>,
     pub loaded_mods_count: usize,
+    pub combo_step: u8,
+    pub player_blocking: bool,
+    pub lock_on_screen: Option<(f32, f32, String)>,
 }
 
 /// Native `wgpu` 2D HUD batch renderer (draws colored quads, borders, radar dots & crisp text).
@@ -337,11 +340,44 @@ impl GpuHudRenderer {
             batch.text(bx + 20.0, by + 58.0, 1.6, sub, [0.94, 0.96, 1.0, 1.0]);
         }
 
+        // 6.5. Target Lock-On Reticle & Combo/Shield Combat Pill
+        if let Some((nx, ny, ref lock_name)) = hud.lock_on_screen {
+            if (0.0..=1.0).contains(&nx) && (0.0..=1.0).contains(&ny) {
+                let cx = nx * w;
+                let cy = ny * h;
+                let r = 14.0;
+                let gold = [0.98, 0.80, 0.08, 0.95];
+                batch.border(cx - r, cy - r, r * 2.0, r * 2.0, 2.0, gold);
+                batch.rect(cx - 2.5, cy - 2.5, 5.0, 5.0, gold);
+                batch.text(cx - 32.0, cy - r - 14.0, 1.3, &format!("LOCK {}", lock_name.to_uppercase()), gold);
+            }
+        }
+        if hud.player_blocking || hud.combo_step >= 2 {
+            let label = if hud.player_blocking {
+                "SHIELD BLOCK"
+            } else if hud.combo_step >= 3 {
+                "COMBO X3 FINISHER"
+            } else {
+                "COMBO X2"
+            };
+            let col = if hud.player_blocking {
+                [0.22, 0.74, 0.97, 0.96]
+            } else {
+                [0.98, 0.80, 0.08, 0.96]
+            };
+            let pw = 190.0;
+            let px = (w - pw) * 0.5;
+            let py = h - 52.0;
+            batch.rect(px, py, pw, 22.0, [0.05, 0.08, 0.14, 0.86]);
+            batch.border(px, py, pw, 22.0, 1.5, col);
+            batch.text(px + 12.0, py + 5.0, 1.5, label, col);
+        }
+
         // 7. Bottom-left Controls / Mods micro-pill
         let footer = if hud.loaded_mods_count > 0 {
-            format!("WASD:MOVE F:ATK C:DASH E:USE Q:POT F5/F9:SAVE P:PAUSE | MODS:{}", hud.loaded_mods_count)
+            format!("WASD:MOVE F:ATK V/RMB:BLK TAB:LOCK C:DASH E:USE Q:POT P:PAUSE | MODS:{}", hud.loaded_mods_count)
         } else {
-            "WASD:MOVE F:ATK C:DASH E:USE Q:POT F5/F9:SAVE P:PAUSE".into()
+            "WASD:MOVE F:ATK V/RMB:BLK TAB:LOCK C:DASH E:USE Q:POT F5/F9:SAVE P:PAUSE".into()
         };
         batch.text(14.0, h - 18.0, 1.2, &footer, [0.72, 0.78, 0.88, 0.75]);
 
@@ -584,6 +620,9 @@ mod tests {
             nearby_hint: None,
             status_banner: None,
             loaded_mods_count: 1,
+            combo_step: 3,
+            player_blocking: false,
+            lock_on_screen: Some((0.5, 0.45, "TITAN BOSS".into())),
         };
         hud_renderer.render_hud(&device, &queue, &view, 640, 360, &world, &state);
     }
