@@ -1,0 +1,513 @@
+use super::*;
+use luro_core::Name;
+use luro_input::{InputMap, InputSource};
+
+#[test]
+fn deterministic_tps_3d_moves_player_with_zero_ai() {
+    let doc = procedural::generate_3d_adventure_scene("TestArena", 42);
+    let mut world = LuroWorld::from_scene(&doc);
+    let mut stdlib = StdlibRuntimeState::default();
+    let mut input = InputState::new(InputMap::default_action_map());
+    input.set_source(InputSource::Key("D".into()), true);
+
+    let player_id = world
+        .ecs
+        .query::<(&StableId, &Name)>()
+        .iter()
+        .find(|(_, (_, n))| n.0 == "HeroPlayer")
+        .map(|(_, (s, _))| s.0)
+        .unwrap();
+
+    stdlib.tick(&mut world, &input, 0.5);
+    let entity = world.entity_by_uuid(player_id).unwrap();
+    let pos = world.ecs.get::<&Transform3D>(entity).unwrap().position;
+    assert!(pos.x > 2.0, "Player should move right along +X, got {}", pos.x);
+}
+
+#[test]
+fn enemy_follows_astar_navgrid_around_wall_towards_player() {
+    let mut scene = SceneDocument::new("EnemyNavArena", SceneMode::D3);
+
+    let mut player = EntityBlueprint::new("HeroPlayer");
+    player.tag = Some("Player".into());
+    player.transform = Transform3D::from_xyz(0.0, 0.85, -3.5);
+    player.scripts.push(ScriptAttachment {
+        script_uri: "luro.movement.tps_3d".into(),
+        params: BTreeMap::new(),
+    });
+    scene.entities.push(player);
+
+    // Wall right between enemy (z=+3.5) and player (z=-3.5)
+    let mut wall = EntityBlueprint::new("CenterWall");
+    wall.transform = Transform3D::from_xyz(0.0, 1.0, 0.0);
+    wall.rigid_body = Some(RigidBodyKind::Static);
+    wall.collider = Some(ColliderShape::Box {
+        half_extents: [2.5, 1.5, 0.5],
+    });
+    scene.entities.push(wall);
+
+    let mut enemy = EntityBlueprint::new("Sentinel");
+    enemy.tag = Some("Enemy".into());
+    enemy.transform = Transform3D::from_xyz(0.0, 1.25, 3.5);
+    enemy.scripts.push(ScriptAttachment {
+        script_uri: "luro.ai.patrol_enemy".into(),
+        params: BTreeMap::from([
+            ("patrol_speed".into(), "3.5".into()),
+            ("aggro_range".into(), "12.0".into()),
+        ]),
+    });
+    let enemy_id = enemy.uuid;
+    scene.entities.push(enemy);
+
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut physics = PhysicsWorld::new(SceneMode::D3);
+    let mut stdlib = StdlibRuntimeState::default();
+    let input = InputState::new(InputMap::default_action_map());
+
+    let mut max_lateral_detour = 0.0f32;
+    for _ in 0..90 {
+        stdlib.tick_with_physics(&mut world, &mut physics, &input, 1.0 / 30.0, |_, _| 0.0);
+        let e = world.entity_by_uuid(enemy_id).unwrap();
+        let pos = world.ecs.get::<&Transform3D>(e).unwrap().position;
+        max_lateral_detour = max_lateral_detour.max(pos.x.abs());
+    }
+
+    assert!(
+        max_lateral_detour > 2.2,
+        "Enemy should detour laterally around the center wall via A*, max |x|={max_lateral_detour}"
+    );
+}
+
+#[test]
+fn all_four_playable_game_templates_generate_valid_scenes() {
+    for &kind in procedural::GameTemplateKind::all() {
+        let doc = procedural::generate_template(kind, "TemplateTest", 42);
+        assert!(
+            doc.entities.len() >= 5,
+            "Template {:?} should spawn playable entities",
+            kind
+        );
+        let has_player = doc
+            .entities
+            .iter()
+            .any(|e| e.tag.as_deref() == Some("Player"));
+        assert!(has_player, "Template {:?} missing Player entity", kind);
+        assert!(doc.ui_canvas.enabled);
+    }
+}
+
+#[test]
+fn melee_combat_defeats_enemy_and_updates_hud_and_victory() {
+    let mut scene = SceneDocument::new("CombatArena", SceneMode::D3);
+    scene.ui_canvas = UiCanvas::default_hud();
+
+    let mut player = EntityBlueprint::new("HeroPlayer");
+    player.tag = Some("Player".into());
+    player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+    player.scripts.push(ScriptAttachment {
+        script_uri: "luro.movement.tps_3d".into(),
+        params: BTreeMap::new(),
+    });
+    scene.entities.push(player);
+
+    let mut enemy = EntityBlueprint::new("Goblin");
+    enemy.tag = Some("Enemy".into());
+    enemy.transform = Transform3D::from_xyz(0.0, 1.0, 1.8);
+    let enemy_id = enemy.uuid;
+    scene.entities.push(enemy);
+
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    let mut input = InputState::new(InputMap::default_action_map());
+
+    // First slash hits enemy (60 -> 25 HP)
+    input.set_source(InputSource::Key("F".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert!(stdlib.events_emitted.contains(&"sfx:slash".to_string()));
+    assert!(stdlib.events_emitted.contains(&"sfx:enemy_hit".to_string()));
+    assert!(world.entity_by_uuid(enemy_id).is_some());
+
+    // Wait cooldown, then second slash defeats enemy & triggers Victory!
+    input.set_source(InputSource::Key("F".into()), false);
+    stdlib.tick(&mut world, &input, 0.45);
+    input.set_source(InputSource::Key("F".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+
+    assert_eq!(stdlib.enemies_defeated, 1);
+    assert_eq!(stdlib.score, 50);
+    assert!(world.entity_by_uuid(enemy_id).is_none());
+    assert_eq!(stdlib.game_status, GamePlayStatus::Victory);
+}
+
+#[test]
+fn fps_arena_plasma_projectile_fires_and_hits_enemy() {
+    let mut scene = SceneDocument::new("PlasmaArena", SceneMode::D3);
+    let mut player = EntityBlueprint::new("Marine");
+    player.tag = Some("Player".into());
+    player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+    player.scripts.push(ScriptAttachment {
+        script_uri: "luro.movement.fps_3d".into(),
+        params: BTreeMap::new(),
+    });
+    scene.entities.push(player);
+
+    let mut enemy = EntityBlueprint::new("Drone");
+    enemy.tag = Some("Enemy".into());
+    enemy.transform = Transform3D::from_xyz(0.0, 1.0, 4.0);
+    let enemy_id = enemy.uuid;
+    scene.entities.push(enemy);
+
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    let mut input = InputState::new(InputMap::default_action_map());
+
+    input.set_source(InputSource::Key("F".into()), true);
+    stdlib.tick(&mut world, &input, 0.016);
+    assert_eq!(stdlib.player_ammo, 29);
+    assert_eq!(stdlib.projectiles.len(), 1);
+
+    input.set_source(InputSource::Key("F".into()), false);
+    for _ in 0..25 {
+        stdlib.tick(&mut world, &input, 0.02);
+    }
+    assert!(
+        *stdlib.enemy_hp.get(&enemy_id).unwrap_or(&60.0) < 60.0,
+        "Plasma bolt should hit and damage the target drone"
+    );
+}
+
+#[test]
+fn boss_behavior_tree_npc_dialogue_quests_and_potions_work() {
+    let mut scene = SceneDocument::new("BossAndNpcArena", SceneMode::D3);
+    let mut player = EntityBlueprint::new("HeroPlayer");
+    player.tag = Some("Player".into());
+    player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+    player.scripts.push(ScriptAttachment {
+        script_uri: "luro.movement.tps_3d".into(),
+        params: BTreeMap::new(),
+    });
+    scene.entities.push(player);
+
+    let mut elder = EntityBlueprint::new("VillageElder");
+    elder.tag = Some("Npc".into());
+    elder.transform = Transform3D::from_xyz(1.5, 0.85, 0.0);
+    elder.scripts.push(ScriptAttachment {
+        script_uri: "luro.npc.dialogue".into(),
+        params: BTreeMap::new(),
+    });
+    scene.entities.push(elder);
+
+    let mut boss = EntityBlueprint::new("TitanBoss");
+    boss.tag = Some("Enemy".into());
+    boss.transform = Transform3D::from_xyz(0.0, 1.5, 4.0);
+    boss.scripts.push(ScriptAttachment {
+        script_uri: "luro.ai.boss_guardian".into(),
+        params: BTreeMap::from([("max_hp".into(), "180".into())]),
+    });
+    let boss_id = boss.uuid;
+    scene.entities.push(boss);
+
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    let mut input = InputState::new(InputMap::default_action_map());
+
+    // 1. Talk to NPC with [E] -> opens dialogue, awards +1 potion & completes NPC quest
+    input.set_source(InputSource::Key("E".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert!(stdlib.active_dialogue.is_some());
+    assert_eq!(*stdlib.inventory.get("HealthPotion").unwrap_or(&0), 3);
+    assert!(stdlib.quests.iter().any(|q| q.id == "talk_npc" && q.is_complete()));
+
+    // 2. Drop boss HP below 50% and expire nova cooldown -> Behavior Tree triggers RadialNova!
+    input.begin_frame();
+    input.set_source(InputSource::Key("E".into()), false);
+    stdlib.enemy_hp.insert(boss_id, 70.0);
+    stdlib.boss_nova_cd.insert(boss_id, 0.0);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert!(stdlib.player_hp < 100.0, "Boss RadialNova should damage nearby player");
+    assert_eq!(stdlib.active_boss_hud.as_ref().map(|b| b.3), Some(BossPhase::RadialNova));
+
+    // 3. Drink Health Potion with [Q] -> restores HP & consumes 1 potion
+    let hp_before = stdlib.player_hp;
+    input.begin_frame();
+    input.set_source(InputSource::Key("Q".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert!(stdlib.player_hp > hp_before);
+    assert_eq!(*stdlib.inventory.get("HealthPotion").unwrap_or(&0), 2);
+}
+
+#[test]
+fn platformer_2d_lands_on_elevated_platform_and_topdown_blocks_walls() {
+    // 1. Platformer 2D lands on elevated static platform at y = 1.0
+    let mut p_scene = SceneDocument::new("Plat2D", SceneMode::D2);
+    let mut hero = EntityBlueprint::new("Hero2D");
+    hero.tag = Some("Player".into());
+    hero.transform = Transform3D::from_xyz(0.0, 1.8, 0.0);
+    hero.scripts.push(ScriptAttachment {
+        script_uri: "luro.movement.platformer_2d".into(),
+        params: BTreeMap::new(),
+    });
+    let hero_id = hero.uuid;
+    p_scene.entities.push(hero);
+
+    let mut plat = EntityBlueprint::new("HighPlat");
+    plat.transform = Transform3D::from_xyz(0.0, 0.5, 0.0);
+    plat.rigid_body = Some(RigidBodyKind::Static);
+    plat.collider = Some(ColliderShape::Box {
+        half_extents: [3.0, 0.25, 0.5],
+    });
+    p_scene.entities.push(plat);
+
+    let mut world = LuroWorld::from_scene(&p_scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    let input = InputState::new(InputMap::default_action_map());
+    for _ in 0..30 {
+        stdlib.tick(&mut world, &input, 1.0 / 30.0);
+    }
+    let pos = world.ecs.get::<&Transform3D>(world.entity_by_uuid(hero_id).unwrap()).unwrap().position;
+    assert!((pos.y - 1.25).abs() < 0.08, "Hero should land on top of elevated platform (y=1.25), got {}", pos.y);
+
+    // 2. Top-Down 2D stops cleanly at dungeon wall
+    let td = procedural::generate_topdown_dungeon_scene("DungeonWallTest");
+    let mut td_world = LuroWorld::from_scene(&td);
+    let mut td_stdlib = StdlibRuntimeState::default();
+    let mut td_input = InputState::new(InputMap::default_action_map());
+    td_input.set_source(InputSource::Key("W".into()), true);
+    for _ in 0..60 {
+        td_stdlib.tick(&mut td_world, &td_input, 1.0 / 30.0);
+    }
+    let p_y = td_world
+        .ecs
+        .query::<(&Tag, &Transform3D)>()
+        .iter()
+        .find(|(_, (t, _))| t.0 == "Player")
+        .map(|(_, (_, tr))| tr.position.y)
+        .unwrap();
+    assert!(p_y < 3.6, "Top-down player should be blocked by WallNorth (y=4.2), got {p_y}");
+}
+
+#[test]
+fn portal_triggers_level_transition_and_combat_spawns_popups_and_shake() {
+    let mut scene = procedural::generate_3d_adventure_scene("PortalTest", 42);
+    // Place player right inside TemplePortal (0, 0, -6.5)
+    for e in &mut scene.entities {
+        if e.tag.as_deref() == Some("Player") {
+            e.transform.position = Vec3::new(0.0, 0.85, -6.0);
+        }
+    }
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    let mut input = InputState::new(InputMap::default_action_map());
+
+    input.set_source(InputSource::Key("E".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert_eq!(stdlib.pending_scene_transition.as_deref(), Some("template://fps"));
+
+    let next_doc = procedural::resolve_scene_target("template://fps").expect("resolve portal target");
+    assert_eq!(next_doc.mode, SceneMode::D3);
+
+    stdlib.score = 120;
+    stdlib.reset_for_scene_transition();
+    assert_eq!(stdlib.score, 120, "Score should persist across portal level transitions");
+    assert!(stdlib.pending_scene_transition.is_none());
+}
+
+#[test]
+fn dialogue_shop_upgrades_sword_and_checkpoint_respawns_player() {
+    let mut scene = SceneDocument::new("ShopAndCheckpointTest", SceneMode::D3);
+    let mut player = EntityBlueprint::new("HeroPlayer");
+    player.tag = Some("Player".into());
+    player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+    player.scripts.push(ScriptAttachment {
+        script_uri: "luro.movement.tps_3d".into(),
+        params: BTreeMap::new(),
+    });
+    let player_id = player.uuid;
+    scene.entities.push(player);
+
+    let mut elder = EntityBlueprint::new("Merchant");
+    elder.tag = Some("Npc".into());
+    elder.transform = Transform3D::from_xyz(1.0, 0.85, 0.0);
+    elder.scripts.push(ScriptAttachment {
+        script_uri: "luro.npc.dialogue".into(),
+        params: BTreeMap::new(),
+    });
+    scene.entities.push(elder);
+
+    let mut cp = EntityBlueprint::new("CheckpointShrine");
+    cp.transform = Transform3D::from_xyz(0.5, 0.0, 0.0);
+    cp.scripts.push(ScriptAttachment {
+        script_uri: "luro.gameplay.checkpoint".into(),
+        params: BTreeMap::new(),
+    });
+    scene.entities.push(cp);
+
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    stdlib.score = 100;
+    let mut input = InputState::new(InputMap::default_action_map());
+
+    // Trigger checkpoint & open merchant dialogue
+    input.set_source(InputSource::Key("E".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert!(stdlib.last_checkpoint_pos.is_some());
+    assert!(stdlib.active_dialogue.is_some());
+
+    // Buy sword upgrade with key [2] (choice_2, costs 50 pts -> +15 melee damage)
+    input.begin_frame();
+    input.set_source(InputSource::Key("E".into()), false);
+    input.set_source(InputSource::Key("2".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert!((stdlib.player_melee_damage - 50.0).abs() < 1e-4);
+
+    // Move player away, defeat them, then press Space to respawn back at checkpoint!
+    {
+        let pe = world.entity_by_uuid(player_id).unwrap();
+        world.ecs.get::<&mut Transform3D>(pe).unwrap().position = Vec3::new(15.0, 0.85, 15.0);
+    }
+    stdlib.player_hp = 0.0;
+    stdlib.game_status = GamePlayStatus::Defeated;
+    input.begin_frame();
+    input.set_source(InputSource::Key("2".into()), false);
+    input.set_source(InputSource::Key("Space".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+
+    let respawn_pos = world
+        .ecs
+        .get::<&Transform3D>(world.entity_by_uuid(player_id).unwrap())
+        .unwrap()
+        .position;
+    assert!((respawn_pos.x - 0.5).abs() < 0.1, "Player should respawn at checkpoint x=0.5, got {}", respawn_pos.x);
+    assert_eq!(stdlib.game_status, GamePlayStatus::Playing);
+}
+
+#[test]
+fn enemy_hit_flash_restores_color_and_boss_nova_spawns_shockwave_ring() {
+    let mut scene = SceneDocument::new("VfxFeedbackTest", SceneMode::D3);
+    let mut player = EntityBlueprint::new("HeroPlayer");
+    player.tag = Some("Player".into());
+    player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+    player.scripts.push(ScriptAttachment {
+        script_uri: "luro.movement.tps_3d".into(),
+        params: BTreeMap::new(),
+    });
+    scene.entities.push(player);
+
+    let orig_col = [0.2, 0.4, 0.9, 1.0];
+    let mut enemy = EntityBlueprint::new("Guard");
+    enemy.tag = Some("Enemy".into());
+    enemy.transform = Transform3D::from_xyz(0.0, 1.0, 2.0);
+    enemy.mesh = Some(MeshComponent::primitive("builtin://sentinel", orig_col));
+    let enemy_id = enemy.uuid;
+    scene.entities.push(enemy);
+
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    let mut input = InputState::new(InputMap::default_action_map());
+
+    // Slash triggers bright hit-flash
+    input.set_source(InputSource::Key("F".into()), true);
+    stdlib.tick(&mut world, &input, 0.02);
+    let flashed_col = world
+        .ecs
+        .get::<&MeshComponent>(world.entity_by_uuid(enemy_id).unwrap())
+        .unwrap()
+        .base_color;
+    assert!(flashed_col[0] > 1.5, "Hit enemy should flash bright white-orange");
+
+    // After 0.2s, original color restores cleanly
+    input.begin_frame();
+    input.set_source(InputSource::Key("F".into()), false);
+    stdlib.tick(&mut world, &input, 0.20);
+    let restored_col = world
+        .ecs
+        .get::<&MeshComponent>(world.entity_by_uuid(enemy_id).unwrap())
+        .unwrap()
+        .base_color;
+    assert_eq!(restored_col, orig_col);
+}
+
+#[test]
+fn dodge_dash_grants_iframes_and_melee_breaks_wooden_crates_for_loot() {
+    let mut scene = SceneDocument::new("DodgeAndCrates", SceneMode::D3);
+    scene.environment.cycle_speed = 2.0;
+
+    let mut player = EntityBlueprint::new("HeroPlayer");
+    player.tag = Some("Player".into());
+    player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+    player.scripts.push(ScriptAttachment {
+        script_uri: "luro.movement.tps_3d".into(),
+        params: BTreeMap::new(),
+    });
+    scene.entities.push(player);
+
+    let mut crate_bp = EntityBlueprint::new("SupplyCrate_1");
+    crate_bp.transform = Transform3D::from_xyz(0.0, 0.5, 1.5);
+    crate_bp.mesh = Some(MeshComponent::primitive("builtin://crate_wood", [1.0; 4]));
+    let crate_id = crate_bp.uuid;
+    scene.entities.push(crate_bp);
+
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    let mut input = InputState::new(InputMap::default_action_map());
+
+    // 1. Dodge Dash on [C] grants i-frames & bursts forward
+    input.set_source(InputSource::Key("C".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert!(stdlib.player_invuln_timer > 0.2);
+    assert!(stdlib.player_dodge_timer > 0.1);
+    assert!(world.environment.time_of_day > 11.5);
+
+    // 2. Melee slash [F] breaks the wooden crate and awards loot (potion or score)
+    let pots_before = *stdlib.inventory.get("HealthPotion").unwrap_or(&0);
+    let score_before = stdlib.score;
+    input.begin_frame();
+    input.set_source(InputSource::Key("C".into()), false);
+    input.set_source(InputSource::Key("F".into()), true);
+    stdlib.tick(&mut world, &input, 0.05);
+    assert!(world.entity_by_uuid(crate_id).is_none(), "Crate should be shattered");
+    assert!(
+        *stdlib.inventory.get("HealthPotion").unwrap_or(&0) > pots_before || stdlib.score > score_before,
+        "Shattering crate should grant potion or gold loot"
+    );
+}
+
+#[test]
+fn moving_platform_oscillates_and_jump_pad_launches_player() {
+    let mut scene = SceneDocument::new("PlatformAndPad", SceneMode::D3);
+    let mut player = EntityBlueprint::new("HeroPlayer");
+    player.tag = Some("Player".into());
+    player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+    player.scripts.push(ScriptAttachment {
+        script_uri: "luro.movement.tps_3d".into(),
+        params: BTreeMap::new(),
+    });
+    let player_id = player.uuid;
+    scene.entities.push(player);
+
+    let mut pad = EntityBlueprint::new("JumpPad");
+    pad.transform = Transform3D::from_xyz(0.0, 0.2, 0.0);
+    pad.scripts.push(ScriptAttachment {
+        script_uri: "luro.gameplay.jump_pad".into(),
+        params: BTreeMap::from([("launch_force".into(), "20.0".into())]),
+    });
+    scene.entities.push(pad);
+
+    let mut plat = EntityBlueprint::new("Mover");
+    plat.transform = Transform3D::from_xyz(5.0, 1.0, 0.0);
+    plat.scripts.push(ScriptAttachment {
+        script_uri: "luro.gameplay.moving_platform".into(),
+        params: BTreeMap::from([("axis".into(), "x".into()), ("distance".into(), "4.0".into()), ("speed".into(), "2.0".into())]),
+    });
+    let plat_id = plat.uuid;
+    scene.entities.push(plat);
+
+    let mut world = LuroWorld::from_scene(&scene);
+    let mut stdlib = StdlibRuntimeState::default();
+    let input = InputState::new(InputMap::default_action_map());
+
+    stdlib.tick(&mut world, &input, 0.25);
+    assert!(*stdlib.vertical_velocity.get(&player_id).unwrap_or(&0.0) >= 19.0);
+    let plat_pos = world.ecs.get::<&Transform3D>(world.entity_by_uuid(plat_id).unwrap()).unwrap().position;
+    assert!(plat_pos.x > 6.5, "Moving platform should oscillate along +X, got {}", plat_pos.x);
+}

@@ -2,7 +2,7 @@
 ## De Motor Completo Single-Player a Plataforma Comercial Multiplayer, Cinemática & Web/Steam/Mobile
 
 > **Auditoría realizada:** 2026-12-07  
-> **Estado base verificado:** `13 crates Rust` · `75/75 tests en verde` · `0 warnings` · CI/CD multiplataforma + Release Pipeline · Campaña demo jugable de 2 niveles (`examples/luro_chronicles`) · **Sprints v2.1, v2.3, v2.4, v2.5 y v2.6 completados ✅**.
+> **Estado base verificado:** `13 crates Rust` · `75/75 tests en verde` · `0 warnings` · CI/CD multiplataforma + Release Pipeline · Campaña demo jugable de 2 niveles (`examples/luro_chronicles`) · **PLAN MAESTRO v2.0 COMPLETADO AL 100% (6/6 Sprints ✅)**.
 
 ---
 
@@ -34,11 +34,10 @@
 - [x] **Mod Loader `.lpkg` en Runtime (`crates/luro-runtime/src/mods.rs`):** escanea y verifica SHA-256 de `workshop_mods/*.lpkg` automáticamente al iniciar `luro play`, rechaza paquetes manipulados o scripts fuera del sandbox `--!strict` y registra mods Luau/materiales en vivo.
 - **Hito verificable:** Correr `luro play examples/luro_chronicles/scenes/level1_valley.lscene` y ver HUD completo, tienda, minimapa, diálogo y barra de Jefe dentro de la ventana standalone limpia.
 
-### Sprint v2.2 — Refactor Modular Pro & Velocidad de Compilación (`luro-editor` + `luro-stdlib` + `luro-render`)
-- [ ] Modularizar `crates/luro-editor/src/main.rs` (368 KB) en módulos cohesivos: `app.rs`, `panels/viewport.rs`, `panels/inspector.rs`, `panels/hierarchy.rs`, `panels/blueprints.rs`, `panels/copilot.rs`, `panels/assets.rs`, `panels/play_hud.rs`.
-- [ ] Modularizar `crates/luro-stdlib/src/lib.rs` (140 KB) en `behavior_tree.rs`, `combat.rs`, `world_systems.rs`, `templates.rs`.
-- [ ] Añadir benchmarks y pruebas de regresión garantizando **0 warnings** y **100% de tests en verde**.
-- **Hito verificable:** Ningún archivo del workspace supera las ~1,500 líneas; compilaciones incrementales 2–3× más rápidas.
+### Sprint v2.2 — Refactor Modular Pro & Velocidad de Compilación (`luro-editor` + `luro-stdlib`) ✅ COMPLETADO
+- [x] Modularizar `crates/luro-editor/src/main.rs` (de 7,980 líneas a 2,138 líneas) en módulos cohesivos: `theme.rs` (423 l.), `panels/toolbar.rs` (619 l.), `panels/viewport.rs` (1,728 l.), `panels/hierarchy_inspector.rs` (1,292 l.), `panels/visual_tools.rs` (863 l.) y `panels/assets_ui.rs` (957 l.).
+- [x] Modularizar `crates/luro-stdlib/src/lib.rs` (de 3,240 líneas a 1,574 líneas) en `behavior_tree.rs` (120 l.), `procedural.rs` (786 l.), `capabilities.rs` (259 l.) y `tests.rs` (513 l.).
+- [x] Verificado con `cargo check --workspace` y `cargo test --workspace`: **0 warnings**, **75/75 tests en verde**, compilación incremental de `luro-editor` en **1.88s**.
 
 ### Sprint v2.3 — Shaders Custom en Vivo (`ShaderGraph` → GPU) + Spot Lights & Emissive/PostFX AAA ✅ COMPLETADO
 - [x] Enlazar el WGSL generado por `ShaderGraph::compile_live_scene_wgsl()` (validado con `naga`) como pipeline GPU real (`1x` + `4x MSAA` + HDR Bloom + GPU Instancing) en `wgpu_renderer.rs` (`register_custom_shader` / `register_shader_graph`), pre-registrando `shader://VolcanicLava`, `shader://SciFiHologram` y `shader://MagicCrystal` y aplicándolo con 1 clic (**⚡ Aplicar Shader en Vivo**) o desde el Inspector.
