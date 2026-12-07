@@ -314,6 +314,7 @@ struct LuroEditorApp {
     camera_bookmarks: [Option<(Vec3, Vec3)>; 4],
     camera_glide_target: Option<(Vec3, Vec3)>,
     turntable_mode: bool,
+    autosave_timer: f32,
 
     // Multimodal PBR & 3D Generator
     mm_config: MultimodalConfig,
@@ -668,6 +669,7 @@ impl LuroEditorApp {
             camera_bookmarks: [None, None, None, None],
             camera_glide_target: None,
             turntable_mode: false,
+            autosave_timer: 0.0,
             mm_config: MultimodalConfig::default(),
             mm_pbr_prompt: "piedra volcanica con grietas de lava".into(),
             mm_model_prompt: "torre oscura de cristal".into(),
@@ -1968,6 +1970,16 @@ impl LuroEditorApp {
                         ui.separator();
                         if ui.button("Guardar Escena (Ctrl+S)").clicked() {
                             self.save_current_scene();
+                            ui.close_menu();
+                        }
+                        if ui.button("Restaurar Autosave (.luro/autosave.lscene)").clicked() {
+                            match SceneDocument::load_from_file(".luro/autosave.lscene") {
+                                Ok(doc) => {
+                                    self.load_scene_doc(doc, "Autosave");
+                                    self.toast("Escena restaurada desde Autosave");
+                                }
+                                Err(_) => self.toast("No existe .luro/autosave.lscene todavía"),
+                            }
                             ui.close_menu();
                         }
                         if ui.button("Exportar (Steam / Android / iOS)").clicked() {
@@ -3751,6 +3763,40 @@ impl LuroEditorApp {
                 }
             }
 
+            if self.session.play_state == EditorPlayState::Paused {
+                ui.painter().rect_filled(rect, 0.0, egui::Color32::from_rgba_unmultiplied(8, 12, 22, 165));
+                let p_rect = egui::Rect::from_center_size(rect.center(), egui::vec2(290.0, 175.0));
+                ui.painter().rect_filled(p_rect, 10.0, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 245));
+                ui.painter().rect_stroke(p_rect, 10.0, egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(56, 189, 248)));
+                ui.painter().text(
+                    p_rect.min + egui::vec2(p_rect.width() * 0.5, 28.0),
+                    egui::Align2::CENTER_CENTER,
+                    "JUEGO PAUSADO",
+                    egui::FontId::proportional(18.0),
+                    egui::Color32::WHITE,
+                );
+                let mut pause_ui = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(p_rect.shrink2(egui::vec2(24.0, 52.0)))
+                        .layout(egui::Layout::top_down_justified(egui::Align::Center)),
+                );
+                if pause_ui.button("Continuar (ESC)").clicked() {
+                    self.session.play_state = EditorPlayState::Playing;
+                }
+                pause_ui.add_space(6.0);
+                if pause_ui.button("Detener y Volver al Editor").clicked() {
+                    if let Some(restored) = self.session.stop_play_mode() {
+                        self.world = restored;
+                        self.physics.reset(self.world.mode);
+                        self.stdlib.reset();
+                        self.scripts.reset_runtime_state();
+                        self.audio.stop_music();
+                        self.anim_clip_idx = 0;
+                        self.toast("Escena restaurada");
+                    }
+                }
+            }
+
             // Drag & Drop target on Viewport (from Content Browser Prefabs / GLB / Assets!)
             if self.dragging_asset.is_some() {
                 if let Some(pointer) = ui.input(|i| i.pointer.hover_pos()) {
@@ -4113,6 +4159,14 @@ impl LuroEditorApp {
                     special_prefab = Some(5);
                     ui.close_menu();
                 }
+                if ui.button("Trampolín / Jump Pad").clicked() {
+                    special_prefab = Some(6);
+                    ui.close_menu();
+                }
+                if ui.button("Plataforma Móvil 3D").clicked() {
+                    special_prefab = Some(7);
+                    ui.close_menu();
+                }
                 if let Some(kind) = special_prefab {
                     let before = self.world.to_scene_document();
                     let p = self.camera.target;
@@ -4173,7 +4227,7 @@ impl LuroEditorApp {
                             });
                             e
                         }
-                        _ => {
+                        5 => {
                             let mut e = EntityBlueprint::new(format!("Checkpoint_{}", self.world.entity_count() + 1));
                             e.transform = Transform3D::from_xyz(p.x, gy + 0.35, p.z);
                             e.mesh = Some(MeshComponent::primitive("builtin://crystal", [0.22, 0.88, 1.0, 1.0]));
@@ -4182,6 +4236,35 @@ impl LuroEditorApp {
                             e.scripts.push(ScriptAttachment {
                                 script_uri: "luro.gameplay.checkpoint".into(),
                                 params: BTreeMap::new(),
+                            });
+                            e
+                        }
+                        6 => {
+                            let mut e = EntityBlueprint::new(format!("JumpPad_{}", self.world.entity_count() + 1));
+                            e.transform = Transform3D::from_xyz(p.x, gy + 0.12, p.z);
+                            e.transform.scale = Vec3::new(1.6, 0.22, 1.6);
+                            e.mesh = Some(MeshComponent::primitive("builtin://cube", [0.16, 0.96, 0.62, 1.0]));
+                            e.light = Some(LightComponent { kind: LightKind::Point, color: [0.16, 0.96, 0.62], intensity: 2.8, shadows: false });
+                            e.scripts.push(ScriptAttachment {
+                                script_uri: "luro.gameplay.jump_pad".into(),
+                                params: BTreeMap::from([("launch_force".into(), "19.0".into())]),
+                            });
+                            e
+                        }
+                        _ => {
+                            let mut e = EntityBlueprint::new(format!("MovingPlatform_{}", self.world.entity_count() + 1));
+                            e.transform = Transform3D::from_xyz(p.x, gy + 1.1, p.z);
+                            e.transform.scale = Vec3::new(3.0, 0.35, 3.0);
+                            e.mesh = Some(MeshComponent::primitive("builtin://cube", [0.35, 0.72, 0.96, 1.0]));
+                            e.rigid_body = Some(RigidBodyKind::Static);
+                            e.collider = Some(ColliderShape::Box { half_extents: [1.5, 0.18, 1.5] });
+                            e.scripts.push(ScriptAttachment {
+                                script_uri: "luro.gameplay.moving_platform".into(),
+                                params: BTreeMap::from([
+                                    ("axis".into(), "x".into()),
+                                    ("distance".into(), "3.5".into()),
+                                    ("speed".into(), "1.6".into()),
+                                ]),
                             });
                             e
                         }
@@ -7128,6 +7211,25 @@ impl eframe::App for LuroEditorApp {
                     self.camera_glide_target = None;
                 }
             }
+            // Periodic silent background Autosave every 60s in Edit Mode
+            self.autosave_timer += dt;
+            if self.autosave_timer >= 60.0 {
+                self.autosave_timer = 0.0;
+                let _ = std::fs::create_dir_all(".luro");
+                let _ = self.world.to_scene_document().save_to_file(".luro/autosave.lscene");
+            }
+        }
+
+        // ESC toggles Pause Menu cleanly while in Play Mode!
+        if self.session.play_state != EditorPlayState::Editing
+            && !ctx.wants_keyboard_input()
+            && ctx.input(|i| i.key_pressed(egui::Key::Escape))
+        {
+            self.session.play_state = match self.session.play_state {
+                EditorPlayState::Playing => EditorPlayState::Paused,
+                EditorPlayState::Paused => EditorPlayState::Playing,
+                EditorPlayState::Editing => EditorPlayState::Editing,
+            };
         }
 
         self.tick_live_ai(dt);

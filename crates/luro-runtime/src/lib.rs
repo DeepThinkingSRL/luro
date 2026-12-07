@@ -384,6 +384,7 @@ pub fn run_standalone_window(doc: SceneDocument, window_title: String) -> Result
         gpu: None,
         last_frame: Instant::now(),
         title_refresh_timer: 0.0,
+        paused: false,
     };
     event_loop
         .run_app(&mut app)
@@ -405,6 +406,7 @@ struct StandaloneApp {
     gpu: Option<GpuState>,
     last_frame: Instant,
     title_refresh_timer: f32,
+    paused: bool,
 }
 
 impl ApplicationHandler for StandaloneApp {
@@ -518,6 +520,10 @@ impl ApplicationHandler for StandaloneApp {
                             let _ = self.runtime.load_game_slot("quicksave.json");
                             None
                         }
+                        KeyCode::KeyP if down => {
+                            self.paused = !self.paused;
+                            None
+                        }
                         KeyCode::Escape if down => {
                             event_loop.exit();
                             None
@@ -546,16 +552,22 @@ impl ApplicationHandler for StandaloneApp {
                 let dt = (now - self.last_frame).as_secs_f64().min(0.05);
                 self.last_frame = now;
 
-                let _ = self.runtime.step_simulation(dt);
+                if !self.paused {
+                    let _ = self.runtime.step_simulation(dt);
+                }
 
                 self.title_refresh_timer += dt as f32;
                 if self.title_refresh_timer >= 0.25 {
                     self.title_refresh_timer = 0.0;
                     if let Some(w) = &self.window {
-                        let status_tag = match self.runtime.stdlib.game_status {
-                            GamePlayStatus::Playing => "",
-                            GamePlayStatus::Victory => " | VICTORY!",
-                            GamePlayStatus::Defeated => " | DEFEATED (Press E/Space)",
+                        let status_tag = if self.paused {
+                            " | PAUSED (Press P)"
+                        } else {
+                            match self.runtime.stdlib.game_status {
+                                GamePlayStatus::Playing => "",
+                                GamePlayStatus::Victory => " | VICTORY!",
+                                GamePlayStatus::Defeated => " | DEFEATED (Press E/Space)",
+                            }
                         };
                         w.set_title(&format!(
                             "{} — HP {:.0}/{:.0} | Score {} | KO {}{}",

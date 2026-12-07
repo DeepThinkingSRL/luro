@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-06  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `64/64` tests en verde (`cargo test --workspace`), Sistema de Clima GPU en vivo (Lluvia, Nieve, Brasas) + Ciclo Día/Noche animado, Dodge Dash `[C]` con i-frames, Cajas Destructibles con loot, Bookmarks de Cámara (`Ctrl+1..4`/`1..4`) + Turntable 360°, Selector rápido de Escenas, persistencia real de relieve de terreno esculpido en `.lscene`/`.lpak`/`luro play`, Hit-Flash en enemigos, Anillo de Choque Nova del Jefe + proyectiles plasma con PointLight dinámica, Mini-Mapa táctico y `F5`/`F9` QuickSave en Play Mode, 9 presets PBR en 1 clic, CI multiplataforma + Release Pipeline en `.github/workflows/`, campaña showcase multinivel en `examples/luro_chronicles/`, `README.md` actualizado y CLI `luro doctor` / `luro build` / `luro smoke` verificados E2E.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `66/66` tests en verde (`cargo test --workspace`), Plan Maestro v1.0 completado al 100% y **Plan Maestro v2.0 (`docs/V2_MASTERPLAN.md`)** definido y listo para arrancar. Incluye: Copiloto IA con Clima/Ciclo/Checkpoints/Trampolines/Plataformas, Plataformas Móviles + Jump Pads, Menú de Pausa `ESC` + Autosave automático cada 60s, Sistema de Clima GPU (Lluvia/Nieve/Brasas) + Ciclo Día/Noche, Dodge Dash `[C]` con i-frames, Cajas Destructibles, Bookmarks de Cámara + Turntable 360°, persistencia de terreno esculpido, Hit-Flash + Anillo Nova del Jefe, Mini-Mapa táctico, `F5`/`F9` QuickSave, Visual Blueprints `.lblueprint`, CI/CD + Release Pipeline y campaña demo 2 niveles `examples/luro_chronicles/`.
 
 ---
 
@@ -87,11 +87,18 @@
 - [x] **CI/CD Multiplataforma, Release Pipeline, Prefabs `+ Crear` y Campaña Demo `examples/luro_chronicles/`:** `.github/workflows/ci.yml` (con librerías Linux audio/windowing, caché Rust, `luro doctor` y `luro smoke`) + `.github/workflows/release.yml` (empaquetado automático de binarios Windows/Linux/macOS en tags `v*`); 5 prefabs gameplay/VFX en 1 clic en `+ Crear` del Editor (`Hoguera`, `Jefe Guardián`, `NPC Tienda`, `Portal`, `Checkpoint`); campaña demo jugable de 2 niveles (`level1_valley.lscene` ↔ `level2_citadel.lscene` + `boss_aura_crystal.lblueprint`) y `README.md` v1.0 actualizado.
 - [x] **Persistencia de Terreno Esculpido, VFX de Combate AAA, Mini-Mapa Táctico, QuickSave en Editor & Presets PBR (`luro-core` + `luro-stdlib` + `luro-runtime` + `luro-editor`):** `TerrainHeightData` guardado y restaurado dentro de `.lscene`/`.lpak` y `luro play`; Hit-Flash blanco-naranja en enemigos golpeados con restauración automática de color; Anillo de Choque expansivo con luz y chispas en la Nova Radial del Jefe + `PointLight` cian en disparos de plasma; Mini-Mapa táctico circular en Play Mode (Jugador, Jefe, Enemigos, Cristales, NPCs, Portales); `F5` QuickSave / `F9` QuickLoad directo en Play Mode del Editor; y 9 presets PBR en 1 clic en el Inspector (`Mate`, `Plástico`, `Acero`, `Oro`, `Cristal`, `Obsidiana`, `Esmeralda`, `Piedra`, `Madera`).
 - [x] **Clima GPU en Vivo, Ciclo Día/Noche, Dodge Dash `[C]`, Cajas Destructibles, Cámara Cinemática & Selector de Escenas:** `EnvironmentSettings` + `WeatherKind` (`Despejado`, `Lluvia`, `Nieve`, `Brasas`) persistentes en `.lscene` con partículas GPU centradas en cámara y ciclo solar animado en vivo; acción `dodge` (`[C]`) con burst e i-frames; cajas de madera destructibles con chispas y loot (Poción / +20 oro); menú `Clima`, menú `Cámara` (**Turntable 360°** + **Bookmarks `Ctrl+1..4` / `1..4`** con desplazamiento suave) y acceso directo a la campaña en `Archivo`.
+- [x] **Copiloto IA de Clima/Trampolines/Plataformas, Plataformas Móviles, Jump Pads, Pausa `ESC` & Autosave:** `AiToolCall::SetAtmosphere` y Copiloto 0-tokens controlan clima GPU, ciclo día/noche, checkpoints, trampolines y plataformas móviles; `luro.gameplay.moving_platform` (transporta al jugador) y `luro.gameplay.jump_pad`; Menú de Pausa `ESC` en Play Mode (`P` en standalone) y backup automático `.luro/autosave.lscene` cada 60s con botón Restaurar.
 
 ---
 
-## 4. Siguiente Fase (Publicación Nativa & Ecosistema)
+## 4. Siguiente Plan Activo: Luro Engine v2.0 (`docs/V2_MASTERPLAN.md`)
 
-Todos los pilares técnicos, gameplay, VFX, clima/atmósfera, demo multinivel y CI/CD de `v0.3 → v1.0` están implementados, compilando con 0 warnings y verificados en GPU/workspace (`64/64` tests). El siguiente paso ya es publicación nativa con SDKs externos del usuario:
+Plan v1.0 completado al 100% (`66/66` tests, 0 warnings). Nuevo roadmap v2.0 en [`docs/V2_MASTERPLAN.md`](./V2_MASTERPLAN.md):
+- **Sprint v2.1:** HUD GPU nativo en `luro-runtime` (`luro play`) + Gamepad + Mod Loader `.lpkg`.
+- **Sprint v2.2:** Refactor modular (`luro-editor/src/panels/*`, `luro-stdlib/src/*`).
+- **Sprint v2.3:** Shaders custom (`ShaderGraph` WGSL) en vivo sobre entidades 3D + Spot Lights + Emissive/PostFX.
+- **Sprint v2.4:** Multiplayer Co-Op nativo (`luro-net`, Host/Join LAN & Direct-IP).
+- **Sprint v2.5:** Cross-Fade Skeletal Blending + Secuenciador Cinemático de cámaras y diálogos.
+- **Sprint v2.6:** Exportador WebGPU/WASM (`luro build --target web` para itch.io) + Project Hub.
 - Instalar `cargo-ndk` + Android NDK para compilar `.apk`/`.aab` firmados desde `dist/android/`.
 - Activar la dependencia nativa `steamworks-rs` con tu AppID comercial en Steamworks Partner sobre `luro-runtime::SteamPlatform`.

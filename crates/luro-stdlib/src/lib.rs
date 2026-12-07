@@ -259,6 +259,7 @@ pub struct StdlibRuntimeState {
     pub projectiles: Vec<ActiveProjectile>,
     pub hit_flashes: HashMap<Uuid, (f32, [f32; 4])>,
     pub transient_vfx: Vec<(Uuid, f32, f32)>,
+    pub platform_anchors: HashMap<Uuid, Vec3>,
     pub inventory: BTreeMap<String, u32>,
     pub quests: Vec<QuestEntry>,
     quests_initialized: bool,
@@ -305,6 +306,7 @@ impl Default for StdlibRuntimeState {
             projectiles: Vec::new(),
             hit_flashes: HashMap::new(),
             transient_vfx: Vec::new(),
+            platform_anchors: HashMap::new(),
             inventory: BTreeMap::from([("HealthPotion".into(), 2)]),
             quests: Vec::new(),
             quests_initialized: false,
@@ -349,6 +351,7 @@ impl StdlibRuntimeState {
         self.projectiles.clear();
         self.hit_flashes.clear();
         self.transient_vfx.clear();
+        self.platform_anchors.clear();
         self.inventory = BTreeMap::from([("HealthPotion".into(), 2)]);
         self.quests.clear();
         self.quests_initialized = false;
@@ -380,6 +383,7 @@ impl StdlibRuntimeState {
         self.projectiles.clear();
         self.hit_flashes.clear();
         self.transient_vfx.clear();
+        self.platform_anchors.clear();
         self.quests.clear();
         self.quests_initialized = false;
         self.last_checkpoint_pos = None;
@@ -1254,6 +1258,52 @@ impl StdlibRuntimeState {
                                 self.player_hp = (self.player_hp + 25.0).min(self.player_max_hp);
                                 self.spawn_popup(cp, "CHECKPOINT GUARDADO!", [56, 189, 248]);
                                 self.events_emitted.push("sfx:coin".into());
+                            }
+                        }
+                    }
+                }
+                "luro.gameplay.moving_platform" => {
+                    let axis = params.get("axis").map(String::as_str).unwrap_or("x");
+                    let distance = parse_f32(params, "distance", 3.5);
+                    let speed = parse_f32(params, "speed", 1.6);
+                    let cur_pos = world.ecs.get::<&Transform3D>(entity).ok().map(|t| t.position);
+                    if let Some(cur) = cur_pos {
+                        let anchor = *self.platform_anchors.entry(*uuid).or_insert(cur);
+                        let offset_val = (self.elapsed * speed).sin() * distance;
+                        let target = match axis.to_lowercase().as_str() {
+                            "y" => anchor + Vec3::new(0.0, offset_val, 0.0),
+                            "z" => anchor + Vec3::new(0.0, 0.0, offset_val),
+                            _ => anchor + Vec3::new(offset_val, 0.0, 0.0),
+                        };
+                        let delta = target - cur;
+                        if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
+                            t.position = target;
+                        }
+                        // Carry player along if standing on top of the moving platform
+                        if let (Some(p_pos), Some(pid)) = (player_pos, player_uuid) {
+                            let on_top_xz = (p_pos.x - cur.x).abs() < 1.8 && (p_pos.z - cur.z).abs() < 1.8;
+                            let on_top_y = (p_pos.y - cur.y).abs() < 1.4;
+                            if on_top_xz && on_top_y {
+                                if let Some(pe) = world.entity_by_uuid(pid) {
+                                    if let Ok(mut pt) = world.ecs.get::<&mut Transform3D>(pe) {
+                                        pt.position += delta;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                "luro.gameplay.jump_pad" => {
+                    let launch = parse_f32(params, "launch_force", 19.0);
+                    if let (Some(p_pos), Some(pid)) = (player_pos, player_uuid) {
+                        if let Ok(pt) = world.ecs.get::<&Transform3D>(entity) {
+                            let dist = (pt.position - p_pos).length();
+                            let vy = self.vertical_velocity.entry(pid).or_insert(0.0);
+                            if dist < 1.45 && *vy <= 2.0 {
+                                *vy = launch;
+                                self.add_camera_shake(0.26);
+                                self.events_emitted.push("sfx:jump".into());
+                                self.spawn_popup(p_pos, "SUPER SALTO!", [52, 211, 153]);
                             }
                         }
                     }
@@ -3148,5 +3198,45 @@ mod tests {
             *stdlib.inventory.get("HealthPotion").unwrap_or(&0) > pots_before || stdlib.score > score_before,
             "Shattering crate should grant potion or gold loot"
         );
+    }
+
+    #[test]
+    fn moving_platform_oscillates_and_jump_pad_launches_player() {
+        let mut scene = SceneDocument::new("PlatformAndPad", SceneMode::D3);
+        let mut player = EntityBlueprint::new("HeroPlayer");
+        player.tag = Some("Player".into());
+        player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+        player.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.tps_3d".into(),
+            params: BTreeMap::new(),
+        });
+        let player_id = player.uuid;
+        scene.entities.push(player);
+
+        let mut pad = EntityBlueprint::new("JumpPad");
+        pad.transform = Transform3D::from_xyz(0.0, 0.2, 0.0);
+        pad.scripts.push(ScriptAttachment {
+            script_uri: "luro.gameplay.jump_pad".into(),
+            params: BTreeMap::from([("launch_force".into(), "20.0".into())]),
+        });
+        scene.entities.push(pad);
+
+        let mut plat = EntityBlueprint::new("Mover");
+        plat.transform = Transform3D::from_xyz(5.0, 1.0, 0.0);
+        plat.scripts.push(ScriptAttachment {
+            script_uri: "luro.gameplay.moving_platform".into(),
+            params: BTreeMap::from([("axis".into(), "x".into()), ("distance".into(), "4.0".into()), ("speed".into(), "2.0".into())]),
+        });
+        let plat_id = plat.uuid;
+        scene.entities.push(plat);
+
+        let mut world = LuroWorld::from_scene(&scene);
+        let mut stdlib = StdlibRuntimeState::default();
+        let input = InputState::new(InputMap::default_action_map());
+
+        stdlib.tick(&mut world, &input, 0.25);
+        assert!(*stdlib.vertical_velocity.get(&player_id).unwrap_or(&0.0) >= 19.0);
+        let plat_pos = world.ecs.get::<&Transform3D>(world.entity_by_uuid(plat_id).unwrap()).unwrap().position;
+        assert!(plat_pos.x > 6.5, "Moving platform should oscillate along +X, got {}", plat_pos.x);
     }
 }

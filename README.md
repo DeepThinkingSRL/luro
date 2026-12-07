@@ -94,7 +94,7 @@ cargo run -p luro-cli -- build --target steam-windows --scene examples/luro_chro
 cargo run -p luro-cli -- build --target android --scene examples/luro_chronicles/scenes/level1_valley.lscene
 cargo run -p luro-cli -- build --target ios --scene examples/luro_chronicles/scenes/level1_valley.lscene
 
-# 7. Ejecutar toda la suite de pruebas del workspace (64 tests, incluye test GPU wgpu)
+# 7. Ejecutar toda la suite de pruebas del workspace (66 tests, incluye test GPU wgpu)
 cargo test --workspace
 ```
 
@@ -104,6 +104,7 @@ cargo test --workspace
 
 - [Arquitectura Técnica Maestra](docs/ARCHITECTURE.md)
 - [Plan Maestro Pro (v0.3 → v1.0)](docs/PRO_ENGINE_MASTERPLAN.md)
+- [Plan Maestro v2.0 (Multiplayer, Shaders GPU en Vivo, HUD Standalone, WebGPU)](docs/V2_MASTERPLAN.md)
 - [Arquitectura Generativa (Luro Vault & Resolve-Before-Generate)](GENERATIVE_ARCHITECTURE.md)
 - [Plan Maestro y Roadmap por Fases](docs/ROADMAP.md)
 - [Estado Actual & Checkpoint](docs/SESSION_HANDOFF.md)

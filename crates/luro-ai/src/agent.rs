@@ -14,7 +14,7 @@ use glam::{Quat, Vec3};
 use luro_core::{
     AiBudgetMode, ColliderShape, EntityBlueprint, LightComponent, LightKind, LuroWorld,
     MeshComponent, Name, ParticleEmitterComponent, RigidBodyKind, SceneDocument, ScriptAttachment,
-    ScriptList, StableId, Tag, Transform3D,
+    ScriptList, StableId, Tag, Transform3D, WeatherKind,
 };
 use luro_vault::{AssetKind, VaultIndex};
 use serde::{Deserialize, Serialize};
@@ -257,6 +257,10 @@ pub enum AiToolCall {
         sun_color: Option<[f32; 3]>,
         #[serde(default)]
         sun_intensity: Option<f32>,
+        #[serde(default)]
+        weather: Option<String>,
+        #[serde(default)]
+        cycle_speed: Option<f32>,
     },
     SpawnWater {
         #[serde(default = "default_water_name")]
@@ -1164,12 +1168,25 @@ impl AiSceneAgent {
                     ambient_color,
                     sun_color,
                     sun_intensity,
+                    weather,
+                    cycle_speed,
                 } => {
                     if let Some(p) = preset {
                         apply_atmosphere_preset(world, p);
                     }
                     if let Some(amb) = ambient_color {
                         world.ambient_color = *amb;
+                    }
+                    if let Some(w) = weather {
+                        world.environment.weather = match w.to_lowercase().as_str() {
+                            "rain" | "lluvia" => WeatherKind::Rain,
+                            "snow" | "nieve" => WeatherKind::Snow,
+                            "embers" | "brasas" | "volcan" => WeatherKind::Embers,
+                            _ => WeatherKind::Clear,
+                        };
+                    }
+                    if let Some(cs) = cycle_speed {
+                        world.environment.cycle_speed = cs.clamp(0.0, 4.0);
                     }
                     if sun_color.is_some() || sun_intensity.is_some() {
                         for (_e, light) in world.ecs.query_mut::<&mut LightComponent>() {
@@ -1612,6 +1629,90 @@ impl AiSceneAgent {
             vault.record_reuse(400);
             tokens_saved += 400;
             actions.push("Añadido NPC interactivo con misión y diálogo ([E] en Play Mode)".into());
+        }
+
+        // 1H. Dynamic GPU Weather & Day-Night Cycle ("pon nieve", "pon lluvia", "pon brasas", "ciclo dia noche")
+        if lower.contains("nieve") || lower.contains("snow") {
+            world.environment.weather = WeatherKind::Snow;
+            vault.record_reuse(300);
+            tokens_saved += 300;
+            actions.push("Clima GPU cambiado a Nieve en vivo (0 tokens)".into());
+        } else if lower.contains("brasas") || lower.contains("embers") {
+            world.environment.weather = WeatherKind::Embers;
+            vault.record_reuse(300);
+            tokens_saved += 300;
+            actions.push("Clima GPU cambiado a Brasas Volcánicas en vivo (0 tokens)".into());
+        } else if lower.contains("despejado") || lower.contains("sin lluvia") || lower.contains("clear weather") {
+            world.environment.weather = WeatherKind::Clear;
+            vault.record_reuse(200);
+            tokens_saved += 200;
+            actions.push("Clima despejado (0 tokens)".into());
+        } else if lower.contains("lluvia") || lower.contains("rain") {
+            world.environment.weather = WeatherKind::Rain;
+            vault.record_reuse(300);
+            tokens_saved += 300;
+            actions.push("Clima GPU cambiado a Lluvia en vivo (0 tokens)".into());
+        }
+        if lower.contains("ciclo") || lower.contains("day night") || lower.contains("dia y noche") || lower.contains("día y noche") {
+            world.environment.cycle_speed = 1.2;
+            vault.record_reuse(250);
+            tokens_saved += 250;
+            actions.push("Ciclo Día/Noche animado activado (1.2x, 0 tokens)".into());
+        }
+
+        // 1I. Checkpoint / Portal / Jump Pad / Moving Platform / Destructible Crates
+        if lower.contains("checkpoint") {
+            let mut cp = EntityBlueprint::new(format!("Checkpoint_{}", world.entity_count() + 1));
+            let y = height_sampler(0.0, 4.0);
+            cp.transform = Transform3D::from_xyz(0.0, y + 0.35, 4.0);
+            cp.mesh = Some(MeshComponent::primitive("builtin://crystal", [0.22, 0.88, 1.0, 1.0]));
+            cp.light = Some(LightComponent { kind: LightKind::Point, color: [0.22, 0.88, 1.0], intensity: 2.6, shadows: false });
+            cp.particle_emitter = Some(ParticleEmitterComponent::magic());
+            cp.scripts.push(ScriptAttachment { script_uri: "luro.gameplay.checkpoint".into(), params: BTreeMap::new() });
+            focus_entity = Some(cp.uuid);
+            world.spawn_blueprint(&cp);
+            vault.record_reuse(350);
+            tokens_saved += 350;
+            actions.push("Añadido Checkpoint Respawn con aura mágica (0 tokens)".into());
+        }
+        if lower.contains("trampolin") || lower.contains("trampolín") || lower.contains("jump pad") || lower.contains("salto") && lower.contains("pad") {
+            let mut jp = EntityBlueprint::new(format!("JumpPad_{}", world.entity_count() + 1));
+            let y = height_sampler(2.8, 1.8);
+            jp.transform = Transform3D::from_xyz(2.8, y + 0.12, 1.8);
+            jp.transform.scale = Vec3::new(1.6, 0.22, 1.6);
+            jp.mesh = Some(MeshComponent::primitive("builtin://cube", [0.16, 0.96, 0.62, 1.0]));
+            jp.light = Some(LightComponent { kind: LightKind::Point, color: [0.16, 0.96, 0.62], intensity: 2.8, shadows: false });
+            jp.scripts.push(ScriptAttachment {
+                script_uri: "luro.gameplay.jump_pad".into(),
+                params: BTreeMap::from([("launch_force".into(), "19.0".into())]),
+            });
+            focus_entity = Some(jp.uuid);
+            world.spawn_blueprint(&jp);
+            vault.record_reuse(350);
+            tokens_saved += 350;
+            actions.push("Añadido Trampolín / Jump Pad interactivo (0 tokens)".into());
+        }
+        if lower.contains("plataforma movil") || lower.contains("plataforma móvil") || lower.contains("moving platform") {
+            let mut mp = EntityBlueprint::new(format!("MovingPlatform_{}", world.entity_count() + 1));
+            let y = height_sampler(-2.5, 2.5);
+            mp.transform = Transform3D::from_xyz(-2.5, y + 1.1, 2.5);
+            mp.transform.scale = Vec3::new(3.0, 0.35, 3.0);
+            mp.mesh = Some(MeshComponent::primitive("builtin://cube", [0.35, 0.72, 0.96, 1.0]));
+            mp.rigid_body = Some(RigidBodyKind::Static);
+            mp.collider = Some(ColliderShape::Box { half_extents: [1.5, 0.18, 1.5] });
+            mp.scripts.push(ScriptAttachment {
+                script_uri: "luro.gameplay.moving_platform".into(),
+                params: BTreeMap::from([
+                    ("axis".into(), "x".into()),
+                    ("distance".into(), "3.5".into()),
+                    ("speed".into(), "1.6".into()),
+                ]),
+            });
+            focus_entity = Some(mp.uuid);
+            world.spawn_blueprint(&mp);
+            vault.record_reuse(400);
+            tokens_saved += 400;
+            actions.push("Añadida Plataforma Móvil 3D/2D (0 tokens)".into());
         }
 
         // 2. Atmosphere / Lighting presets
@@ -2268,5 +2369,27 @@ mod tests {
             .count()
             >= 2;
         assert!(has_fire_emitter, "Should have spawned GPU particle emitters");
+    }
+
+    #[test]
+    fn copilot_controls_weather_day_night_checkpoint_and_jump_pad() {
+        let doc = luro_stdlib::procedural::generate_3d_adventure_scene("WeatherCopilot", 12);
+        let mut world = LuroWorld::from_scene(&doc);
+        let initial = world.entity_count();
+        let mut vault = VaultIndex::with_stdlib();
+
+        let agent = AiSceneAgent::new(AiBudgetMode::ZeroCostLocal);
+        let reply = agent.execute_prompt(
+            "Pon nieve con ciclo dia y noche, agrega un checkpoint y un trampolin",
+            &mut world,
+            None,
+            &mut vault,
+            None,
+        );
+
+        assert_eq!(reply.tokens_used, 0);
+        assert_eq!(world.environment.weather, WeatherKind::Snow);
+        assert!(world.environment.cycle_speed > 0.5);
+        assert_eq!(world.entity_count(), initial + 2);
     }
 }
