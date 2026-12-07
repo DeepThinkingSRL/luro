@@ -147,11 +147,27 @@ impl QuestEntry {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DialogueEffect {
+    BuyPotion,
+    UpgradeWeapon,
+    FullHeal,
+    Close,
+}
+
+#[derive(Debug, Clone)]
+pub struct DialogueChoice {
+    pub label: String,
+    pub cost_score: u32,
+    pub effect: DialogueEffect,
+}
+
 #[derive(Debug, Clone)]
 pub struct ActiveDialogue {
     pub speaker: String,
     pub text: String,
     pub remaining_time: f32,
+    pub choices: Vec<DialogueChoice>,
 }
 
 /// 3D world-space floating damage/score/heal popup rendered in Play Mode HUD.
@@ -227,6 +243,7 @@ pub struct StdlibRuntimeState {
     pub enemies_defeated: u32,
     pub player_hp: f32,
     pub player_max_hp: f32,
+    pub player_melee_damage: f32,
     pub player_invuln_timer: f32,
     pub player_attack_cooldown: f32,
     pub player_ammo: u32,
@@ -241,6 +258,8 @@ pub struct StdlibRuntimeState {
     pub quests: Vec<QuestEntry>,
     quests_initialized: bool,
     pub talked_npcs: HashSet<Uuid>,
+    pub last_checkpoint_pos: Option<Vec3>,
+    pub activated_checkpoints: HashSet<Uuid>,
     pub active_dialogue: Option<ActiveDialogue>,
     pub nearby_npc_prompt: Option<String>,
     pub camera_shake: f32,
@@ -265,6 +284,7 @@ impl Default for StdlibRuntimeState {
             enemies_defeated: 0,
             player_hp: 100.0,
             player_max_hp: 100.0,
+            player_melee_damage: 35.0,
             player_invuln_timer: 0.0,
             player_attack_cooldown: 0.0,
             player_ammo: 30,
@@ -279,6 +299,8 @@ impl Default for StdlibRuntimeState {
             quests: Vec::new(),
             quests_initialized: false,
             talked_npcs: HashSet::new(),
+            last_checkpoint_pos: None,
+            activated_checkpoints: HashSet::new(),
             active_dialogue: None,
             nearby_npc_prompt: None,
             camera_shake: 0.0,
@@ -303,6 +325,7 @@ impl StdlibRuntimeState {
         self.collected_count = 0;
         self.enemies_defeated = 0;
         self.player_hp = self.player_max_hp;
+        self.player_melee_damage = 35.0;
         self.player_invuln_timer = 0.0;
         self.player_attack_cooldown = 0.0;
         self.player_ammo = self.player_max_ammo;
@@ -316,6 +339,8 @@ impl StdlibRuntimeState {
         self.quests.clear();
         self.quests_initialized = false;
         self.talked_npcs.clear();
+        self.last_checkpoint_pos = None;
+        self.activated_checkpoints.clear();
         self.active_dialogue = None;
         self.nearby_npc_prompt = None;
         self.camera_shake = 0.0;
@@ -341,6 +366,8 @@ impl StdlibRuntimeState {
         self.projectiles.clear();
         self.quests.clear();
         self.quests_initialized = false;
+        self.last_checkpoint_pos = None;
+        self.activated_checkpoints.clear();
         self.active_dialogue = None;
         self.nearby_npc_prompt = None;
         self.floating_popups.clear();
@@ -364,6 +391,66 @@ impl StdlibRuntimeState {
 
     pub fn add_camera_shake(&mut self, amount: f32) {
         self.camera_shake = (self.camera_shake + amount).min(1.0);
+    }
+
+    /// Executes a dialogue/shop choice by index (`0..choices.len()`), spending score & applying rewards.
+    pub fn select_dialogue_choice(&mut self, idx: usize, player_pos: Option<Vec3>) -> bool {
+        let Some(choice) = self
+            .active_dialogue
+            .as_ref()
+            .and_then(|d| d.choices.get(idx))
+            .cloned()
+        else {
+            return false;
+        };
+
+        if self.score < choice.cost_score {
+            if let Some(pp) = player_pos {
+                self.spawn_popup(
+                    pp,
+                    format!("Faltan {} pts", choice.cost_score - self.score),
+                    [248, 113, 113],
+                );
+            }
+            return false;
+        }
+
+        self.score -= choice.cost_score;
+        match choice.effect {
+            DialogueEffect::BuyPotion => {
+                *self.inventory.entry("HealthPotion".into()).or_insert(0) += 1;
+                self.events_emitted.push("sfx:coin".into());
+                if let Some(pp) = player_pos {
+                    self.spawn_popup(pp, "+1 Poción [Q]", [52, 211, 153]);
+                }
+            }
+            DialogueEffect::UpgradeWeapon => {
+                self.player_melee_damage += 15.0;
+                self.events_emitted.push("sfx:victory".into());
+                if let Some(pp) = player_pos {
+                    self.spawn_popup(
+                        pp,
+                        format!("Espada {:.0} DMG!", self.player_melee_damage),
+                        [250, 204, 21],
+                    );
+                }
+            }
+            DialogueEffect::FullHeal => {
+                self.player_hp = self.player_max_hp;
+                self.events_emitted.push("sfx:coin".into());
+                if let Some(pp) = player_pos {
+                    self.spawn_popup(pp, "HP COMPLETO!", [52, 211, 153]);
+                }
+            }
+            DialogueEffect::Close => {
+                self.active_dialogue = None;
+                return true;
+            }
+        }
+        if let Some(dlg) = &mut self.active_dialogue {
+            dlg.remaining_time = 6.5;
+        }
+        true
     }
 
     fn init_quests_from_world(&mut self, world: &LuroWorld) {
@@ -527,6 +614,15 @@ impl StdlibRuntimeState {
                 self.player_hp = self.player_max_hp;
                 self.player_invuln_timer = 1.5;
                 self.game_status = GamePlayStatus::Playing;
+                if let Some(cp) = self.last_checkpoint_pos {
+                    for (_e, (tag, t)) in world.ecs.query_mut::<(&Tag, &mut Transform3D)>() {
+                        if tag.0 == "Player" {
+                            t.position = cp;
+                            break;
+                        }
+                    }
+                    self.spawn_popup(cp, "RESPAWN CHECKPOINT!", [56, 189, 248]);
+                }
                 self.events_emitted.push("game:respawn".into());
             }
             self.sync_ui_canvas(world);
@@ -999,10 +1095,42 @@ impl StdlibRuntimeState {
                                     self.active_dialogue = Some(ActiveDialogue {
                                         speaker: npc_name,
                                         text,
-                                        remaining_time: 6.0,
+                                        remaining_time: 8.5,
+                                        choices: vec![
+                                            DialogueChoice {
+                                                label: "[1] Poción de Vida (25 pts)".into(),
+                                                cost_score: 25,
+                                                effect: DialogueEffect::BuyPotion,
+                                            },
+                                            DialogueChoice {
+                                                label: "[2] Forjar Espada +15 DMG (50 pts)".into(),
+                                                cost_score: 50,
+                                                effect: DialogueEffect::UpgradeWeapon,
+                                            },
+                                            DialogueChoice {
+                                                label: "[3] Curar al Máximo (15 pts)".into(),
+                                                cost_score: 15,
+                                                effect: DialogueEffect::FullHeal,
+                                            },
+                                        ],
                                     });
                                     self.events_emitted.push("sfx:coin".into());
                                 }
+                            }
+                        }
+                    }
+                }
+                "luro.gameplay.checkpoint" => {
+                    if let Some(p_pos) = player_pos {
+                        let cp_pos = world.ecs.get::<&Transform3D>(entity).ok().map(|t| t.position);
+                        if let Some(cp) = cp_pos {
+                            let flat = Vec3::new(cp.x - p_pos.x, 0.0, cp.z - p_pos.z).length();
+                            if flat < 2.2 && self.activated_checkpoints.insert(*uuid) {
+                                let respawn = Vec3::new(cp.x, ground_height(cp.x, cp.z) + 0.85, cp.z);
+                                self.last_checkpoint_pos = Some(respawn);
+                                self.player_hp = (self.player_hp + 25.0).min(self.player_max_hp);
+                                self.spawn_popup(cp, "CHECKPOINT GUARDADO!", [56, 189, 248]);
+                                self.events_emitted.push("sfx:coin".into());
                             }
                         }
                     }
@@ -1105,8 +1233,9 @@ impl StdlibRuntimeState {
                         }
                     }
                     for (enemy_id, kb, e_pos) in hits {
+                        let dmg = self.player_melee_damage;
                         let hp = self.enemy_hp.entry(enemy_id).or_insert(60.0);
-                        *hp -= 35.0;
+                        *hp -= dmg;
                         if *hp <= 0.0 {
                             defeated_enemies.push(enemy_id);
                             self.score += 50;
@@ -1116,7 +1245,7 @@ impl StdlibRuntimeState {
                             self.events_emitted.push("sfx:enemy_defeated".into());
                         } else {
                             self.add_camera_shake(0.24);
-                            self.spawn_popup(e_pos, "-35", [251, 146, 60]);
+                            self.spawn_popup(e_pos, format!("-{dmg:.0}"), [251, 146, 60]);
                             self.events_emitted.push("sfx:enemy_hit".into());
                             if let Some(ent) = world.entity_by_uuid(enemy_id) {
                                 if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(ent) {
@@ -1237,6 +1366,17 @@ impl StdlibRuntimeState {
                 self.game_status = GamePlayStatus::Victory;
                 self.events_emitted.push("sfx:victory".into());
                 self.events_emitted.push("game:victory".into());
+            }
+        }
+
+        // Keyboard shortcut selection for active NPC dialogue / shop choices ([1], [2], [3])
+        if self.active_dialogue.is_some() {
+            if input.is_action_just_pressed("choice_1") {
+                self.select_dialogue_choice(0, player_pos);
+            } else if input.is_action_just_pressed("choice_2") {
+                self.select_dialogue_choice(1, player_pos);
+            } else if input.is_action_just_pressed("choice_3") {
+                self.select_dialogue_choice(2, player_pos);
             }
         }
 
@@ -2496,5 +2636,74 @@ mod tests {
         stdlib.reset_for_scene_transition();
         assert_eq!(stdlib.score, 120, "Score should persist across portal level transitions");
         assert!(stdlib.pending_scene_transition.is_none());
+    }
+
+    #[test]
+    fn dialogue_shop_upgrades_sword_and_checkpoint_respawns_player() {
+        let mut scene = SceneDocument::new("ShopAndCheckpointTest", SceneMode::D3);
+        let mut player = EntityBlueprint::new("HeroPlayer");
+        player.tag = Some("Player".into());
+        player.transform = Transform3D::from_xyz(0.0, 0.85, 0.0);
+        player.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.tps_3d".into(),
+            params: BTreeMap::new(),
+        });
+        let player_id = player.uuid;
+        scene.entities.push(player);
+
+        let mut elder = EntityBlueprint::new("Merchant");
+        elder.tag = Some("Npc".into());
+        elder.transform = Transform3D::from_xyz(1.0, 0.85, 0.0);
+        elder.scripts.push(ScriptAttachment {
+            script_uri: "luro.npc.dialogue".into(),
+            params: BTreeMap::new(),
+        });
+        scene.entities.push(elder);
+
+        let mut cp = EntityBlueprint::new("CheckpointShrine");
+        cp.transform = Transform3D::from_xyz(0.5, 0.0, 0.0);
+        cp.scripts.push(ScriptAttachment {
+            script_uri: "luro.gameplay.checkpoint".into(),
+            params: BTreeMap::new(),
+        });
+        scene.entities.push(cp);
+
+        let mut world = LuroWorld::from_scene(&scene);
+        let mut stdlib = StdlibRuntimeState::default();
+        stdlib.score = 100;
+        let mut input = InputState::new(InputMap::default_action_map());
+
+        // Trigger checkpoint & open merchant dialogue
+        input.set_source(InputSource::Key("E".into()), true);
+        stdlib.tick(&mut world, &input, 0.05);
+        assert!(stdlib.last_checkpoint_pos.is_some());
+        assert!(stdlib.active_dialogue.is_some());
+
+        // Buy sword upgrade with key [2] (choice_2, costs 50 pts -> +15 melee damage)
+        input.begin_frame();
+        input.set_source(InputSource::Key("E".into()), false);
+        input.set_source(InputSource::Key("2".into()), true);
+        stdlib.tick(&mut world, &input, 0.05);
+        assert!((stdlib.player_melee_damage - 50.0).abs() < 1e-4);
+
+        // Move player away, defeat them, then press Space to respawn back at checkpoint!
+        {
+            let pe = world.entity_by_uuid(player_id).unwrap();
+            world.ecs.get::<&mut Transform3D>(pe).unwrap().position = Vec3::new(15.0, 0.85, 15.0);
+        }
+        stdlib.player_hp = 0.0;
+        stdlib.game_status = GamePlayStatus::Defeated;
+        input.begin_frame();
+        input.set_source(InputSource::Key("2".into()), false);
+        input.set_source(InputSource::Key("Space".into()), true);
+        stdlib.tick(&mut world, &input, 0.05);
+
+        let respawn_pos = world
+            .ecs
+            .get::<&Transform3D>(world.entity_by_uuid(player_id).unwrap())
+            .unwrap()
+            .position;
+        assert!((respawn_pos.x - 0.5).abs() < 0.1, "Player should respawn at checkpoint x=0.5, got {}", respawn_pos.x);
+        assert_eq!(stdlib.game_status, GamePlayStatus::Playing);
     }
 }

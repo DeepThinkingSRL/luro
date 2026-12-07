@@ -97,13 +97,15 @@ impl LuroRuntime {
         };
         let mut steam = SteamPlatform::init(".");
         steam.set_rich_presence("status", &format!("Playing {}", doc.name));
+        let input_map = InputMap::load_from_file("controls.json")
+            .unwrap_or_else(|_| InputMap::default_action_map());
         Self {
             world,
             clock: GameClock::new(fixed_hz),
             events: EventBus::new(),
             physics,
             terrain,
-            input: InputState::new(InputMap::default_action_map()),
+            input: InputState::new(input_map),
             audio: AudioEngine::new_silent(),
             scripts: ScriptHost::new(SandboxPolicy::default()),
             stdlib: StdlibRuntimeState::default(),
@@ -492,6 +494,9 @@ impl ApplicationHandler for StandaloneApp {
                         KeyCode::KeyF => Some("F"),
                         KeyCode::KeyE => Some("E"),
                         KeyCode::KeyQ => Some("Q"),
+                        KeyCode::Digit1 => Some("1"),
+                        KeyCode::Digit2 => Some("2"),
+                        KeyCode::Digit3 => Some("3"),
                         KeyCode::F5 if down => {
                             let _ = self.runtime.save_game_slot("quicksave.json");
                             None

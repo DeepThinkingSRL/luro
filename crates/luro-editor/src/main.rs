@@ -44,6 +44,34 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
+const REBIND_KEYS: &[(egui::Key, &str)] = &[
+    (egui::Key::W, "W"),
+    (egui::Key::A, "A"),
+    (egui::Key::S, "S"),
+    (egui::Key::D, "D"),
+    (egui::Key::E, "E"),
+    (egui::Key::F, "F"),
+    (egui::Key::Q, "Q"),
+    (egui::Key::R, "R"),
+    (egui::Key::G, "G"),
+    (egui::Key::H, "H"),
+    (egui::Key::I, "I"),
+    (egui::Key::J, "J"),
+    (egui::Key::K, "K"),
+    (egui::Key::L, "L"),
+    (egui::Key::Z, "Z"),
+    (egui::Key::X, "X"),
+    (egui::Key::C, "C"),
+    (egui::Key::V, "V"),
+    (egui::Key::Space, "Space"),
+    (egui::Key::ArrowUp, "ArrowUp"),
+    (egui::Key::ArrowDown, "ArrowDown"),
+    (egui::Key::ArrowLeft, "ArrowLeft"),
+    (egui::Key::ArrowRight, "ArrowRight"),
+    (egui::Key::Tab, "Tab"),
+    (egui::Key::Enter, "Enter"),
+];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum EditorTab {
     Viewport,
@@ -281,6 +309,7 @@ struct LuroEditorApp {
     behavior_selected_node: Option<u32>,
     behavior_link_source: Option<u32>,
     behavior_file_path: String,
+    rebinding_action: Option<String>,
 
     // Multimodal PBR & 3D Generator
     mm_config: MultimodalConfig,
@@ -631,6 +660,7 @@ impl LuroEditorApp {
             behavior_selected_node: Some(2),
             behavior_link_source: None,
             behavior_file_path: "assets/blueprints/patrol.lblueprint".into(),
+            rebinding_action: None,
             mm_config: MultimodalConfig::default(),
             mm_pbr_prompt: "piedra volcanica con grietas de lava".into(),
             mm_model_prompt: "torre oscura de cristal".into(),
@@ -777,18 +807,36 @@ impl LuroEditorApp {
         if ctx.wants_keyboard_input() {
             return;
         }
+        // If user clicked "Reasignar" in Controles menu, capture next pressed key live!
+        if let Some(action_name) = self.rebinding_action.clone() {
+            let mut captured: Option<&'static str> = None;
+            ctx.input(|i| {
+                for (k, lbl) in REBIND_KEYS {
+                    if i.key_pressed(*k) {
+                        captured = Some(*lbl);
+                        break;
+                    }
+                }
+            });
+            if let Some(new_key) = captured {
+                self.input.map.rebind_primary_key(&action_name, new_key);
+                self.rebinding_action = None;
+                self.toast(format!("Acción '{action_name}' reasignada a [{new_key}]"));
+            }
+            return;
+        }
+
         self.input.begin_frame();
         ctx.input(|i| {
-            self.input.set_source(InputSource::Key("W".into()), i.key_down(egui::Key::W) || i.key_down(egui::Key::ArrowUp));
-            self.input.set_source(InputSource::Key("S".into()), i.key_down(egui::Key::S) || i.key_down(egui::Key::ArrowDown));
-            self.input.set_source(InputSource::Key("A".into()), i.key_down(egui::Key::A) || i.key_down(egui::Key::ArrowLeft));
-            self.input.set_source(InputSource::Key("D".into()), i.key_down(egui::Key::D) || i.key_down(egui::Key::ArrowRight));
-            self.input.set_source(InputSource::Key("Space".into()), i.key_down(egui::Key::Space));
+            // Poll all standard & rebindable keys dynamically
+            for (k, lbl) in REBIND_KEYS {
+                self.input.set_source(InputSource::Key((*lbl).into()), i.key_down(*k));
+            }
             self.input.set_source(InputSource::Key("Shift".into()), i.modifiers.shift);
-            self.input.set_source(InputSource::Key("F".into()), i.key_down(egui::Key::F));
-            self.input.set_source(InputSource::Key("E".into()), i.key_down(egui::Key::E));
-            self.input.set_source(InputSource::Key("Q".into()), i.key_down(egui::Key::Q));
-            if i.key_pressed(egui::Key::F) && self.skinned_rig.clips.len() >= 3 && self.anim_attack_timer <= 0.0 {
+            self.input.set_source(InputSource::Key("1".into()), i.key_down(egui::Key::Num1));
+            self.input.set_source(InputSource::Key("2".into()), i.key_down(egui::Key::Num2));
+            self.input.set_source(InputSource::Key("3".into()), i.key_down(egui::Key::Num3));
+            if self.input.is_action_just_pressed("attack") && self.skinned_rig.clips.len() >= 3 && self.anim_attack_timer <= 0.0 {
                 self.anim_attack_timer = self.skinned_rig.clips[2].duration;
                 self.anim_clip_idx = 2;
                 self.anim_time = 0.0;
@@ -2947,6 +2995,43 @@ impl LuroEditorApp {
                             }
                         });
                     });
+                    ui.menu_button(egui::RichText::new("Controles").size(10.5), |ui| {
+                        ui.label(egui::RichText::new("INPUTMAP REASIGNABLE").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
+                        if let Some(waiting) = &self.rebinding_action {
+                            ui.label(
+                                egui::RichText::new(format!("Pulsa cualquier tecla para '{waiting}'..."))
+                                    .color(egui::Color32::from_rgb(250, 204, 21))
+                                    .strong(),
+                            );
+                        }
+                        for &(act, label) in InputMap::rebindable_actions() {
+                            let cur_key = self.input.map.primary_key_label(act);
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(label).size(11.0));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let is_wait = self.rebinding_action.as_deref() == Some(act);
+                                    let btn_txt = if is_wait { "...".into() } else { format!("[{cur_key}]") };
+                                    if ui.small_button(btn_txt).clicked() {
+                                        self.rebinding_action = Some(act.to_string());
+                                    }
+                                });
+                            });
+                        }
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui.small_button("Guardar controls.json").clicked() {
+                                match self.input.map.save_to_file("controls.json") {
+                                    Ok(()) => self.toast("Controles guardados en controls.json"),
+                                    Err(e) => self.toast(format!("Error: {e}")),
+                                }
+                            }
+                            if ui.small_button("Restaurar Defaults").clicked() {
+                                self.input.map = InputMap::default_action_map();
+                                self.rebinding_action = None;
+                                self.toast("Controles restaurados por defecto");
+                            }
+                        });
+                    });
                     ui.menu_button(egui::RichText::new("Sky/AA").size(10.5), |ui| {
                         ui.label(egui::RichText::new("SKYBOX & HDRI IBL").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
                         for &preset in HdriPreset::all() {
@@ -3346,33 +3431,67 @@ impl LuroEditorApp {
                     }
                 }
 
-                // NPC Interaction Hint & Dialogue Box (bottom-center)
+                // NPC Interaction Hint & Interactive Dialogue + Item Shop Box (bottom-center)
+                let mut clicked_choice: Option<usize> = None;
                 if let Some(dlg) = &self.stdlib.active_dialogue {
-                    let dw = 460.0_f32.min(rect.width() - 32.0);
+                    let has_choices = !dlg.choices.is_empty();
+                    let box_h = if has_choices { 104.0 } else { 68.0 };
+                    let dw = 540.0_f32.min(rect.width() - 28.0);
                     let d_rect = egui::Rect::from_center_size(
-                        egui::pos2(rect.center().x, rect.max.y - 54.0),
-                        egui::vec2(dw, 68.0),
+                        egui::pos2(rect.center().x, rect.max.y - box_h * 0.5 - 16.0),
+                        egui::vec2(dw, box_h),
                     );
-                    ui.painter().rect_filled(d_rect, 8.0, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 236));
+                    ui.painter().rect_filled(d_rect, 8.0, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 238));
                     ui.painter().rect_stroke(d_rect, 8.0, egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(56, 189, 248)));
                     ui.painter().text(
                         d_rect.min + egui::vec2(12.0, 14.0),
                         egui::Align2::LEFT_CENTER,
-                        &dlg.speaker,
-                        egui::FontId::proportional(12.0),
+                        format!("{}  |  Tus puntos: {}  |  Daño Espada: {:.0}", dlg.speaker, self.stdlib.score, self.stdlib.player_melee_damage),
+                        egui::FontId::proportional(11.5),
                         egui::Color32::from_rgb(56, 189, 248),
                     );
                     ui.painter().text(
-                        d_rect.min + egui::vec2(12.0, 38.0),
+                        d_rect.min + egui::vec2(12.0, 36.0),
                         egui::Align2::LEFT_CENTER,
                         &dlg.text,
-                        egui::FontId::proportional(11.5),
+                        egui::FontId::proportional(11.0),
                         egui::Color32::from_rgb(241, 245, 249),
                     );
+                    if has_choices {
+                        let ptr = ui.input(|i| i.pointer.interact_pos());
+                        let just_clicked = ui.input(|i| i.pointer.primary_clicked());
+                        let btn_w = (dw - 36.0) / dlg.choices.len().max(1) as f32;
+                        for (c_idx, ch) in dlg.choices.iter().enumerate() {
+                            let c_rect = egui::Rect::from_min_size(
+                                egui::pos2(d_rect.min.x + 12.0 + c_idx as f32 * (btn_w + 6.0), d_rect.max.y - 38.0),
+                                egui::vec2(btn_w, 28.0),
+                            );
+                            let can_afford = self.stdlib.score >= ch.cost_score;
+                            let hovered = ptr.map(|p| c_rect.contains(p)).unwrap_or(false);
+                            let fill = if !can_afford {
+                                egui::Color32::from_rgba_unmultiplied(51, 65, 85, 180)
+                            } else if hovered {
+                                egui::Color32::from_rgb(14, 116, 144)
+                            } else {
+                                egui::Color32::from_rgb(30, 58, 95)
+                            };
+                            ui.painter().rect_filled(c_rect, 5.0, fill);
+                            ui.painter().text(
+                                c_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                &ch.label,
+                                egui::FontId::proportional(10.0),
+                                if can_afford { egui::Color32::WHITE } else { egui::Color32::from_rgb(148, 163, 184) },
+                            );
+                            if hovered && just_clicked {
+                                clicked_choice = Some(c_idx);
+                            }
+                        }
+                    }
                 } else if let Some(hint) = &self.stdlib.nearby_npc_prompt {
                     let h_rect = egui::Rect::from_center_size(
                         egui::pos2(rect.center().x, rect.max.y - 40.0),
-                        egui::vec2(280.0, 28.0),
+                        egui::vec2(300.0, 28.0),
                     );
                     ui.painter().rect_filled(h_rect, 6.0, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 220));
                     ui.painter().text(
@@ -3382,6 +3501,16 @@ impl LuroEditorApp {
                         egui::FontId::proportional(11.5),
                         egui::Color32::from_rgb(253, 224, 71),
                     );
+                }
+                if let Some(c_idx) = clicked_choice {
+                    let p_pos = self
+                        .world
+                        .ecs
+                        .query::<(&Tag, &Transform3D)>()
+                        .iter()
+                        .find(|(_, (t, _))| t.0 == "Player")
+                        .map(|(_, (_, tr))| tr.position);
+                    self.stdlib.select_dialogue_choice(c_idx, p_pos);
                 }
 
                 // Victory / Defeated Game Loop Banner
@@ -4590,6 +4719,10 @@ impl LuroEditorApp {
                         add_action = Some(15);
                         ui.close_menu();
                     }
+                    if ui.button("Script: Checkpoint Respawn").clicked() {
+                        add_action = Some(16);
+                        ui.close_menu();
+                    }
                     if ui.button("Script: Coleccionable (+25 pts)").clicked() {
                         add_action = Some(12);
                         ui.close_menu();
@@ -4667,6 +4800,9 @@ impl LuroEditorApp {
                     }
                     15 => {
                         self.attach_script_to_selected("luro.gameplay.portal");
+                    }
+                    16 => {
+                        self.attach_script_to_selected("luro.gameplay.checkpoint");
                     }
                     20 => {
                         let _ = self.world.ecs.insert_one(entity, Tag("Player".into()));

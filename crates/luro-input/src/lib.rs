@@ -85,7 +85,63 @@ impl InputMap {
                 InputSource::TouchVirtualButton("Potion".into()),
             ],
         );
+        actions.insert("choice_1".to_string(), vec![InputSource::Key("1".into())]);
+        actions.insert("choice_2".to_string(), vec![InputSource::Key("2".into())]);
+        actions.insert("choice_3".to_string(), vec![InputSource::Key("3".into())]);
         Self { actions }
+    }
+
+    pub fn rebindable_actions() -> &'static [(&'static str, &'static str)] {
+        &[
+            ("move_up", "Mover Arriba / Adelante"),
+            ("move_down", "Mover Abajo / Atrás"),
+            ("move_left", "Mover Izquierda"),
+            ("move_right", "Mover Derecha"),
+            ("jump", "Saltar"),
+            ("sprint", "Correr (Sprint)"),
+            ("attack", "Atacar / Disparar"),
+            ("interact", "Interactuar / Hablar / Portal"),
+            ("use_potion", "Usar Poción de Vida"),
+        ]
+    }
+
+    /// Replaces the primary keyboard binding for `action` while preserving gamepad/touch bindings.
+    pub fn rebind_primary_key(&mut self, action: &str, key_name: impl Into<String>) {
+        let new_key = InputSource::Key(key_name.into());
+        let entry = self.actions.entry(action.to_string()).or_default();
+        if let Some(pos) = entry.iter().position(|s| matches!(s, InputSource::Key(_))) {
+            entry[pos] = new_key;
+        } else {
+            entry.insert(0, new_key);
+        }
+    }
+
+    /// Returns the human-readable primary keyboard binding for `action`.
+    pub fn primary_key_label(&self, action: &str) -> String {
+        self.actions
+            .get(action)
+            .and_then(|list| {
+                list.iter().find_map(|s| match s {
+                    InputSource::Key(k) => Some(k.clone()),
+                    _ => None,
+                })
+            })
+            .unwrap_or_else(|| "Unbound".into())
+    }
+
+    pub fn save_to_file(&self, path: impl AsRef<std::path::Path>) -> Result<(), String> {
+        let json = serde_json::to_string_pretty(self).map_err(|e| format!("Serialize error: {e}"))?;
+        if let Some(parent) = path.as_ref().parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        std::fs::write(path, json).map_err(|e| format!("I/O error: {e}"))
+    }
+
+    pub fn load_from_file(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
+        let text = std::fs::read_to_string(path).map_err(|e| format!("I/O error: {e}"))?;
+        serde_json::from_str(&text).map_err(|e| format!("Parse error: {e}"))
     }
 }
 
@@ -134,5 +190,31 @@ impl InputState {
             .map(|sources| sources.iter().any(|s| self.prev_pressed.contains(s)))
             .unwrap_or(false);
         now && !before
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_map_rebind_and_file_roundtrip_work() {
+        let mut map = InputMap::default_action_map();
+        assert_eq!(map.primary_key_label("attack"), "F");
+        map.rebind_primary_key("attack", "J");
+        assert_eq!(map.primary_key_label("attack"), "J");
+
+        let tmp = std::env::temp_dir().join(format!("luro_controls_{}.json", std::process::id()));
+        map.save_to_file(&tmp).expect("save controls");
+        let loaded = InputMap::load_from_file(&tmp).expect("load controls");
+        let _ = std::fs::remove_file(&tmp);
+        assert_eq!(loaded.primary_key_label("attack"), "J");
+
+        let mut state = InputState::new(loaded);
+        state.set_source(InputSource::Key("J".into()), true);
+        assert!(state.is_action_just_pressed("attack"));
+        state.begin_frame();
+        assert!(!state.is_action_just_pressed("attack"));
+        assert!(state.is_action_pressed("attack"));
     }
 }
