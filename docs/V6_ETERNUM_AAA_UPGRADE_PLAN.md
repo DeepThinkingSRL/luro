@@ -70,14 +70,14 @@ Sustituir todos los presets sintéticos retro por un **banco de audio dark-fanta
 
 Cada fase deja `cargo run --bin luro-ccg` 100% jugable, compilando con **0 warnings** y listo para probarse en vivo antes de pasar a la siguiente.
 
-### Fase 6.1 — UI Esculpida + Arte PNG + Tablero PBR + MSAA/Bloom
-- [ ] Activar **MSAA 4x**, **Bloom HDR**, **SSAO** y perfil **ACES** en `luro_ccg.rs`.
-- [ ] Generar e integrar **texturas PBR** para la arena 3D (obsidiana, mármol, oro envejecido, grieta arcana y runas en los 7 recuadros).
-- [ ] Generar e integrar **sprites PNG profesionales de UI** en `examples/eternum_vertical_slice/assets/ui/`:
-  - Marcos de carta (`frame_common.png`, `frame_rare.png`, `frame_epic.png`, `frame_legendary.png`), reverso (`card_back.png`).
-  - Arco gótico de Soberano, orbe de HP, medallón de Poder, bandeja de cristales de energía y botón `END TURN`.
-- [ ] Generar e integrar **ilustraciones pintadas de alta resolución** para Soberanos (`Aurelia`, `Malachar`) y set principal de cartas en `assets/cards/`.
-- [ ] Renderizar **carta 3D texturizada** sobre el recuadro físico debajo de cada bestia invocada + iconos vectoriales/PNG de Keywords y tipografía serif épica.
+### Fase 6.1 — UI Esculpida + Arte PNG + Tablero PBR + MSAA/Bloom ✅ COMPLETADA
+- [x] Activar **MSAA 4x**, **Bloom HDR**, **SSAO** y perfil **ACES** (*"Obsidian & Sacred Gold"*) en `luro_ccg.rs`.
+- [x] Generar e integrar **texturas PBR (Albedo + Normal Map)** en `ccg_ui_assets.rs` + `WgpuSceneRenderer::register_pbr_rgba` para la arena 3D (`pbr://obsidian_board`, `pbr://sacred_gold`, `pbr://arcane_rift`, `pbr://plinth_celestial`, `pbr://plinth_legion` y `pbr://plinth_active` reactivo al invocar en los 7 recuadros).
+- [x] Generar e integrar **sprites PNG esculpidos de UI** (`UiSpriteAtlas` reutilizable en `examples/eternum_vertical_slice/assets/ui/`):
+  - Marcos de carta con ventana alfa perfecta (`frame_common.png`, `frame_rare.png`, `frame_epic.png`, `frame_legendary.png`), reverso dark-fantasy pintado (`card_back.png`).
+  - Arco gótico de Soberano (`sovereign_frame_celestial.png` / `sovereign_frame_legion.png`), orbe cristalino de HP (`hp_orb.png`), cristales facetados de energía/reserva y botón mecánico `END TURN` (ámbar con jugadas disponibles / verde esmeralda sin jugadas).
+- [x] Generar e integrar **12 ilustraciones dark-fantasy pintadas en alta resolución** para Soberanos (`sov_aurelia.png`, `sov_malachar.png`), las 6 Legendarias y cartas clave en `examples/eternum_vertical_slice/assets/cards/`.
+- [x] Renderizar **carta 3D texturizada (`card3d://<id>`)** sobre el recuadro físico debajo de cada bestia invocada + iconos gráficos vectoriales propios de Keywords (`paint_keyword_badges_row`) y tipografía serif con contorno oscuro.
 
 ### Fase 6.2 — Banco de Audio Dark-Fantasy Customizado & Música Adaptativa
 - [ ] Crear/integrar el banco completo `.wav`/`.ogg` en `examples/eternum_vertical_slice/assets/audio/` (`sfx/` + `music/`).

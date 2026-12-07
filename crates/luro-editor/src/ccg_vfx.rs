@@ -58,6 +58,48 @@ impl CardArtAtlas {
         }
         &self.textures[sovereign_id]
     }
+
+    /// Composes a framed 256x256 RGBA8 card texture ready to bind directly onto a 3D board card pedestal.
+    pub fn card_rgba_for_3d(&self, def: &CardDefinition) -> (u32, u32, Vec<u8>) {
+        let src = load_custom_png(&self.project_dir, &def.id)
+            .unwrap_or_else(|| synthesize_card_portrait(def));
+        let sw = src.size[0].max(1);
+        let sh = src.size[1].max(1);
+        let dim = 256u32;
+        let mut out = vec![0u8; (dim * dim * 4) as usize];
+        let rim = match def.rarity {
+            Rarity::Legendary => [248u8, 206, 78],
+            Rarity::Epic => [196u8, 128, 252],
+            Rarity::Rare => [96u8, 188, 255],
+            _ => [175u8, 152, 108],
+        };
+        let border = 18u32;
+        for y in 0..dim {
+            for x in 0..dim {
+                let idx = ((y * dim + x) * 4) as usize;
+                let on_rim = x < border || x >= dim - border || y < border || y >= dim - border;
+                if on_rim {
+                    let inner_edge = x == border - 1 || x == dim - border || y == border - 1 || y == dim - border;
+                    let shade = if inner_edge { 1.15_f32 } else { 0.82_f32 };
+                    out[idx] = (rim[0] as f32 * shade).min(255.0) as u8;
+                    out[idx + 1] = (rim[1] as f32 * shade).min(255.0) as u8;
+                    out[idx + 2] = (rim[2] as f32 * shade).min(255.0) as u8;
+                    out[idx + 3] = 255;
+                } else {
+                    let u = (x - border) as f32 / (dim - border * 2) as f32;
+                    let v = (y - border) as f32 / (dim - border * 2) as f32;
+                    let sx = ((u * sw as f32) as usize).min(sw - 1);
+                    let sy = ((v * sh as f32) as usize).min(sh - 1);
+                    let px = src.pixels[sy * sw + sx];
+                    out[idx] = px.r();
+                    out[idx + 1] = px.g();
+                    out[idx + 2] = px.b();
+                    out[idx + 3] = 255;
+                }
+            }
+        }
+        (dim, dim, out)
+    }
 }
 
 fn load_custom_png(project_dir: &Path, id: &str) -> Option<ColorImage> {
@@ -1089,6 +1131,8 @@ pub fn paint_gothic_hero_frame(
     p: &egui::Painter,
     rect: Rect,
     portrait_tex: egui::TextureId,
+    frame_sprite: Option<egui::TextureId>,
+    hp_orb_sprite: Option<egui::TextureId>,
     is_human: bool,
     is_legal_target: bool,
     armed_ready: bool,
@@ -1171,12 +1215,21 @@ pub fn paint_gothic_hero_frame(
         Color32::WHITE,
     );
 
-    // Re-stroke inner Gothic gold arch cleanly over portrait edges
-    p.add(Shape::convex_polygon(
-        arch_pts(rect),
-        Color32::TRANSPARENT,
-        Stroke::new(2.6_f32, gold_trim),
-    ));
+    // Re-stroke inner Gothic gold arch or overlay sculpted PNG arch housing cleanly over portrait edges
+    if let Some(frame_id) = frame_sprite {
+        p.image(
+            frame_id,
+            outer.expand(2.0),
+            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+    } else {
+        p.add(Shape::convex_polygon(
+            arch_pts(rect),
+            Color32::TRANSPARENT,
+            Stroke::new(2.6_f32, gold_trim),
+        ));
+    }
 
     // White impact Hit-Flash
     if hit_flash > 0.05 {
@@ -1189,7 +1242,33 @@ pub fn paint_gothic_hero_frame(
 
     // Iconic Hearthstone Crimson Teardrop Health Badge at bottom-right of the Gothic arch!
     let hp_center = Pos2::new(rect.max.x + 3.0, rect.max.y - 12.0);
-    paint_teardrop_hp_orb(p, hp_center, 18.5, hp);
+    if let Some(orb_id) = hp_orb_sprite {
+        let orb_r = Rect::from_center_size(hp_center + Vec2::new(0.0, -4.0), Vec2::new(46.0, 46.0));
+        p.image(
+            orb_id,
+            orb_r,
+            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+            Color32::WHITE,
+        );
+        for off in [Vec2::new(-1.4, 0.0), Vec2::new(1.4, 0.0), Vec2::new(0.0, -1.4), Vec2::new(0.0, 1.4)] {
+            p.text(
+                hp_center + off,
+                egui::Align2::CENTER_CENTER,
+                format!("{hp}"),
+                egui::FontId::proportional(17.5),
+                Color32::BLACK,
+            );
+        }
+        p.text(
+            hp_center,
+            egui::Align2::CENTER_CENTER,
+            format!("{hp}"),
+            egui::FontId::proportional(17.5),
+            Color32::WHITE,
+        );
+    } else {
+        paint_teardrop_hp_orb(p, hp_center, 18.5, hp);
+    }
 
     // Armored Shield Badge sitting cleanly above the HP teardrop when armor > 0
     if armor > 0 {

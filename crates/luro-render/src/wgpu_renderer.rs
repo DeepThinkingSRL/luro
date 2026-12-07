@@ -1610,6 +1610,46 @@ impl WgpuSceneRenderer {
         Ok(())
     }
 
+    /// Registers an in-memory RGBA8 Albedo (+ optional Normal Map) texture pair directly onto the GPU.
+    /// Ideal for procedural PBR arena slabs, etched runes, and live 3D textured cards on tabletop boards.
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_pbr_rgba(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        key: impl Into<String>,
+        width: u32,
+        height: u32,
+        albedo_rgba: &[u8],
+        normal_rgba: Option<&[u8]>,
+    ) {
+        let key = key.into();
+        let flat_normal;
+        let normal_bytes = match normal_rgba {
+            Some(n) if n.len() == (width * height * 4) as usize => n,
+            _ => {
+                flat_normal = vec![128u8, 128, 255, 255].repeat((width * height) as usize);
+                &flat_normal
+            }
+        };
+        let mat = Self::create_material_textures(
+            device,
+            queue,
+            &self.texture_bind_group_layout,
+            &self.repeat_sampler,
+            width,
+            height,
+            albedo_rgba,
+            normal_bytes,
+            &key,
+        );
+        self.materials.insert(key, mat);
+    }
+
+    pub fn has_material(&self, key: &str) -> bool {
+        self.materials.contains_key(key)
+    }
+
     pub fn upload_mesh(&mut self, device: &wgpu::Device, uri: impl Into<String>, data: &MeshData) {
         let mut min_v = Vec3::splat(f32::MAX);
         let mut max_v = Vec3::splat(f32::MIN);

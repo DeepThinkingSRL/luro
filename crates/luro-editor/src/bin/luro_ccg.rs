@@ -17,11 +17,14 @@ use luro_core::{
     EntityBlueprint, LightComponent, LightKind, LuroWorld, MeshComponent, Name,
     ParticleEmitterComponent, SceneDocument, SceneMode, Transform3D,
 };
+use luro_editor::ccg_ui_assets::{
+    paint_keyword_badges_row, upload_arena_pbr_textures, UiSpriteAtlas,
+};
 use luro_editor::ccg_vfx::{
     paint_animated_bezier_arrow, paint_foil_shimmer, paint_gothic_hero_frame, CardArtAtlas,
     CcgVfxEngine, FlyingCardAnim,
 };
-use luro_render::{RenderOverlayOptions, ViewportCamera, WgpuSceneRenderer};
+use luro_render::{PostProcessSettings, RenderOverlayOptions, ViewportCamera, WgpuSceneRenderer};
 use luro_rules::{
     BotDifficulty, CardCatalog, CardDefinition, CardInstance, CardType, DeckList,
     DeterministicRng, EntityInstanceId, Keyword, MatchOutcome, MatchStatus, PlayerId, PlayerView,
@@ -115,8 +118,10 @@ struct LuroCcgApp {
     /// Player's chosen target plinth (`0..=6`) for the creature currently being summoned.
     pending_human_plinth: Option<usize>,
 
-    // Living Cards Artwork & 60-144 FPS VFX Engine
+    // Living Cards Artwork, Sculpted UI Sprites & 60-144 FPS VFX Engine
     art: CardArtAtlas,
+    ui_sprites: UiSpriteAtlas,
+    pending_3d_card_uploads: Vec<(String, CardDefinition)>,
     vfx: CcgVfxEngine,
 
     // Setup selections
@@ -159,14 +164,20 @@ impl LuroCcgApp {
             .wgpu_render_state
             .as_ref()
             .expect("luro-ccg requires eframe wgpu backend");
-        let renderer = WgpuSceneRenderer::new(
+        let mut renderer = WgpuSceneRenderer::new(
             &render_state.device,
             &render_state.queue,
             wgpu::TextureFormat::Rgba8UnormSrgb,
         );
+        upload_arena_pbr_textures(
+            &mut renderer,
+            &render_state.device,
+            &render_state.queue,
+            &project_dir,
+        );
 
         let scene_file = project_dir.join("scenes/main.lscene");
-        let arena_world = SceneDocument::load_from_file(&scene_file)
+        let mut arena_world = SceneDocument::load_from_file(&scene_file)
             .map(|mut doc| {
                 // Remove static sample cards from the arena so LIVE 3D cards occupy the slots dynamically!
                 doc.entities.retain(|e| {
@@ -175,6 +186,7 @@ impl LuroCcgApp {
                 LuroWorld::from_scene(&doc)
             })
             .unwrap_or_else(|_| LuroWorld::new("EternumArena", SceneMode::D3));
+        apply_eternum_pbr_materials(&mut arena_world);
 
         let mut arena_camera = ViewportCamera::default();
         arena_camera.position = Vec3::new(0.0, 9.8, 7.6);
@@ -207,6 +219,8 @@ impl LuroCcgApp {
 
         Self {
             art: CardArtAtlas::new(project_dir.clone()),
+            ui_sprites: UiSpriteAtlas::new(project_dir.clone()),
+            pending_3d_card_uploads: Vec::new(),
             project_dir,
             ruleset,
             catalog,
@@ -342,7 +356,10 @@ impl LuroCcgApp {
         self.arena_camera.position = self.arena_camera.position.lerp(goal_pos, smooth);
         self.arena_camera.target = Vec3::new(px * 0.28 + shake_x * 0.35, 0.45, 0.15);
 
-        // Spin & levitate the central Eternum Arcane Rift Crystal & Sovereign Altars in real 3D!
+        // Spin & levitate the central Eternum Arcane Rift Crystal & Sovereign Altars in real 3D,
+        // and physically illuminate empty Celestial 3D rune plinths when placing a creature!
+        let placing_creature = matches!(self.targeting, Some(TargetingMode::PlaceCreature { .. }));
+        let human_plinths = self.board_plinths[HUMAN_PLAYER as usize];
         for (_ent, (name, tr)) in self.arena_world.ecs.query_mut::<(&Name, &mut Transform3D)>() {
             if name.0 == "EternumRiftCrystal" {
                 tr.position.y = 1.15 + (t * 2.1).sin() * 0.18;
@@ -350,6 +367,26 @@ impl LuroCcgApp {
             } else if name.0.starts_with("SovereignAltar_") {
                 tr.position.y = 1.05 + (t * 1.8).cos() * 0.10;
                 tr.rotation = Quat::from_euler(EulerRot::YXZ, -t * 0.8, 0.0, 0.0);
+            }
+        }
+        let pulse = 0.85 + 0.25 * (t * 5.2).sin();
+        for (_ent, (name, mesh)) in self.arena_world.ecs.query_mut::<(&Name, &mut MeshComponent)>() {
+            if let Some(num_str) = name.0.strip_prefix("CelestialSlot_") {
+                if let Ok(idx1) = num_str.parse::<usize>() {
+                    let idx0 = idx1.saturating_sub(1);
+                    let is_empty = idx0 < 7 && human_plinths[idx0].is_none();
+                    if placing_creature && is_empty {
+                        mesh.material_uri = Some("pbr://plinth_active".into());
+                        mesh.base_color = [0.65 * pulse, 1.25 * pulse, 1.45 * pulse, 1.0];
+                        mesh.metallic = 0.82;
+                        mesh.roughness = 0.16;
+                    } else {
+                        mesh.material_uri = Some("pbr://plinth_celestial".into());
+                        mesh.base_color = [1.0, 1.0, 1.0, 1.0];
+                        mesh.metallic = 0.28;
+                        mesh.roughness = 0.42;
+                    }
+                }
             }
         }
 
@@ -522,19 +559,26 @@ impl LuroCcgApp {
                             }
                         }
                     } else {
-                        // 1. Place the PHYSICAL 3D CARD PEDESTAL flat onto the 3D obsidian board slot!
+                        // 1. Place the PHYSICAL TEXTURED 3D CARD PEDESTAL flat onto the 3D obsidian board slot!
                         let card_col = match rarity {
                             Rarity::Legendary => [1.0, 0.84, 0.28, 1.0],
                             Rarity::Epic => [0.76, 0.42, 0.98, 1.0],
                             _ if !is_enemy => [0.85, 0.70, 0.30, 1.0],
                             _ => [0.78, 0.16, 0.24, 1.0],
                         };
+                        let card_mat_key = format!("card3d://{}", inst.def_id);
+                        if !self.renderer.has_material(&card_mat_key) {
+                            if let Some(d) = def {
+                                self.pending_3d_card_uploads.push((card_mat_key.clone(), d.clone()));
+                            }
+                        }
                         let mut card_bp = EntityBlueprint::new(format!("LiveCardBase3D_{}", inst.instance_id));
                         card_bp.transform = Transform3D::from_xyz(home.x, 0.40, home.z);
-                        card_bp.transform.scale = Vec3::new(1.26, 0.06, 1.66);
-                        let mut card_mesh = MeshComponent::primitive("builtin://cube", card_col);
-                        card_mesh.metallic = 0.86;
-                        card_mesh.roughness = 0.18;
+                        card_bp.transform.scale = Vec3::new(1.28, 0.05, 1.68);
+                        let mut card_mesh = MeshComponent::primitive("builtin://cube", [1.0, 1.0, 1.0, 1.0]);
+                        card_mesh.material_uri = Some(card_mat_key);
+                        card_mesh.metallic = 0.38;
+                        card_mesh.roughness = 0.24;
                         card_bp.mesh = Some(card_mesh);
                         let card_uuid = card_bp.uuid;
                         let _ = self.arena_world.spawn_blueprint(&card_bp);
@@ -1308,9 +1352,24 @@ impl eframe::App for LuroCcgApp {
         self.tick_bot_and_timers(dt, viewport);
         self.animate_and_sync_3d_arena(dt, ctx, viewport);
 
-        // Render LIVE 3D PBR Eternum Arena onto full-screen texture!
+        // Render LIVE 3D PBR Eternum Arena onto full-screen texture with MSAA 4x + Bloom HDR + SSAO + ACES!
         let mut arena_tex_id: Option<egui::TextureId> = None;
         if let Some(rs) = frame.wgpu_render_state() {
+            // Upload any newly summoned 3D card pedestal artwork textures to GPU
+            for (mat_key, def) in self.pending_3d_card_uploads.drain(..) {
+                if !self.renderer.has_material(&mat_key) {
+                    let (cw, ch, rgba) = self.art.card_rgba_for_3d(&def);
+                    self.renderer.register_pbr_rgba(
+                        &rs.device,
+                        &rs.queue,
+                        mat_key,
+                        cw,
+                        ch,
+                        &rgba,
+                        None,
+                    );
+                }
+            }
             let ppp = ctx.pixels_per_point();
             let pw = (viewport.width() * ppp).round() as u32;
             let ph = (viewport.height() * ppp).round() as u32;
@@ -1318,6 +1377,17 @@ impl eframe::App for LuroCcgApp {
             if let Some(target) = &self.arena_target {
                 self.arena_camera.aspect_ratio =
                     (target.width as f32 / target.height.max(1) as f32).max(0.5);
+                let eternum_post = PostProcessSettings {
+                    exposure: 1.08,
+                    bloom_intensity: 0.72,
+                    ssao_strength: 1.15,
+                    saturation: 1.16,
+                    contrast: 1.08,
+                    vignette: 0.34,
+                    chromatic_aberration: 0.0012,
+                    fog_scale: 0.55,
+                    ..PostProcessSettings::default()
+                };
                 let _ = self.renderer.render_to_view(
                     &rs.device,
                     &rs.queue,
@@ -1326,7 +1396,14 @@ impl eframe::App for LuroCcgApp {
                     target.height,
                     &self.arena_world,
                     &self.arena_camera,
-                    RenderOverlayOptions::default(),
+                    RenderOverlayOptions {
+                        msaa_4x: true,
+                        enable_bloom: true,
+                        enable_shadows: true,
+                        enable_particles: true,
+                        post_process: eternum_post,
+                        ..RenderOverlayOptions::default()
+                    },
                 );
                 arena_tex_id = Some(target.egui_id);
             }
@@ -1950,6 +2027,13 @@ impl LuroCcgApp {
             });
 
         // TOP-RIGHT (Hearthstone Reference): Compact Opponent Energy Counter (`10/10`)
+        let mana_full_tex = self.ui_sprites.mana_gem(ctx, true);
+        let mana_empty_tex = self.ui_sprites.mana_gem(ctx, false);
+        let react_gem_tex = self.ui_sprites.reaction_gem(ctx);
+        let card_back_tex = self.ui_sprites.card_back(ctx);
+        let has_playable_actions = my_turn && self.has_any_playable_action(view);
+        let end_turn_tex = self.ui_sprites.end_turn_plate(ctx, has_playable_actions);
+
         egui::Area::new(egui::Id::new("hud_top_right"))
             .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-18.0, 14.0))
             .show(ctx, |ui| {
@@ -1960,57 +2044,88 @@ impl LuroCcgApp {
                     enemy.natural_energy,
                     enemy.reaction_reserve,
                     true,
+                    mana_full_tex,
+                    mana_empty_tex,
+                    react_gem_tex,
                 );
             });
 
-        // CENTER-RIGHT STACK (Exact Hearthstone Reference!): Enemy Deck -> END TURN -> Player Deck!
+        // CENTER-RIGHT STACK (Exact Hearthstone Reference!): Enemy Deck -> Sculpted END TURN -> Player Deck!
         egui::Area::new(egui::Id::new("hud_right_hearthstone_dock"))
             .anchor(egui::Align2::RIGHT_CENTER, egui::vec2(-18.0, -4.0))
             .show(ctx, |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
-                    let er = paint_3d_deck_box(ui, enemy.deck_count, true);
+                    let er = paint_3d_deck_box(ui, enemy.deck_count, true, card_back_tex);
                     self.deck_rects[BOT_PLAYER as usize] = Some(er);
                     ui.add_space(10.0);
 
                     let bank = me.current_energy.min(self.ruleset.max_reaction_reserve);
-                    let (label, fill, txt_col) = if my_turn {
+                    let (label, txt_col) = if my_turn {
                         (
                             format!("END TURN\n(+{bank} Res)"),
-                            egui::Color32::from_rgb(235, 198, 52),
-                            egui::Color32::from_rgb(24, 18, 10),
+                            if has_playable_actions {
+                                egui::Color32::from_rgb(24, 18, 8)
+                            } else {
+                                egui::Color32::WHITE
+                            },
                         )
                     } else if view.reaction_prompt.is_some() {
-                        (
-                            "REACCIÓN\nACTIVA".into(),
-                            egui::Color32::from_rgb(138, 43, 226),
-                            egui::Color32::WHITE,
-                        )
+                        ("REACCIÓN\nACTIVA".into(), egui::Color32::WHITE)
                     } else {
-                        (
-                            "ENEMY\nTURN".into(),
-                            egui::Color32::from_rgb(68, 66, 76),
-                            egui::Color32::from_rgb(210, 210, 220),
-                        )
+                        ("ENEMY\nTURN".into(), egui::Color32::from_rgb(210, 210, 220))
                     };
-                    let btn = egui::Button::new(
-                        egui::RichText::new(label)
-                            .strong()
-                            .size(14.0)
-                            .color(txt_col),
-                    )
-                    .fill(fill)
-                    .stroke(egui::Stroke::new(
-                        2.8_f32,
-                        egui::Color32::from_rgb(185, 180, 195),
-                    ))
-                    .min_size(egui::vec2(126.0, 52.0))
-                    .rounding(12.0);
-                    if ui.add_enabled(my_turn, btn).clicked() {
+                    let (btn_r, btn_resp) = ui.allocate_exact_size(
+                        egui::vec2(134.0, 56.0),
+                        if my_turn { egui::Sense::click() } else { egui::Sense::hover() },
+                    );
+                    let bp = ui.painter();
+                    let hover_scale = if my_turn && btn_resp.hovered() { 1.05 } else { 1.0 };
+                    let draw_r = egui::Rect::from_center_size(btn_r.center(), btn_r.size() * hover_scale);
+                    if my_turn {
+                        let aura = if has_playable_actions {
+                            egui::Color32::from_rgba_unmultiplied(245, 198, 62, 65)
+                        } else {
+                            egui::Color32::from_rgba_unmultiplied(52, 211, 153, 85)
+                        };
+                        bp.rect_filled(draw_r.expand(4.0), 16.0, aura);
+                    }
+                    if let Some(et_id) = end_turn_tex {
+                        let tint = if my_turn {
+                            egui::Color32::WHITE
+                        } else if view.reaction_prompt.is_some() {
+                            egui::Color32::from_rgb(185, 120, 255)
+                        } else {
+                            egui::Color32::from_rgb(100, 102, 118)
+                        };
+                        bp.image(
+                            et_id,
+                            draw_r,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            tint,
+                        );
+                    } else {
+                        bp.rect_filled(draw_r, 12.0, egui::Color32::from_rgb(235, 198, 52));
+                    }
+                    bp.text(
+                        draw_r.center() + egui::vec2(1.0, 1.0),
+                        egui::Align2::CENTER_CENTER,
+                        &label,
+                        egui::FontId::proportional(13.5),
+                        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 150),
+                    );
+                    bp.text(
+                        draw_r.center(),
+                        egui::Align2::CENTER_CENTER,
+                        label,
+                        egui::FontId::proportional(13.5),
+                        txt_col,
+                    );
+                    if my_turn && btn_resp.clicked() {
                         *pending_cmd = Some(RuleCommand::EndTurn);
                     }
 
                     ui.add_space(10.0);
-                    let pr = paint_3d_deck_box(ui, me.deck_count, false);
+                    let pr = paint_3d_deck_box(ui, me.deck_count, false, card_back_tex);
                     self.deck_rects[HUMAN_PLAYER as usize] = Some(pr);
                 });
             });
@@ -2081,18 +2196,55 @@ impl LuroCcgApp {
                     me.natural_energy,
                     me.reaction_reserve,
                     false,
+                    mana_full_tex,
+                    mana_empty_tex,
+                    react_gem_tex,
                 );
             });
     }
 
-    fn ui_enemy_hand_backs(&self, ui: &mut egui::Ui, view: &PlayerView) {
+    fn has_any_playable_action(&self, view: &PlayerView) -> bool {
+        let me = &view.players[HUMAN_PLAYER as usize];
+        let can_play_card = view.own_hand.iter().any(|c| {
+            let Ok(def) = self.catalog.get_card(&c.def_id) else {
+                return false;
+            };
+            if c.cost > me.current_energy {
+                return false;
+            }
+            if def.card_type == CardType::Creature && me.board.len() >= self.ruleset.max_board_slots {
+                return false;
+            }
+            self.has_any_legal_target_for_filter(view, def.play_target)
+        });
+        let can_attack = me.board.iter().any(|inst| self.can_creature_attack(view, inst));
+        let sov_cost = self
+            .catalog
+            .get_sovereign(&me.sovereign_id)
+            .map(|s| s.power_cost)
+            .unwrap_or(self.ruleset.sovereign_power_cost);
+        let can_power = view.own_sovereign_power_available && me.current_energy >= sov_cost;
+        can_play_card || can_attack || can_power
+    }
+
+    fn ui_enemy_hand_backs(&mut self, ui: &mut egui::Ui, view: &PlayerView) {
         let count = view.players[BOT_PLAYER as usize].hand_count.min(10);
+        let back_tex = self.ui_sprites.card_back(ui.ctx());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             for _ in 0..count {
-                let (r, _) = ui.allocate_exact_size(egui::vec2(38.0, 24.0), egui::Sense::hover());
+                let (r, _) = ui.allocate_exact_size(egui::vec2(38.0, 28.0), egui::Sense::hover());
                 let p = ui.painter_at(r);
-                p.rect_filled(r, 5.0, egui::Color32::from_rgb(48, 22, 48));
+                if let Some(tid) = back_tex {
+                    p.image(
+                        tid,
+                        r,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                } else {
+                    p.rect_filled(r, 5.0, egui::Color32::from_rgb(48, 22, 48));
+                }
                 p.rect_stroke(
                     r,
                     5.0,
@@ -2170,10 +2322,14 @@ impl LuroCcgApp {
             );
             self.sovereign_rects[pid as usize] = Some(rect);
 
+            let sov_frame_tex = self.ui_sprites.sovereign_frame(ctx, is_human);
+            let hp_orb_tex = self.ui_sprites.hp_orb(ctx);
             paint_gothic_hero_frame(
                 ui.painter(),
                 rect,
                 sov_tex_id,
+                sov_frame_tex,
+                hp_orb_tex,
                 is_human,
                 is_legal_target,
                 is_human && my_turn && proj.weapon.is_some(),
@@ -2685,15 +2841,17 @@ impl LuroCcgApp {
                     egui::FontId::proportional(10.5),
                     egui::Color32::WHITE,
                 );
-                // Keyword tiny tag under plate
-                let kw = compact_keyword_tags(inst);
-                if !kw.is_empty() {
-                    p.text(
-                        plate_center + egui::vec2(0.0, 19.0),
-                        egui::Align2::CENTER_CENTER,
-                        kw,
-                        egui::FontId::proportional(9.5),
-                        egui::Color32::from_rgb(255, 222, 120),
+                // Crisp graphical Keyword Icon Badges under 3D creature plate
+                let mut active_kws: Vec<Keyword> = inst.keywords.iter().copied().collect();
+                if inst.has_shield() && !active_kws.contains(&Keyword::Shield) {
+                    active_kws.push(Keyword::Shield);
+                }
+                if !active_kws.is_empty() {
+                    paint_keyword_badges_row(
+                        p,
+                        plate_center + egui::vec2(0.0, 21.0),
+                        8.5,
+                        &active_kws,
                     );
                 }
 
@@ -2868,6 +3026,7 @@ impl LuroCcgApp {
 
                 if !is_being_dragged {
                     let tex_id = self.art.card_texture(ctx, &def).id();
+                    let frame_tex = self.ui_sprites.card_frame(ctx, def.rarity);
                     let painter = if lifted {
                         ctx.layer_painter(egui::LayerId::new(
                             egui::Order::Foreground,
@@ -2882,6 +3041,7 @@ impl LuroCcgApp {
                         card,
                         &def,
                         tex_id,
+                        frame_tex,
                         playable,
                         is_reaction_playable,
                         lifted,
@@ -3111,12 +3271,14 @@ impl LuroCcgApp {
                                         egui::Sense::click(),
                                     );
                                     let tex_id = self.art.card_texture(ctx, &def).id();
+                                    let frame_tex = self.ui_sprites.card_frame(ctx, def.rarity);
                                     paint_living_hand_card(
                                         ui.painter(),
                                         rect,
                                         card,
                                         &def,
                                         tex_id,
+                                        frame_tex,
                                         !marked,
                                         marked,
                                         resp.hovered(),
@@ -3511,12 +3673,14 @@ fn paint_ground_ring(
 }
 
 #[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments)]
 fn paint_living_hand_card(
     p: &egui::Painter,
     rect: egui::Rect,
     inst: &CardInstance,
     def: &CardDefinition,
     art_tex: egui::TextureId,
+    frame_tex: Option<egui::TextureId>,
     playable: bool,
     is_reaction_glow: bool,
     hovered: bool,
@@ -3526,38 +3690,38 @@ fn paint_living_hand_card(
     p.rect_filled(
         rect.translate(egui::vec2(0.0, if hovered { 14.0 } else { 7.0 })),
         11.0,
-        egui::Color32::from_rgba_unmultiplied(0, 0, 0, if hovered { 185 } else { 130 }),
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, if hovered { 195 } else { 140 }),
     );
 
     if playable {
         let glow_col = if is_reaction_glow {
-            egui::Color32::from_rgba_unmultiplied(192, 132, 252, if hovered { 145 } else { 85 })
+            egui::Color32::from_rgba_unmultiplied(192, 132, 252, if hovered { 155 } else { 90 })
         } else {
-            egui::Color32::from_rgba_unmultiplied(245, 200, 82, if hovered { 145 } else { 70 })
+            egui::Color32::from_rgba_unmultiplied(245, 200, 82, if hovered { 155 } else { 78 })
         };
         p.rect_stroke(
             rect.expand(if hovered { 4.5 } else { 2.5 }),
             12.0,
-            egui::Stroke::new(3.2_f32, glow_col),
+            egui::Stroke::new(3.4_f32, glow_col),
         );
     }
 
     let bg = if playable {
-        egui::Color32::from_rgb(22, 20, 34)
+        egui::Color32::from_rgb(18, 16, 28)
     } else {
-        egui::Color32::from_rgb(16, 17, 24)
+        egui::Color32::from_rgb(13, 14, 20)
     };
     p.rect_filled(rect, 10.0, bg);
 
-    // Card Portrait Artwork
+    // High-res Dark-Fantasy Portrait Artwork inside the frame window
     let art_r = egui::Rect::from_min_max(
-        rect.min + egui::vec2(5.0, 5.0),
-        egui::pos2(rect.max.x - 5.0, rect.min.y + rect.height() * 0.54),
+        rect.min + egui::vec2(rect.width() * 0.055, rect.height() * 0.048),
+        egui::pos2(rect.max.x - rect.width() * 0.055, rect.min.y + rect.height() * 0.545),
     );
     let tint = if playable {
         egui::Color32::WHITE
     } else {
-        egui::Color32::from_rgb(145, 148, 160)
+        egui::Color32::from_rgb(140, 144, 158)
     };
     p.image(
         art_tex,
@@ -3566,41 +3730,65 @@ fn paint_living_hand_card(
         tint,
     );
 
-    // Animated Foil Shimmer
+    // Sculpted PNG Card Frame Overlay by Rarity (Forged Iron / Sapphire / Amethyst / Legendary Gold Crown!)
+    if let Some(fid) = frame_tex {
+        p.image(
+            fid,
+            rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            if playable { egui::Color32::WHITE } else { egui::Color32::from_rgb(165, 168, 180) },
+        );
+    } else {
+        let border = if is_reaction_glow {
+            egui::Color32::from_rgb(192, 132, 252)
+        } else if playable {
+            egui::Color32::from_rgb(235, 192, 84)
+        } else {
+            egui::Color32::from_rgb(66, 70, 86)
+        };
+        p.rect_stroke(rect, 10.0, egui::Stroke::new(if playable { 2.4_f32 } else { 1.3_f32 }, border));
+    }
+
+    // Animated Foil Shimmer on Epic / Legendary cards
     paint_foil_shimmer(p, rect, def.rarity, time_s, if hovered { 0.65 } else { 0.1 });
 
-    // Ornate Card Border + Bottom Rarity Strip
-    let border = if is_reaction_glow {
-        egui::Color32::from_rgb(192, 132, 252)
-    } else if playable {
-        egui::Color32::from_rgb(235, 192, 84)
+    // Outlined Epic Serif Nameplate Banner
+    let name_pos = egui::pos2(rect.center().x, art_r.max.y + 9.0);
+    let name_txt = truncate_str(&pretty_card_name(&def.id), 14);
+    let name_font = egui::FontId::proportional(if hovered { 12.8 } else { 10.8 });
+    p.text(
+        name_pos + egui::vec2(1.0, 1.0),
+        egui::Align2::CENTER_CENTER,
+        &name_txt,
+        name_font.clone(),
+        egui::Color32::BLACK,
+    );
+    p.text(
+        name_pos,
+        egui::Align2::CENTER_CENTER,
+        name_txt,
+        name_font,
+        egui::Color32::from_rgb(255, 246, 224),
+    );
+
+    // Graphical Keyword Icon Row or Compact Effect Summary
+    if !def.keywords.is_empty() {
+        let kw_vec: Vec<Keyword> = def.keywords.iter().copied().collect();
+        paint_keyword_badges_row(
+            p,
+            egui::pos2(rect.center().x, art_r.max.y + 27.0),
+            if hovered { 8.0 } else { 7.0 },
+            &kw_vec,
+        );
     } else {
-        egui::Color32::from_rgb(66, 70, 86)
-    };
-    p.rect_stroke(rect, 10.0, egui::Stroke::new(if playable { 2.4_f32 } else { 1.3_f32 }, border));
-
-    let strip = egui::Rect::from_min_max(
-        egui::pos2(rect.min.x + 8.0, rect.max.y - 5.0),
-        egui::pos2(rect.max.x - 8.0, rect.max.y - 1.5),
-    );
-    p.rect_filled(strip, 2.0, rarity_color(def.rarity));
-
-    // Name banner
-    p.text(
-        egui::pos2(rect.center().x, art_r.max.y + 11.0),
-        egui::Align2::CENTER_CENTER,
-        truncate_str(&pretty_card_name(&def.id), 14),
-        egui::FontId::proportional(if hovered { 13.0 } else { 11.0 }),
-        egui::Color32::WHITE,
-    );
-    // Compact effect line
-    p.text(
-        egui::pos2(rect.center().x, art_r.max.y + 30.0),
-        egui::Align2::CENTER_CENTER,
-        truncate_str(&short_card_summary(def), 17),
-        egui::FontId::proportional(if hovered { 11.0 } else { 9.5 }),
-        egui::Color32::from_rgb(210, 215, 230),
-    );
+        p.text(
+            egui::pos2(rect.center().x, art_r.max.y + 28.0),
+            egui::Align2::CENTER_CENTER,
+            truncate_str(&short_card_summary(def), 17),
+            egui::FontId::proportional(if hovered { 10.8 } else { 9.2 }),
+            egui::Color32::from_rgb(222, 226, 238),
+        );
+    }
 
     // Protruding Blue Energy Cost Gem (top-left)
     paint_metallic_orb(
@@ -3674,6 +3862,7 @@ fn paint_metallic_orb(
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn paint_mana_panel(
     ui: &mut egui::Ui,
     title: &str,
@@ -3681,16 +3870,19 @@ fn paint_mana_panel(
     nat: u32,
     reserve: u32,
     compact: bool,
+    gem_full_tex: Option<egui::TextureId>,
+    gem_empty_tex: Option<egui::TextureId>,
+    reaction_gem_tex: Option<egui::TextureId>,
 ) {
     egui::Frame::none()
-        .fill(egui::Color32::from_rgba_unmultiplied(8, 13, 22, 222))
+        .fill(egui::Color32::from_rgba_unmultiplied(8, 13, 22, 232))
         .rounding(14.0)
         .stroke(egui::Stroke::new(
-            1.4_f32,
+            1.6_f32,
             if reserve > 0 {
                 egui::Color32::from_rgb(168, 85, 247)
             } else {
-                egui::Color32::from_rgba_unmultiplied(223, 185, 92, 130)
+                egui::Color32::from_rgba_unmultiplied(223, 185, 92, 165)
             },
         ))
         .inner_margin(egui::Margin::same(10.0))
@@ -3715,37 +3907,31 @@ fn paint_mana_panel(
                 ui.add_space(4.0);
                 let gem_count = nat.max(cur).clamp(1, 10);
                 let (rect, _) = ui.allocate_exact_size(
-                    egui::vec2(gem_count as f32 * 18.0 + 4.0, 20.0),
+                    egui::vec2(gem_count as f32 * 19.0 + 4.0, 22.0),
                     egui::Sense::hover(),
                 );
                 let p = ui.painter();
                 for i in 0..gem_count {
-                    let c = egui::pos2(rect.min.x + 10.0 + i as f32 * 18.0, rect.center().y);
+                    let c = egui::pos2(rect.min.x + 11.0 + i as f32 * 19.0, rect.center().y);
                     let filled = i < cur;
-                    if filled {
-                        p.circle_filled(
-                            c,
-                            9.0,
-                            egui::Color32::from_rgba_unmultiplied(56, 189, 248, 70),
+                    let tex = if filled { gem_full_tex } else { gem_empty_tex };
+                    if let Some(tid) = tex {
+                        let gr = egui::Rect::from_center_size(c, egui::vec2(18.0, 18.0));
+                        p.image(
+                            tid,
+                            gr,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            egui::Color32::WHITE,
                         );
+                    } else if filled {
                         p.circle_filled(c, 6.5, egui::Color32::from_rgb(56, 165, 255));
-                        p.circle_filled(
-                            c + egui::vec2(-2.0, -2.0),
-                            2.2,
-                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 160),
-                        );
                     } else {
                         p.circle_filled(c, 6.0, egui::Color32::from_rgb(22, 26, 40));
-                        p.circle_stroke(
-                            c,
-                            6.0,
-                            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(60, 72, 105)),
-                        );
                     }
                 }
                 // Reaction Reserve Arcane Gems (0..=2)
                 ui.add_space(3.0);
-                let (rr, _) = ui.allocate_exact_size(egui::vec2(140.0, 16.0), egui::Sense::hover());
+                let (rr, _) = ui.allocate_exact_size(egui::vec2(146.0, 18.0), egui::Sense::hover());
                 let rp = ui.painter();
                 rp.text(
                     egui::pos2(rr.min.x, rr.center().y),
@@ -3755,10 +3941,18 @@ fn paint_mana_panel(
                     egui::Color32::from_rgb(200, 170, 240),
                 );
                 for i in 0..2u32 {
-                    let c = egui::pos2(rr.min.x + 56.0 + i as f32 * 18.0, rr.center().y);
+                    let c = egui::pos2(rr.min.x + 58.0 + i as f32 * 19.0, rr.center().y);
                     if i < reserve {
-                        rp.circle_filled(c, 7.5, egui::Color32::from_rgba_unmultiplied(168, 85, 247, 90));
-                        rp.circle_filled(c, 5.5, egui::Color32::from_rgb(192, 112, 255));
+                        if let Some(tid) = reaction_gem_tex {
+                            rp.image(
+                                tid,
+                                egui::Rect::from_center_size(c, egui::vec2(16.0, 16.0)),
+                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                egui::Color32::WHITE,
+                            );
+                        } else {
+                            rp.circle_filled(c, 5.5, egui::Color32::from_rgb(192, 112, 255));
+                        }
                     } else {
                         rp.circle_stroke(c, 5.0, egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(90, 68, 120)));
                     }
@@ -3767,28 +3961,59 @@ fn paint_mana_panel(
         });
 }
 
-fn paint_3d_deck_box(ui: &mut egui::Ui, count: usize, is_enemy: bool) -> egui::Rect {
-    let (rect, _) = ui.allocate_exact_size(egui::vec2(68.0, 92.0), egui::Sense::hover());
+fn paint_3d_deck_box(
+    ui: &mut egui::Ui,
+    count: usize,
+    is_enemy: bool,
+    card_back_tex: Option<egui::TextureId>,
+) -> egui::Rect {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(70.0, 96.0), egui::Sense::hover());
     let p = ui.painter();
     // 3D stacked card thickness layers
     for layer in (1..=3).rev() {
         let off = layer as f32 * 2.5;
         p.rect_filled(
             rect.translate(egui::vec2(off, off)),
-            9.0,
-            egui::Color32::from_rgb(24, 18, 36),
+            8.0,
+            egui::Color32::from_rgb(24, 18, 34),
         );
     }
-    let fill = if is_enemy {
-        egui::Color32::from_rgb(56, 20, 34)
+    if let Some(tid) = card_back_tex {
+        let tint = if is_enemy {
+            egui::Color32::from_rgb(240, 198, 206)
+        } else {
+            egui::Color32::WHITE
+        };
+        p.image(
+            tid,
+            rect,
+            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+            tint,
+        );
+        p.rect_filled(
+            rect,
+            8.0,
+            egui::Color32::from_rgba_unmultiplied(6, 8, 14, 72),
+        );
     } else {
-        egui::Color32::from_rgb(28, 32, 62)
-    };
-    p.rect_filled(rect, 9.0, fill);
+        let fill = if is_enemy {
+            egui::Color32::from_rgb(56, 20, 34)
+        } else {
+            egui::Color32::from_rgb(28, 32, 62)
+        };
+        p.rect_filled(rect, 8.0, fill);
+    }
     p.rect_stroke(
         rect,
-        9.0,
+        8.0,
         egui::Stroke::new(2.2_f32, egui::Color32::from_rgb(212, 168, 67)),
+    );
+    p.text(
+        rect.center() + egui::vec2(1.2, -4.8),
+        egui::Align2::CENTER_CENTER,
+        format!("{count}"),
+        egui::FontId::proportional(24.0),
+        egui::Color32::BLACK,
     );
     p.text(
         rect.center() - egui::vec2(0.0, 6.0),
@@ -3798,39 +4023,46 @@ fn paint_3d_deck_box(ui: &mut egui::Ui, count: usize, is_enemy: bool) -> egui::R
         egui::Color32::WHITE,
     );
     p.text(
-        egui::pos2(rect.center().x, rect.max.y - 14.0),
+        egui::pos2(rect.center().x, rect.max.y - 13.0),
         egui::Align2::CENTER_CENTER,
         "MAZO",
         egui::FontId::proportional(9.5),
-        egui::Color32::from_rgb(212, 196, 150),
+        egui::Color32::from_rgb(245, 224, 162),
     );
     rect
 }
 
-fn compact_keyword_tags(inst: &CardInstance) -> String {
-    let mut out = Vec::new();
-    if inst.keywords.contains(&Keyword::Guard) {
-        out.push("GUARD");
+/// Applies sculpted 512x512 PBR Albedo + Normal maps onto the Eternum 3D Arena architecture & 14 plinths.
+fn apply_eternum_pbr_materials(world: &mut LuroWorld) {
+    for (_ent, (name, mesh)) in world.ecs.query_mut::<(&Name, &mut MeshComponent)>() {
+        let n = name.0.as_str();
+        if n == "ObsidianBattleBoard" || n == "Ground" {
+            mesh.material_uri = Some("pbr://obsidian_board".into());
+            mesh.base_color = [1.0, 1.0, 1.0, 1.0];
+            mesh.metallic = 0.28;
+            mesh.roughness = 0.36;
+        } else if n.starts_with("Frame") {
+            mesh.material_uri = Some("pbr://sacred_gold".into());
+            mesh.base_color = [1.0, 1.0, 1.0, 1.0];
+            mesh.metallic = 0.88;
+            mesh.roughness = 0.24;
+        } else if n == "ArcaneDivider" {
+            mesh.material_uri = Some("pbr://arcane_rift".into());
+            mesh.base_color = [1.15, 1.05, 1.35, 1.0];
+            mesh.metallic = 0.82;
+            mesh.roughness = 0.16;
+        } else if n.starts_with("CelestialSlot_") {
+            mesh.material_uri = Some("pbr://plinth_celestial".into());
+            mesh.base_color = [1.0, 1.0, 1.0, 1.0];
+            mesh.metallic = 0.28;
+            mesh.roughness = 0.42;
+        } else if n.starts_with("LegionSlot_") {
+            mesh.material_uri = Some("pbr://plinth_legion".into());
+            mesh.base_color = [1.0, 1.0, 1.0, 1.0];
+            mesh.metallic = 0.28;
+            mesh.roughness = 0.42;
+        }
     }
-    if inst.has_shield() {
-        out.push("ESCUDO");
-    }
-    if inst.keywords.contains(&Keyword::Poison) {
-        out.push("VENENO");
-    }
-    if inst.keywords.contains(&Keyword::Drain) {
-        out.push("DRENAJE");
-    }
-    if inst.keywords.contains(&Keyword::Reborn) && !inst.reborn_spent {
-        out.push("RENACER");
-    }
-    if inst.is_stealthed() {
-        out.push("SIGILO");
-    }
-    if inst.is_frozen() {
-        out.push("HIELO");
-    }
-    out.into_iter().take(2).collect::<Vec<_>>().join(" · ")
 }
 
 fn needs_manual_target(filter: TargetFilter) -> bool {
