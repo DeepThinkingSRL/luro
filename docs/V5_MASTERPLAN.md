@@ -169,3 +169,9 @@ En lugar de programar *Eternum* a medida dentro del motor, cada capacidad nueva 
 2. **Bloque 2 (Experiencia visual y táctil — Sprints v5.3 + v5.4):** Construir `crates/luro-ui` + motor de Tweening / curvas Bézier / tablero 2.5D/3D / shaders de cartas. *(Aquí Eternum ya se ve, se arrastra y se siente como un CCG real en PC y WebGPU.)*
 3. **Bloque 3 (Online autoritativo + Productividad MCP — Sprints v5.5 + v5.6 + v5.7):** `luro-net` v2 WebSocket TLS + servidor autoritativo + `.lpak` v3 CDN + Editor de Cartas/Balance + 5 tools nuevas en `luro-mcp`.
 4. **Bloque 4 (Vertical Slice de *Eternum* — Sprint v5.8):** Armar las 2 facciones, 60 cartas, tablero épico, duelo online 1v1 y pruebas humanas reales; luego pasar a Fase Móvil/IAP y escalado a 300 cartas.
+
+---
+
+## 5. Siguiente Plan Maestro
+
+- **[Plan Maestro v6.0 — Upgrade Profesional AAA de *Eternum* & Cliente CCG 3D (`V6_ETERNUM_AAA_UPGRADE_PLAN.md`)](V6_ETERNUM_AAA_UPGRADE_PLAN.md):** Upgrade completo de UI esculpida PNG, arte pintado dark-fantasy, tablero 3D PBR (MSAA 4x + Bloom + SSAO), banco de audio customizado con música adaptativa, VFX cinematográficos (*hit-stop*, sprites aditivos, Parallax Foil) y bestias 3D articuladas + cargador `.glb` con GPU Skinning.

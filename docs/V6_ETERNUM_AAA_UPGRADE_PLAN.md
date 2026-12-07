@@ -1,0 +1,104 @@
+# Plan Maestro v6.0 — Upgrade Profesional AAA de *Eternum* & Cliente CCG 3D (`luro-ccg`)
+
+> **Estado:** Aprobado para ejecución por fases jugables (`cargo run --bin luro-ccg`)  
+> **Base actual:** Plan Maestro v5.0 completado 100% (`8/8` sprints) + Etapa 1 jugable 1v1 con Cartas Vivas, Bestias 3D en tablero, layout referencia Hearthstone y colocación interactiva en los 7 recuadros físicos (`a39bc6c`).  
+> **Referentes de calidad:** *Hearthstone* (claridad táctil y siluetas), *Legends of Runeterra* (cinemática de invocación y game feel), *Yu-Gi-Oh! Master Duel* (arena 3D PBR y presencia de criaturas en mesa).  
+> **Principio Luro Engine:** Cada mejora de renderizado, UI texturizada, VFX, audio y pipeline `.glb` se diseña de forma reutilizable para cualquier juego creado con Luro Engine.
+
+---
+
+## 1. Diagnóstico Técnico: Capacidades AAA Ya Presentes en Luro Engine
+
+El motor ya cuenta con infraestructura de alto nivel lista para activarse y alimentarse con assets de producción dentro de `luro-ccg`:
+
+| Subsistema | Capacidad existente en Luro Engine | Estado actual en `luro-ccg` |
+| :--- | :--- | :--- |
+| **Render 3D (`luro-render`)** | HDR `Rgba16Float`, **MSAA 4x**, **Bloom HDR**, **SSAO**, **ACES Filmic**, **CSM 2048px (3 cascadas)**, 128 Point Lights, mapas PBR (`Albedo`/`Normal`/`Roughness`), shaders WGSL custom y **GPU Skinning `.glb` (64 huesos)**. | `msaa_4x: false`, primitivas lisas sin texturas PBR, sin cartas 3D texturizadas ni modelos `.glb` riggeados. |
+| **UI & Arte (`luro-ui` + `ccg_vfx`)** | Atlas de texturas PNG con override automático (`assets/cards/<id>.png`), Foil shimmer, flechas Bézier, temas oscuros. | Marcos HUD y cartas dibujados con rectángulos/círculos planos de `egui` + retratos procedurales básicos. |
+| **VFX & Game Feel (`ccg_vfx`)** | Motor 60–144 FPS de partículas, shockwaves, proyectiles curvos, lunges 3D, trauma de cámara y rituales de invocación. | Partículas circulares sólidas sin sprites aditivos, sin *hit-stop* ni cámara dinámica en jugadas épicas. |
+| **Audio (`luro-audio`)** | Reproducción hardware `rodio` (`.wav`/`.ogg`), 6 buses (`Master`, `Music`, `Sfx`, `Ui`, `Ambience`, `Voice`), **`AdaptiveAudioDirector`** (3 stems por intensidad) y cola priorizada de voces con subtítulos (`VoiceCueRequest`). | Solo presets sintéticos retro (`Jump`, `CoinPickup`, `LaserHit`) y música ambiental básica. |
+
+---
+
+## 2. Dirección de Arte & Propuesta en 5 Pilares
+
+### Pilar 1 — Dirección de Arte & UI Esculpida (*"Obsidian & Sacred Gold"*)
+- **Sistema de Marcos PNG de alta resolución** (`assets/ui/`) sustituyendo las formas geométricas planas:
+  - **Marcos de carta por rareza**: Hierro forjado (Común), Zafiro cincelado (Rara), Amatista rúnica (Épica) y **Filigrana dorada con corona/alas en relieve (Legendaria)**.
+  - **Retratos de Soberanos**: Arco gótico metálico texturizado, orbe de vida con efecto de cristal/líquido carmesí, escudo de armadura forjada y medallón de Poder de Soberano con bisel giratorio y gema superior de coste.
+  - **Bandeja de Energía / Maná**: Barra de piedra tallada con cristales facetados luminosos y ranuras arcanas púrpuras para la Reserva de Reacción.
+  - **Botón `END TURN` mecánico**: Emblema esculpido de piedra/oro que brilla en ámbar cuando hay jugadas disponibles, cambia a verde esmeralda cuando ya no quedan acciones posibles, y rota con animación táctil al cerrar turno.
+  - **Cajas de Mazo & Menú Principal**: Mazos físicos texturizados en perspectiva + pantalla de inicio cinematográfica flotando sobre la arena 3D viva.
+- **Tipografía & Micro-UX**:
+  - Tipografía serif de fantasía épica (estilo *Cinzel / Trajan*) para títulos, nombres y estadísticas con contorno oscuro y alto contraste.
+  - Iconos gráficos propios por Keyword (`Guard`, `Shield`, `Drain`, `Poison`, `Charge`, `Assault`, `Stealth`, `DoubleAttack`) tanto en el tablero como en tooltips.
+
+### Pilar 2 — Arte de Cartas & *Living Cards*
+- **Ilustraciones pintadas dark-fantasy** en `assets/cards/<id>.png`, retratos oficiales de Soberanos (`assets/cards/sovereign_aurelia.png`, `assets/cards/sovereign_malachar.png`) y reverso grabado de Eternum (`assets/ui/card_back.png`).
+- **Parallax 2.5D + Foil/Holográfico dinámico**: Al pasar el cursor o arrastrar una carta en mano, la ilustración se desplaza en profundidad respecto al marco y un destello dorado/iridiscente recorre las cartas Épicas y Legendarias según el ángulo del cursor.
+- **Carta 3D real en el tablero**: Sustituir el bloque liso debajo de cada bestia por una placa de carta 3D texturizada con la ilustración real de la criatura y marco emisivo metálico apoyada exactamente sobre su recuadro de obsidiana.
+
+### Pilar 3 — Escenario 3D PBR & Modelados de Bestias
+- **Arena 3D PBR cinematográfica**:
+  - Activar **MSAA 4x + Bloom HDR calibrado + SSAO + ACES Filmic** en `luro-ccg`.
+  - Aplicar mapas PBR (*Albedo + Normal + Roughness*) de obsidiana tallada, oro envejecido, mármol celestial y grieta arcana central.
+  - **7 recuadros físicos reactivos**: Runas grabadas en cada losa que se encienden físicamente en 3D con iluminación dinámica cuando el jugador arrastra o selecciona una criatura para invocar.
+- **Bestias 3D de siguiente nivel (arquitectura híbrida)**:
+  1. **Esculturas articuladas multi-parte con emisivos** (alas batientes, armas/ojos/runas con brillo Bloom, postura de preparación antes del golpe, retroceso al recibir daño y disolución al morir) como estándar inmediato para todas las criaturas.
+  2. **Cargador automático de modelos `.glb` riggeados (`assets/models/<card_id>.glb`)**: Aprovechando el GPU Skinning ya existente en `luro-render`, cualquier carta con un `.glb` dedicado carga automáticamente su malla y clips (`Idle`, `Summon`, `Attack`, `Hit`, `Death`).
+
+### Pilar 4 — VFX Cinematográficos & *Game Feel* ("Juice")
+- **Texturas de partículas aditivas** (`assets/vfx/`): chispas, humo volumétrico, sellos rúnicos giratorios, destellos solares, brasas y fragmentos de cristal en vez de círculos planos.
+- **Hit-Stop & Cámara Dinámica**:
+  - Micro-pausa de impacto (**40–60 ms**) + destello de `PointLight` 3D temporal en golpes fuertes y ataques letales.
+  - Ligero *zoom-in* / enfoque cinematográfico de cámara 3D en invocaciones Legendarias y golpes definitivos al Soberano.
+- **VFX diferenciados por arquetipo y keyword**:
+  - *Invocación*: Sello rúnico 3D giratorio en el recuadro elegido + columna de energía + onda expansiva de polvo.
+  - *Shield*: Domo hexagonal translúcido que **estalla en fragmentos de cristal** al absorber daño.
+  - *Seraph / Drain / Poison / Behemoth*: Rayo solar descendente, orbes de alma con estela curva hacia el Soberano, neblina venenosa persistente y fractura ardiente en el impacto.
+
+### Pilar 5 — Diseño Sonoro Customizado (Cero Beeps Retro)
+Sustituir todos los presets sintéticos retro por un **banco de audio dark-fantasy real (`.wav`/`.ogg`)** en `assets/audio/`:
+- **Foley táctil de cartas (`sfx/card_*.wav`)**: roce de pergamino al hacer hover, *whoosh* aéreo al arrastrar, golpe de piedra/pergamino al materializar en recuadro, barajado al robar.
+- **Combate y magia (`sfx/combat_*.wav`)**: impactos escalados por magnitud de daño (ligero / medio / masivo con *sub-bass*), choque metálico, cristal quebrándose (*Shield*), campana y coro celestial para Legendarias, crepitar oscuro para la Legión, chispa de cristal al ganar energía.
+- **Música adaptativa en 3 capas (`music/eternum_*.wav|.ogg`)**: conectada en vivo a `AdaptiveAudioDirector` (`CalmMenu` → `Opening` → `MidBattle` → `ClimaxLowHp` < 35% HP → `Victory`).
+- **Sistema de Voces & Subtítulos**: Cues de entrada/poder/victoria para Aurelia y Malachar enlazados a `VoiceCueRequest` con subtítulos elegantes no intrusivos.
+
+---
+
+## 3. Fases de Implementación Verificables
+
+Cada fase deja `cargo run --bin luro-ccg` 100% jugable, compilando con **0 warnings** y listo para probarse en vivo antes de pasar a la siguiente.
+
+### Fase 6.1 — UI Esculpida + Arte PNG + Tablero PBR + MSAA/Bloom
+- [ ] Activar **MSAA 4x**, **Bloom HDR**, **SSAO** y perfil **ACES** en `luro_ccg.rs`.
+- [ ] Generar e integrar **texturas PBR** para la arena 3D (obsidiana, mármol, oro envejecido, grieta arcana y runas en los 7 recuadros).
+- [ ] Generar e integrar **sprites PNG profesionales de UI** en `examples/eternum_vertical_slice/assets/ui/`:
+  - Marcos de carta (`frame_common.png`, `frame_rare.png`, `frame_epic.png`, `frame_legendary.png`), reverso (`card_back.png`).
+  - Arco gótico de Soberano, orbe de HP, medallón de Poder, bandeja de cristales de energía y botón `END TURN`.
+- [ ] Generar e integrar **ilustraciones pintadas de alta resolución** para Soberanos (`Aurelia`, `Malachar`) y set principal de cartas en `assets/cards/`.
+- [ ] Renderizar **carta 3D texturizada** sobre el recuadro físico debajo de cada bestia invocada + iconos vectoriales/PNG de Keywords y tipografía serif épica.
+
+### Fase 6.2 — Banco de Audio Dark-Fantasy Customizado & Música Adaptativa
+- [ ] Crear/integrar el banco completo `.wav`/`.ogg` en `examples/eternum_vertical_slice/assets/audio/` (`sfx/` + `music/`).
+- [ ] Extender `AudioEngine` / `luro_ccg.rs` para reproducir clips `.wav`/`.ogg` por categoría con ligera variación de pitch/volumen (evitando fatiga auditiva) y fallback seguro.
+- [ ] Conectar **música adaptativa en 3 capas** (`AdaptiveAudioDirector`) que escale con el turno y la vida de los Soberanos + soporte para subtítulos y cues de voz (`VoiceCueRequest`).
+
+### Fase 6.3 — VFX Cinematográficos, Parallax Foil & Game Feel
+- [ ] Integrar **sprites de partículas aditivos** (`assets/vfx/`: chispas, humo, anillo rúnico, destello, fragmentos de cristal) en `CcgVfxEngine`.
+- [ ] Implementar **Hit-Stop (40–60 ms)**, destellos dinámicos de `PointLight` 3D en impactos y **cámara dinámica** con *push-in* suave en Legendarias y golpes letales.
+- [ ] Añadir **Parallax 2.5D + Foil holográfico reactivo al cursor** en las cartas de la mano.
+- [ ] Implementar ruptura en fragmentos de *Shield*, sellos rúnicos giratorios 3D al invocar y VFX diferenciados por arquetipo/habilidad.
+
+### Fase 6.4 — Bestias 3D Articuladas + Pipeline `.glb` con GPU Skinning
+- [ ] Actualizar las 5 familias de bestias 3D (`seraph`, `paladin`, `reaper`, `behemoth`, `stalker`) a **mallas multi-parte articuladas** con detalles emisivos (ojos, armas, alas, auras) y animaciones independientes (`Idle`, `Summon`, `Windup`, `Strike`, `Hit`, `Death`).
+- [ ] Implementar carga automática de modelos `.glb` riggeados desde `assets/models/<card_id>.glb` (o por arquetipo) usando el pipeline de GPU Skinning existente en `WgpuSceneRenderer`.
+- [ ] Integrar **Etapa 2 de producto** sobre la nueva UI profesional: Menú Principal cinematográfico, Constructor de Mazos visual (`LURO1-...`), selector de idioma ES/EN en vivo y opciones de accesibilidad/calidad gráfica.
+
+---
+
+## 4. Criterios de Calidad (Definition of Done)
+
+- **Compilación limpia:** `cargo test --workspace` al 100% y **0 warnings** en todos los crates.
+- **Rendimiento:** 60+ FPS estables en 1080p/1440p con MSAA 4x + Bloom + 14 bestias 3D + partículas simultáneas.
+- **Retrocompatibilidad del motor:** Todo el sistema de frames PNG, VFX aditivos, audio por eventos y carga `.glb` permanece desacoplado de las reglas de Eternum para reutilizarse en futuros juegos de Luro Engine.
