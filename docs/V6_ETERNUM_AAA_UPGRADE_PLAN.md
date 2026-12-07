@@ -91,9 +91,9 @@ Cada fase deja `cargo run --bin luro-ccg` 100% jugable, compilando con **0 warni
 - [x] Implementar **ruptura de *Shield* en 22 fragmentos de cristal giratorios** (`spawn_shield_shatter`), **sellos rúnicos 3D giratorios** (`pbr://vfx_rune_ring`) bajo cada bestia invocada y VFX diferenciados por arquetipo/habilidad (`seraph`/radiant, `reaper`/shadow, `behemoth`/heavy, `poison`, `death`).
 
 ### Fase 6.4 — Bestias 3D Articuladas + Pipeline `.glb` con GPU Skinning
-- [ ] Actualizar las 5 familias de bestias 3D (`seraph`, `paladin`, `reaper`, `behemoth`, `stalker`) a **mallas multi-parte articuladas** con detalles emisivos (ojos, armas, alas, auras) y animaciones independientes (`Idle`, `Summon`, `Windup`, `Strike`, `Hit`, `Death`).
-- [ ] Implementar carga automática de modelos `.glb` riggeados desde `assets/models/<card_id>.glb` (o por arquetipo) usando el pipeline de GPU Skinning existente en `WgpuSceneRenderer`.
-- [ ] Integrar **Etapa 2 de producto** sobre la nueva UI profesional: Menú Principal cinematográfico, Constructor de Mazos visual (`LURO1-...`), selector de idioma ES/EN en vivo y opciones de accesibilidad/calidad gráfica.
+- [x] Actualizar las 5 familias de bestias 3D (`seraph`, `paladin`, `reaper`, `behemoth`, `stalker`) a **mallas multi-parte articuladas de 7 huesos con GPU Skinning** (`SkinnedAsset::procedural_rigged_beast` + `BeastAnimState`), detalles emisivos HDR (ojos, halos solares, armas, núcleos de magma y espinas) y **6 animaciones independientes** (`Idle`, `Summon`, `Windup`, `Strike`, `Hit`, `Death` con colapso antes de despawnear).
+- [x] Implementar carga automática de modelos `.glb` riggeados (o estáticos envueltos en rig) desde `assets/models/<card_id>.glb` o `assets/models/<arquetipo>.glb` (`BeastRigLibrary` reutilizable en `crates/luro-editor/src/ccg_beast_rigs.rs`) usando el pipeline de GPU Skinning de `WgpuSceneRenderer` (`upload_skinned_asset`, `update_skin_pose`, `remove_skinned_asset`).
+- [x] Integrar **Etapa 2 de producto** sobre la nueva UI profesional en `luro-ccg`: Menú Principal cinematográfico sobre la arena 3D con cámara orbital y vista previa de Soberanos, Constructor de Mazos visual con galería filtrable, curva de energía en barras, validación legal y códigos `LURO1-...` (import/export al portapapeles + guardado `.json`), selector de idioma **ES/EN en vivo** y panel completo de **calidad gráfica (`Ultra`/`Alta`/`Rendimiento`, MSAA 4x, Bloom, SSAO, Sombras), mezclador de audio y accesibilidad (daltonismo, movimiento reducido, subtítulos, modo streamer)**.
 
 ---
 

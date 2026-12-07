@@ -1523,6 +1523,10 @@ impl WgpuSceneRenderer {
         self.skinned_meshes.contains_key(uri)
     }
 
+    pub fn remove_skinned_asset(&mut self, uri: &str) {
+        self.skinned_meshes.remove(uri);
+    }
+
     fn ensure_msaa_targets(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         let w = width.max(1);
         let h = height.max(1);

@@ -38,6 +38,27 @@ pub struct SkinnedVertex {
     pub weights: [f32; 4],
 }
 
+/// Independent articulated animation states for 3D CCG/RPG creatures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BeastAnimState {
+    Idle = 0,
+    Summon = 1,
+    Windup = 2,
+    Strike = 3,
+    Hit = 4,
+    Death = 5,
+}
+
+impl BeastAnimState {
+    pub fn clip_index(self) -> usize {
+        self as usize
+    }
+
+    pub fn is_looping(self) -> bool {
+        matches!(self, Self::Idle)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct SkinnedAsset {
     pub name: String,
@@ -110,6 +131,573 @@ impl SkinnedAsset {
         }
         let (translations, rotations, scales) = self.sample_local_pose(clip_idx, time);
         self.build_skin_matrices(&translations, &rotations, &scales)
+    }
+
+    /// Evaluates skinning matrices with explicit looping or clamped one-shot playback (for Summon/Strike/Hit/Death).
+    pub fn evaluate_skin_matrices_mode(
+        &self,
+        clip_idx: usize,
+        time: f32,
+        looping: bool,
+    ) -> Vec<Mat4> {
+        if self.bones.is_empty() {
+            return Vec::new();
+        }
+        let clamped_t = if looping {
+            time
+        } else if let Some(clip) = self.clips.get(clip_idx) {
+            time.clamp(0.0, (clip.duration - 1e-4).max(0.0))
+        } else {
+            0.0
+        };
+        let (translations, rotations, scales) = self.sample_local_pose(clip_idx, clamped_t);
+        self.build_skin_matrices(&translations, &rotations, &scales)
+    }
+
+    /// Wraps any static `.glb` `MeshData` into a 1-bone GPU-skinned asset with Idle/Summon/Strike/Hit/Death motion.
+    pub fn from_static_mesh(name: impl Into<String>, base_mesh: MeshData) -> Self {
+        let bones = vec![Bone {
+            name: "Root".into(),
+            parent: None,
+            rest_translation: Vec3::ZERO,
+            rest_rotation: Quat::IDENTITY,
+            rest_scale: Vec3::ONE,
+            inverse_bind_matrix: Mat4::IDENTITY,
+        }];
+        let vertices = base_mesh
+            .vertices
+            .into_iter()
+            .map(|v| SkinnedVertex {
+                base: v,
+                joints: [0, 0, 0, 0],
+                weights: [1.0, 0.0, 0.0, 0.0],
+            })
+            .collect();
+        let clips = vec![
+            AnimationClip {
+                name: "Idle".into(),
+                duration: 2.0,
+                channels: vec![BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 1.0, 2.0],
+                    translations: Some(vec![Vec3::ZERO, Vec3::new(0.0, 0.06, 0.0), Vec3::ZERO]),
+                    rotations: None,
+                    scales: None,
+                }],
+            },
+            AnimationClip {
+                name: "Summon".into(),
+                duration: 0.70,
+                channels: vec![BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 0.45, 0.70],
+                    translations: Some(vec![Vec3::new(0.0, -0.35, 0.0), Vec3::new(0.0, 0.14, 0.0), Vec3::ZERO]),
+                    rotations: None,
+                    scales: Some(vec![Vec3::splat(0.35), Vec3::splat(1.08), Vec3::ONE]),
+                }],
+            },
+            AnimationClip {
+                name: "Windup".into(),
+                duration: 0.30,
+                channels: vec![BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 0.30],
+                    translations: None,
+                    rotations: Some(vec![Quat::IDENTITY, Quat::from_rotation_x(-0.22)]),
+                    scales: None,
+                }],
+            },
+            AnimationClip {
+                name: "Strike".into(),
+                duration: 0.36,
+                channels: vec![BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 0.16, 0.36],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_x(-0.22),
+                        Quat::from_rotation_x(0.36),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                }],
+            },
+            AnimationClip {
+                name: "Hit".into(),
+                duration: 0.32,
+                channels: vec![BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 0.12, 0.32],
+                    translations: Some(vec![Vec3::ZERO, Vec3::new(0.0, 0.08, -0.18), Vec3::ZERO]),
+                    rotations: Some(vec![Quat::IDENTITY, Quat::from_rotation_x(-0.32), Quat::IDENTITY]),
+                    scales: None,
+                }],
+            },
+            AnimationClip {
+                name: "Death".into(),
+                duration: 0.55,
+                channels: vec![BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 0.35, 0.55],
+                    translations: Some(vec![Vec3::ZERO, Vec3::new(0.0, -0.25, 0.15), Vec3::new(0.0, -0.75, 0.25)]),
+                    rotations: Some(vec![Quat::IDENTITY, Quat::from_rotation_x(0.85), Quat::from_rotation_x(1.45)]),
+                    scales: Some(vec![Vec3::ONE, Vec3::splat(0.85), Vec3::splat(0.15)]),
+                }],
+            },
+        ];
+        Self {
+            name: name.into(),
+            bones,
+            vertices,
+            indices: base_mesh.indices,
+            clips,
+        }
+    }
+
+    /// Built-in 7-bone articulated dark-fantasy 3D beast (`seraph`, `paladin`, `reaper`, `behemoth`, `stalker`)
+    /// with 6 independent GPU-skinned animation clips (`Idle`, `Summon`, `Windup`, `Strike`, `Hit`, `Death`).
+    pub fn procedural_rigged_beast(family: &str) -> Self {
+        let fam = family.to_lowercase();
+        let base_mesh = match fam.as_str() {
+            "seraph" => mesh::stylized_beast_seraph(),
+            "reaper" => mesh::stylized_beast_reaper(),
+            "behemoth" => mesh::stylized_beast_behemoth(),
+            "stalker" => mesh::stylized_beast_stalker(),
+            _ => mesh::stylized_beast_paladin(),
+        };
+        let is_stalker = fam == "stalker";
+        let is_seraph = fam == "seraph";
+
+        // 7 Bones: 0=Torso, 1=Head/Halo, 2=LeftArm/Shield, 3=RightArm/Weapon, 4=LeftWing/Cloak, 5=RightWing/Cloak, 6=Pedestal
+        let head_y = if is_stalker { 0.94 } else { 1.56 };
+        let arm_y = if is_stalker { 0.52 } else { 1.12 };
+        let bones = vec![
+            Bone {
+                name: "Torso".into(),
+                parent: None,
+                rest_translation: Vec3::ZERO,
+                rest_rotation: Quat::IDENTITY,
+                rest_scale: Vec3::ONE,
+                inverse_bind_matrix: Mat4::IDENTITY,
+            },
+            Bone {
+                name: "Head".into(),
+                parent: Some(0),
+                rest_translation: Vec3::new(0.0, head_y, 0.0),
+                rest_rotation: Quat::IDENTITY,
+                rest_scale: Vec3::ONE,
+                inverse_bind_matrix: Mat4::from_translation(Vec3::new(0.0, -head_y, 0.0)),
+            },
+            Bone {
+                name: "LeftArm".into(),
+                parent: Some(0),
+                rest_translation: Vec3::new(-0.42, arm_y, 0.12),
+                rest_rotation: Quat::IDENTITY,
+                rest_scale: Vec3::ONE,
+                inverse_bind_matrix: Mat4::from_translation(Vec3::new(0.42, -arm_y, -0.12)),
+            },
+            Bone {
+                name: "RightArm".into(),
+                parent: Some(0),
+                rest_translation: Vec3::new(0.42, arm_y, 0.12),
+                rest_rotation: Quat::IDENTITY,
+                rest_scale: Vec3::ONE,
+                inverse_bind_matrix: Mat4::from_translation(Vec3::new(-0.42, -arm_y, -0.12)),
+            },
+            Bone {
+                name: "LeftWing".into(),
+                parent: Some(0),
+                rest_translation: Vec3::new(-0.34, 1.32, -0.22),
+                rest_rotation: Quat::IDENTITY,
+                rest_scale: Vec3::ONE,
+                inverse_bind_matrix: Mat4::from_translation(Vec3::new(0.34, -1.32, 0.22)),
+            },
+            Bone {
+                name: "RightWing".into(),
+                parent: Some(0),
+                rest_translation: Vec3::new(0.34, 1.32, -0.22),
+                rest_rotation: Quat::IDENTITY,
+                rest_scale: Vec3::ONE,
+                inverse_bind_matrix: Mat4::from_translation(Vec3::new(-0.34, -1.32, 0.22)),
+            },
+            Bone {
+                name: "Pedestal".into(),
+                parent: None,
+                rest_translation: Vec3::ZERO,
+                rest_rotation: Quat::IDENTITY,
+                rest_scale: Vec3::ONE,
+                inverse_bind_matrix: Mat4::IDENTITY,
+            },
+        ];
+
+        // Spatial multi-part auto-skinning matching each beast's anatomy
+        let vertices = base_mesh
+            .vertices
+            .into_iter()
+            .map(|v| {
+                let p = v.position;
+                let bone = if p[1] <= 0.18 {
+                    6 // Grounded armored plinth ring stays anchored
+                } else if is_stalker {
+                    if p[2] > 0.34 && p[1] > 0.65 {
+                        1 // Head/fangs
+                    } else if p[0] < -0.18 {
+                        2 // Left predatory limbs
+                    } else if p[0] > 0.18 {
+                        3 // Right predatory limbs
+                    } else if p[2] < -0.35 {
+                        4 // Sweeping tail
+                    } else {
+                        0
+                    }
+                } else if p[1] > 1.48 && p[0].abs() < 0.44 && p[2] > -0.24 {
+                    1 // Head / Helm / Halo / Horns
+                } else if p[2] <= -0.16 && p[0] < -0.26 && p[1] > 0.72 {
+                    4 // Left Wing / Cloak plume
+                } else if p[2] <= -0.16 && p[0] > 0.26 && p[1] > 0.72 {
+                    5 // Right Wing / Cloak plume
+                } else if p[0] < -0.28 && p[1] > 0.42 {
+                    2 // Left Arm / Shield
+                } else if p[0] > 0.26 && p[1] > 0.42 {
+                    3 // Right Arm / Sword / Scythe
+                } else {
+                    0 // Core Torso
+                };
+                SkinnedVertex {
+                    base: v,
+                    joints: [bone, 0, 0, 0],
+                    weights: [1.0, 0.0, 0.0, 0.0],
+                }
+            })
+            .collect();
+
+        let wing_amp = if is_seraph { 0.34 } else { 0.16 };
+        let idle = AnimationClip {
+            name: "Idle".into(),
+            duration: 2.2,
+            channels: vec![
+                BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 1.1, 2.2],
+                    translations: Some(vec![
+                        Vec3::ZERO,
+                        Vec3::new(0.0, if is_seraph { 0.12 } else { 0.055 }, 0.0),
+                        Vec3::ZERO,
+                    ]),
+                    rotations: None,
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 1,
+                    times: vec![0.0, 0.75, 1.5, 2.2],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_y(-0.10),
+                        Quat::from_rotation_y(0.11),
+                        Quat::from_rotation_x(0.05),
+                        Quat::from_rotation_y(-0.10),
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 2,
+                    times: vec![0.0, 1.1, 2.2],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_x(-0.08),
+                        Quat::from_rotation_x(0.10),
+                        Quat::from_rotation_x(-0.08),
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 3,
+                    times: vec![0.0, 1.1, 2.2],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_x(0.08),
+                        Quat::from_rotation_x(-0.14),
+                        Quat::from_rotation_x(0.08),
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 4,
+                    times: vec![0.0, 1.1, 2.2],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_y(-wing_amp),
+                        Quat::from_rotation_y(wing_amp),
+                        Quat::from_rotation_y(-wing_amp),
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 5,
+                    times: vec![0.0, 1.1, 2.2],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_y(wing_amp),
+                        Quat::from_rotation_y(-wing_amp),
+                        Quat::from_rotation_y(wing_amp),
+                    ]),
+                    scales: None,
+                },
+            ],
+        };
+
+        let summon = AnimationClip {
+            name: "Summon".into(),
+            duration: 0.75,
+            channels: vec![
+                BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 0.42, 0.75],
+                    translations: Some(vec![
+                        Vec3::new(0.0, -0.42, 0.0),
+                        Vec3::new(0.0, 0.18, 0.0),
+                        Vec3::ZERO,
+                    ]),
+                    rotations: None,
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 2,
+                    times: vec![0.0, 0.40, 0.75],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_z(-0.55),
+                        Quat::from_rotation_z(0.45),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 3,
+                    times: vec![0.0, 0.40, 0.75],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_x(-0.85),
+                        Quat::from_rotation_x(-1.15),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 4,
+                    times: vec![0.0, 0.42, 0.75],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_y(0.75),
+                        Quat::from_rotation_y(-0.55),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 5,
+                    times: vec![0.0, 0.42, 0.75],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_y(-0.75),
+                        Quat::from_rotation_y(0.55),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                },
+            ],
+        };
+
+        let windup = AnimationClip {
+            name: "Windup".into(),
+            duration: 0.28,
+            channels: vec![
+                BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 0.28],
+                    translations: Some(vec![Vec3::ZERO, Vec3::new(0.0, -0.06, -0.14)]),
+                    rotations: Some(vec![
+                        Quat::IDENTITY,
+                        Quat::from_euler(glam::EulerRot::YXZ, -0.35, -0.18, 0.0),
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 3,
+                    times: vec![0.0, 0.28],
+                    translations: None,
+                    rotations: Some(vec![Quat::IDENTITY, Quat::from_rotation_x(-1.35)]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 4,
+                    times: vec![0.0, 0.28],
+                    translations: None,
+                    rotations: Some(vec![Quat::IDENTITY, Quat::from_rotation_y(-0.52)]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 5,
+                    times: vec![0.0, 0.28],
+                    translations: None,
+                    rotations: Some(vec![Quat::IDENTITY, Quat::from_rotation_y(0.52)]),
+                    scales: None,
+                },
+            ],
+        };
+
+        let strike = AnimationClip {
+            name: "Strike".into(),
+            duration: 0.34,
+            channels: vec![
+                BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 0.14, 0.34],
+                    translations: Some(vec![
+                        Vec3::new(0.0, -0.06, -0.14),
+                        Vec3::new(0.0, 0.08, 0.22),
+                        Vec3::ZERO,
+                    ]),
+                    rotations: Some(vec![
+                        Quat::from_euler(glam::EulerRot::YXZ, -0.35, -0.18, 0.0),
+                        Quat::from_euler(glam::EulerRot::YXZ, 0.42, 0.28, 0.0),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 3,
+                    times: vec![0.0, 0.14, 0.34],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_x(-1.35),
+                        Quat::from_rotation_x(1.15),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 2,
+                    times: vec![0.0, 0.14, 0.34],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::from_rotation_x(0.25),
+                        Quat::from_rotation_x(-0.55),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                },
+            ],
+        };
+
+        let hit = AnimationClip {
+            name: "Hit".into(),
+            duration: 0.30,
+            channels: vec![
+                BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 0.10, 0.30],
+                    translations: Some(vec![Vec3::ZERO, Vec3::new(0.0, 0.05, -0.20), Vec3::ZERO]),
+                    rotations: Some(vec![
+                        Quat::IDENTITY,
+                        Quat::from_rotation_x(-0.36),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 1,
+                    times: vec![0.0, 0.10, 0.30],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::IDENTITY,
+                        Quat::from_rotation_x(-0.48),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 2,
+                    times: vec![0.0, 0.10, 0.30],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::IDENTITY,
+                        Quat::from_rotation_z(0.55),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 3,
+                    times: vec![0.0, 0.10, 0.30],
+                    translations: None,
+                    rotations: Some(vec![
+                        Quat::IDENTITY,
+                        Quat::from_rotation_z(-0.55),
+                        Quat::IDENTITY,
+                    ]),
+                    scales: None,
+                },
+            ],
+        };
+
+        let death = AnimationClip {
+            name: "Death".into(),
+            duration: 0.55,
+            channels: vec![
+                BoneChannel {
+                    bone_index: 0,
+                    times: vec![0.0, 0.32, 0.55],
+                    translations: Some(vec![
+                        Vec3::ZERO,
+                        Vec3::new(0.0, -0.35, 0.16),
+                        Vec3::new(0.0, -0.88, 0.30),
+                    ]),
+                    rotations: Some(vec![
+                        Quat::IDENTITY,
+                        Quat::from_rotation_x(0.85),
+                        Quat::from_rotation_x(1.48),
+                    ]),
+                    scales: Some(vec![Vec3::ONE, Vec3::splat(0.86), Vec3::splat(0.22)]),
+                },
+                BoneChannel {
+                    bone_index: 2,
+                    times: vec![0.0, 0.55],
+                    translations: None,
+                    rotations: Some(vec![Quat::IDENTITY, Quat::from_rotation_z(0.92)]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 3,
+                    times: vec![0.0, 0.55],
+                    translations: None,
+                    rotations: Some(vec![Quat::IDENTITY, Quat::from_rotation_x(1.25)]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 4,
+                    times: vec![0.0, 0.55],
+                    translations: None,
+                    rotations: Some(vec![Quat::IDENTITY, Quat::from_rotation_y(0.95)]),
+                    scales: None,
+                },
+                BoneChannel {
+                    bone_index: 5,
+                    times: vec![0.0, 0.55],
+                    translations: None,
+                    rotations: Some(vec![Quat::IDENTITY, Quat::from_rotation_y(-0.95)]),
+                    scales: None,
+                },
+            ],
+        };
+
+        Self {
+            name: format!("ArticulatedBeast_{fam}"),
+            bones,
+            vertices,
+            indices: base_mesh.indices,
+            clips: vec![idle, summon, windup, strike, hit, death],
+        }
     }
 
     /// Evaluates smoothly cross-faded skinning matrices between `from_clip` and `to_clip`
@@ -685,5 +1273,32 @@ mod tests {
         let pose_slope = rig.evaluate_blended_skin_matrices(0, 0.0, 0, 0.0, 1.0, (0.22, -0.10));
         let leg_delta = (pose_slope[4].w_axis.y - pose_flat[4].w_axis.y).abs();
         assert!(leg_delta > 0.15, "Slope Foot IK should offset left leg bone vertically, got {leg_delta}");
+    }
+
+    #[test]
+    fn all_five_articulated_beasts_rig_and_animate_six_states() {
+        for family in ["seraph", "paladin", "reaper", "behemoth", "stalker"] {
+            let rig = SkinnedAsset::procedural_rigged_beast(family);
+            assert_eq!(rig.bones.len(), 7, "{family} should have 7 articulated bones");
+            assert_eq!(rig.clips.len(), 6, "{family} should have 6 independent animation clips");
+            assert!(!rig.vertices.is_empty() && !rig.indices.is_empty());
+            for state in [
+                BeastAnimState::Idle,
+                BeastAnimState::Summon,
+                BeastAnimState::Windup,
+                BeastAnimState::Strike,
+                BeastAnimState::Hit,
+                BeastAnimState::Death,
+            ] {
+                let mats = rig.evaluate_skin_matrices_mode(state.clip_index(), 0.18, state.is_looping());
+                assert_eq!(mats.len(), 7);
+                assert!(mats.iter().all(|m| m.is_finite()));
+            }
+            // Verify Strike visibly articulates the weapon arm bone (index 3)
+            let idle_m = rig.evaluate_skin_matrices_mode(BeastAnimState::Idle.clip_index(), 0.0, true);
+            let strike_m = rig.evaluate_skin_matrices_mode(BeastAnimState::Strike.clip_index(), 0.14, false);
+            let arm_diff = (strike_m[3].col(1) - idle_m[3].col(1)).length();
+            assert!(arm_diff > 0.25, "{family} Strike should articulate right arm, delta={arm_diff}");
+        }
     }
 }

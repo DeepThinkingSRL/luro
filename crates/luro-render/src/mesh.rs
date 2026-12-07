@@ -561,8 +561,9 @@ pub fn stylized_beast_seraph() -> MeshData {
     let mut b = MeshBuilder::new();
     let ivory = [0.95, 0.93, 0.88, 1.0];
     let gold = [1.0, 0.82, 0.28, 1.0];
+    let solar_emissive = [2.4, 1.95, 0.55, 1.0];
     let wing = [1.0, 0.94, 0.72, 1.0];
-    let radiant = [0.55, 0.95, 1.0, 1.0];
+    let radiant = [0.95, 2.35, 2.75, 1.0];
 
     // Armored pedestal ring + floating robes & greaves
     b.add_cylinder(Vec3::new(0.0, 0.06, 0.0), 0.52, 0.58, 0.12, 12, Quat::IDENTITY, gold);
@@ -576,14 +577,14 @@ pub fn stylized_beast_seraph() -> MeshData {
     b.add_sphere(Vec3::new(0.38, 1.32, 0.0), Vec3::splat(0.22), gold);
     b.add_sphere(Vec3::new(0.0, 1.66, 0.0), Vec3::new(0.24, 0.28, 0.24), ivory);
     b.add_box(Vec3::new(0.0, 1.67, 0.18), Vec3::new(0.22, 0.08, 0.08), Quat::IDENTITY, radiant);
-    // Crown halo ring (6 golden segments around head)
+    // Crown halo ring (6 emissive golden segments around head)
     for i in 0..6 {
         let a = (i as f32 / 6.0) * TAU;
         b.add_box(
             Vec3::new(a.cos() * 0.28, 2.02, a.sin() * 0.28 - 0.06),
             Vec3::new(0.16, 0.06, 0.06),
             Quat::from_rotation_y(-a),
-            gold,
+            solar_emissive,
         );
     }
 
@@ -622,7 +623,7 @@ pub fn stylized_beast_paladin() -> MeshData {
     let plate = [0.82, 0.84, 0.90, 1.0];
     let gold = [0.96, 0.76, 0.24, 1.0];
     let steel = [0.44, 0.48, 0.56, 1.0];
-    let glow = [0.35, 0.85, 1.0, 1.0];
+    let glow = [0.75, 2.20, 2.85, 1.0];
 
     b.add_cylinder(Vec3::new(0.0, 0.06, 0.0), 0.50, 0.56, 0.12, 10, Quat::IDENTITY, steel);
     // Legs & boots
@@ -669,6 +670,7 @@ pub fn stylized_beast_reaper() -> MeshData {
     let shroud = [0.11, 0.09, 0.16, 1.0];
     let bone = [0.82, 0.78, 0.72, 1.0];
     let crimson = [0.98, 0.16, 0.24, 1.0];
+    let crimson_emissive = [2.85, 0.32, 0.48, 1.0];
     let iron = [0.28, 0.26, 0.34, 1.0];
 
     b.add_cylinder(Vec3::new(0.0, 0.06, 0.0), 0.50, 0.58, 0.12, 10, Quat::IDENTITY, crimson);
@@ -681,10 +683,10 @@ pub fn stylized_beast_reaper() -> MeshData {
     // Pointed shadow hood + skull & blazing crimson eyes
     b.add_cone(Vec3::new(0.0, 1.76, -0.02), 0.34, 0.56, 7, Quat::from_rotation_x(-0.14), shroud);
     b.add_sphere(Vec3::new(0.0, 1.62, 0.08), Vec3::splat(0.18), bone);
-    b.add_sphere(Vec3::new(-0.08, 1.65, 0.24), Vec3::splat(0.055), crimson);
-    b.add_sphere(Vec3::new(0.08, 1.65, 0.24), Vec3::splat(0.055), crimson);
+    b.add_sphere(Vec3::new(-0.08, 1.65, 0.24), Vec3::splat(0.055), crimson_emissive);
+    b.add_sphere(Vec3::new(0.08, 1.65, 0.24), Vec3::splat(0.055), crimson_emissive);
 
-    // Giant Soul Scythe shaft + curved crimson reaper blade
+    // Giant Soul Scythe shaft + curved blazing crimson reaper blade
     b.add_cylinder(
         Vec3::new(0.48, 1.15, 0.18),
         0.045,
@@ -698,7 +700,7 @@ pub fn stylized_beast_reaper() -> MeshData {
         Vec3::new(0.10, 2.08, 0.36),
         Vec3::new(0.92, 0.18, 0.05),
         Quat::from_euler(glam::EulerRot::XYZ, 0.15, 0.18, 0.22),
-        crimson,
+        crimson_emissive,
     );
     b.add_cone(
         Vec3::new(-0.42, 1.92, 0.44),
@@ -706,7 +708,7 @@ pub fn stylized_beast_reaper() -> MeshData {
         0.48,
         5,
         Quat::from_euler(glam::EulerRot::XYZ, 0.15, 0.18, 1.15),
-        crimson,
+        crimson_emissive,
     );
     b.finish()
 }
@@ -716,7 +718,7 @@ pub fn stylized_beast_behemoth() -> MeshData {
     let mut b = MeshBuilder::new();
     let obsidian = [0.16, 0.13, 0.19, 1.0];
     let crimson = [0.78, 0.14, 0.18, 1.0];
-    let magma = [1.0, 0.48, 0.12, 1.0];
+    let magma = [2.95, 0.92, 0.22, 1.0];
     let bone = [0.88, 0.80, 0.64, 1.0];
 
     b.add_cylinder(Vec3::new(0.0, 0.07, 0.0), 0.64, 0.72, 0.14, 10, Quat::IDENTITY, crimson);
@@ -758,7 +760,7 @@ pub fn stylized_beast_behemoth() -> MeshData {
 pub fn stylized_beast_stalker() -> MeshData {
     let mut b = MeshBuilder::new();
     let hide = [0.22, 0.18, 0.28, 1.0];
-    let accent = [0.35, 0.92, 0.42, 1.0];
+    let accent = [0.55, 2.65, 0.85, 1.0];
     let bone = [0.85, 0.82, 0.70, 1.0];
 
     b.add_cylinder(Vec3::new(0.0, 0.05, 0.0), 0.48, 0.54, 0.10, 10, Quat::IDENTITY, accent);

@@ -18,6 +18,7 @@ use luro_core::{
     EntityBlueprint, LightComponent, LightKind, LuroWorld, MeshComponent, Name,
     ParticleEmitterComponent, SceneDocument, SceneMode, Transform3D,
 };
+use luro_editor::ccg_beast_rigs::BeastRigLibrary;
 use luro_editor::ccg_ui_assets::{
     paint_keyword_badges_row, upload_arena_pbr_textures, UiSpriteAtlas,
 };
@@ -25,21 +26,25 @@ use luro_editor::ccg_vfx::{
     paint_animated_bezier_arrow, paint_foil_shimmer, paint_gothic_hero_frame,
     rune_ring_rgba_for_3d, CardArtAtlas, CcgVfxEngine, FlyingCardAnim, VfxSpriteAtlas,
 };
-use luro_render::{PostProcessSettings, RenderOverlayOptions, ViewportCamera, WgpuSceneRenderer};
+use luro_render::{
+    BeastAnimState, PostProcessSettings, RenderOverlayOptions, SkinnedAsset, ViewportCamera,
+    WgpuSceneRenderer,
+};
 use luro_rules::{
     BotDifficulty, CardCatalog, CardDefinition, CardInstance, CardType, DeckList,
-    DeterministicRng, EntityInstanceId, Keyword, MatchOutcome, MatchStatus, PlayerId, PlayerView,
-    Rarity, RuleBot, RuleCommand, RuleCommandEnvelope, RuleEngine, RuleEvent, RuleEventKind,
-    RuleOp, RulesetConfig, TargetFilter, TargetRef, TriggerKind,
+    DeterministicRng, EntityInstanceId, GameFormat, Keyword, MatchOutcome, MatchStatus, PlayerId,
+    PlayerView, Rarity, RuleBot, RuleCommand, RuleCommandEnvelope, RuleEngine, RuleEvent,
+    RuleEventKind, RuleOp, RulesetConfig, TargetFilter, TargetRef, TriggerKind,
 };
 use luro_stdlib::tabletop::{AnimationSpeedMode, Easing, Tabletop25DLayout};
 use luro_ui::{
-    render_rich_text, render_turn_clock, AccessibilitySettings, GameUiTheme, I18nCatalog,
-    TurnClockState,
+    render_rich_text, render_turn_clock, AccessibilitySettings, ColorblindMode, GameUiTheme,
+    I18nCatalog, TurnClockState,
 };
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const HUMAN_PLAYER: PlayerId = 0;
@@ -47,8 +52,72 @@ const BOT_PLAYER: PlayerId = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppScreen {
-    Setup,
+    MainMenu,
+    DeckBuilder,
+    Options,
     Match,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UiLang {
+    Es,
+    En,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum GraphicsPreset {
+    Ultra,
+    High,
+    Performance,
+}
+
+#[derive(Debug, Clone)]
+struct GraphicsQualitySettings {
+    preset: GraphicsPreset,
+    msaa_4x: bool,
+    bloom: bool,
+    ssao: bool,
+    shadows: bool,
+    particles: bool,
+}
+
+impl Default for GraphicsQualitySettings {
+    fn default() -> Self {
+        Self {
+            preset: GraphicsPreset::Ultra,
+            msaa_4x: true,
+            bloom: true,
+            ssao: true,
+            shadows: true,
+            particles: true,
+        }
+    }
+}
+
+struct LiveRigInstance {
+    uri: String,
+    rig: Arc<SkinnedAsset>,
+    state: BeastAnimState,
+    state_time: f32,
+}
+
+struct DyingBeast3D {
+    uri: String,
+    entity_uuid: uuid::Uuid,
+    card_uuid: Option<uuid::Uuid>,
+    rig: Arc<SkinnedAsset>,
+    elapsed: f32,
+    duration: f32,
+}
+
+struct DeckBuilderState {
+    deck: DeckList,
+    search_query: String,
+    faction_filter: String,
+    cost_filter: Option<u32>,
+    rarity_filter: Option<Rarity>,
+    deck_code_input: String,
+    status_msg: Option<(String, bool)>,
 }
 
 #[derive(Debug, Clone)]
@@ -160,6 +229,11 @@ struct LuroCcgApp {
     live_3d_card_bases: HashMap<EntityInstanceId, uuid::Uuid>,
     live_3d_summon_pillars: HashMap<EntityInstanceId, uuid::Uuid>,
     live_3d_summon_seals: HashMap<EntityInstanceId, uuid::Uuid>,
+    live_3d_rigs: HashMap<EntityInstanceId, LiveRigInstance>,
+    dying_3d_beasts: Vec<DyingBeast3D>,
+    pending_3d_rig_uploads: Vec<(String, Arc<SkinnedAsset>)>,
+    pending_3d_rig_removals: Vec<String>,
+    beast_rigs: BeastRigLibrary,
     impact_lights_3d: Vec<TempImpactLight3D>,
     live_3d_spawn_age: HashMap<EntityInstanceId, f32>,
     live_3d_world_pos: HashMap<EntityInstanceId, Vec3>,
@@ -176,8 +250,15 @@ struct LuroCcgApp {
     pending_3d_card_uploads: Vec<(String, CardDefinition)>,
     vfx: CcgVfxEngine,
 
-    // Setup selections
+    // Product Screens, Live Language, Deck Builder & Graphics/Audio Settings
     screen: AppScreen,
+    lang: UiLang,
+    graphics: GraphicsQualitySettings,
+    deck_builder: DeckBuilderState,
+    master_vol: f32,
+    music_vol: f32,
+    sfx_vol: f32,
+    voice_vol: f32,
     selected_player_deck: usize,
     selected_bot_deck: usize,
     bot_difficulty: BotDifficulty,
@@ -282,13 +363,23 @@ impl LuroCcgApp {
         audio.set_bus_volume(AudioBus::Voice, 0.90);
 
         let selected_bot_deck = if decks.len() > 1 { 1 } else { 0 };
+        let initial_builder_deck = decks.first().cloned().unwrap_or_else(|| DeckList {
+            name: "Custom Celestial".into(),
+            sovereign_id: "sov_aurelia".into(),
+            faction: "Celestial".into(),
+            format: GameFormat::Eternal,
+            cards: Vec::new(),
+        });
         let seed = current_seed();
 
         let mut app = Self {
             art: CardArtAtlas::new(project_dir.clone()),
             ui_sprites: UiSpriteAtlas::new(project_dir.clone()),
             vfx_sprites: VfxSpriteAtlas::new(project_dir.clone()),
+            beast_rigs: BeastRigLibrary::new(project_dir.clone()),
             pending_3d_card_uploads: Vec::new(),
+            pending_3d_rig_uploads: Vec::new(),
+            pending_3d_rig_removals: Vec::new(),
             project_dir,
             ruleset,
             catalog,
@@ -305,13 +396,30 @@ impl LuroCcgApp {
             live_3d_card_bases: HashMap::new(),
             live_3d_summon_pillars: HashMap::new(),
             live_3d_summon_seals: HashMap::new(),
+            live_3d_rigs: HashMap::new(),
+            dying_3d_beasts: Vec::new(),
             impact_lights_3d: Vec::new(),
             live_3d_spawn_age: HashMap::new(),
             live_3d_world_pos: HashMap::new(),
             board_plinths: [[None; 7]; 2],
             pending_human_plinth: None,
             vfx: CcgVfxEngine::default(),
-            screen: AppScreen::Setup,
+            screen: AppScreen::MainMenu,
+            lang: UiLang::Es,
+            graphics: GraphicsQualitySettings::default(),
+            deck_builder: DeckBuilderState {
+                deck: initial_builder_deck,
+                search_query: String::new(),
+                faction_filter: "All".into(),
+                cost_filter: None,
+                rarity_filter: None,
+                deck_code_input: String::new(),
+                status_msg: None,
+            },
+            master_vol: 0.75,
+            music_vol: 0.42,
+            sfx_vol: 0.78,
+            voice_vol: 0.90,
             selected_player_deck: 0,
             selected_bot_deck,
             bot_difficulty: BotDifficulty::Normal,
@@ -496,12 +604,22 @@ impl LuroCcgApp {
         let shake_x = if trauma > 0.001 { (shake_phase * 62.0).sin() * trauma * 0.58 } else { 0.0 };
         let shake_y = if trauma > 0.001 { (shake_phase * 49.0).cos() * trauma * 0.38 } else { 0.0 };
 
-        let mut goal_pos = Vec3::new(
-            px * 1.15 + (t * 0.35).sin() * 0.18 + shake_x,
-            9.75 + (t * 0.55).cos() * 0.10 + shake_y,
-            7.65 + py * 0.55,
-        );
-        let mut goal_target = Vec3::new(px * 0.28 + shake_x * 0.35, 0.45, 0.15);
+        let mut goal_pos = if self.screen != AppScreen::Match {
+            // Cinematic slow orbital showcase camera gliding over the live 3D PBR Eternum Arena!
+            let orbit = t * 0.14;
+            Vec3::new(orbit.sin() * 4.6, 8.6 + (t * 0.35).cos() * 0.45, 7.2 + orbit.cos() * 2.2)
+        } else {
+            Vec3::new(
+                px * 1.15 + (t * 0.35).sin() * 0.18 + shake_x,
+                9.75 + (t * 0.55).cos() * 0.10 + shake_y,
+                7.65 + py * 0.55,
+            )
+        };
+        let mut goal_target = if self.screen != AppScreen::Match {
+            Vec3::new(0.0, 0.85, 0.0)
+        } else {
+            Vec3::new(px * 0.28 + shake_x * 0.35, 0.45, 0.15)
+        };
         let mut goal_fov = 44.0_f32;
         if let Some((focus_world, blend)) = self.vfx.sample_camera_push_in() {
             let zoom_pos = focus_world + Vec3::new(0.0, 5.4, 4.4);
@@ -652,15 +770,21 @@ impl LuroCcgApp {
                         }
                     }
 
-                    // Compute REAL 3D PHYSICAL LUNGE across the battlefield (ranged Seraphs elevate & channel while melee leaps!)
+                    // Compute REAL 3D PHYSICAL LUNGE + independent articulated skeletal state (Idle/Summon/Windup/Strike/Hit)!
                     let is_ranged_caster = def.is_some_and(|d| pick_beast_3d_mesh(d) == "builtin://beast_seraph");
                     let mut lunge_delta = Vec3::ZERO;
                     let mut lunge_jump_y = 0.0_f32;
                     let mut lunge_pitch = 0.0_f32;
                     let mut lunge_scale = 1.0_f32;
+                    let mut attack_state: Option<BeastAnimState> = None;
                     for l in &self.vfx.lunges {
                         if l.attacker == TargetRef::Entity(inst.instance_id) {
                             let u = (l.elapsed / l.duration.max(0.01)).clamp(0.0, 1.0);
+                            attack_state = Some(if u < 0.28 {
+                                BeastAnimState::Windup
+                            } else {
+                                BeastAnimState::Strike
+                            });
                             if is_ranged_caster {
                                 // Ranged Seraph elevates heroically & leans forward channeling golden solar beam!
                                 let arc = (u * std::f32::consts::PI).sin();
@@ -718,6 +842,24 @@ impl LuroCcgApp {
                     };
 
                     if let Some(&world_uuid) = self.live_3d_entities.get(&inst.instance_id) {
+                        // Drive independent articulated skeletal animation state (`Summon`/`Windup`/`Strike`/`Hit`/`Idle`)!
+                        let desired_state = if let Some(ast) = attack_state {
+                            ast
+                        } else if hit_flash > 0.18 {
+                            BeastAnimState::Hit
+                        } else if *age < 0.75 {
+                            BeastAnimState::Summon
+                        } else {
+                            BeastAnimState::Idle
+                        };
+                        if let Some(live_rig) = self.live_3d_rigs.get_mut(&inst.instance_id) {
+                            if live_rig.state != desired_state {
+                                live_rig.state = desired_state;
+                                live_rig.state_time = 0.0;
+                            } else {
+                                live_rig.state_time += sim_dt;
+                            }
+                        }
                         if let Some(ent) = self.arena_world.entity_by_uuid(world_uuid) {
                             if let Ok(mut tr) = self.arena_world.ecs.get::<&mut Transform3D>(ent) {
                                 tr.position = if lunge_delta.length_squared() > 0.001 || beast_t < 1.0 {
@@ -804,15 +946,30 @@ impl LuroCcgApp {
                         let _ = self.arena_world.spawn_blueprint(&seal_bp);
                         self.live_3d_summon_seals.insert(inst.instance_id, seal_uuid);
 
-                        // 3. Spawn the SCULPTED 3D BEAST rising directly out of its 3D Card!
-                        let mesh_uri = def
-                            .map(pick_beast_3d_mesh)
-                            .unwrap_or("builtin://beast_paladin");
+                        // 3. Spawn the ARTICULATED GPU-SKINNED 3D BEAST (auto-loading `assets/models/<card_id>.glb`
+                        //    or `assets/models/<archetype>.glb` when present, else 7-bone procedural dark-fantasy rig)!
+                        let archetype = def
+                            .map(BeastRigLibrary::archetype_for_card)
+                            .unwrap_or("paladin");
+                        let rig = self.beast_rigs.resolve_rig(&inst.def_id, archetype);
+                        let skinned_uri = format!("beast_inst://{}", inst.instance_id);
+                        self.pending_3d_rig_uploads
+                            .push((skinned_uri.clone(), rig.clone()));
+                        self.live_3d_rigs.insert(
+                            inst.instance_id,
+                            LiveRigInstance {
+                                uri: skinned_uri.clone(),
+                                rig,
+                                state: BeastAnimState::Summon,
+                                state_time: 0.0,
+                            },
+                        );
+
                         let mut bp = EntityBlueprint::new(format!("LiveBeast3D_{}", inst.instance_id));
                         bp.transform = Transform3D::from_xyz(home.x, home.y - 0.85, home.z);
                         bp.transform.rotation = Quat::from_rotation_y(facing_yaw);
                         bp.transform.scale = Vec3::splat(0.04);
-                        let mut mesh = MeshComponent::primitive(mesh_uri, tint_col);
+                        let mut mesh = MeshComponent::primitive(skinned_uri, tint_col);
                         mesh.metallic = 0.55;
                         mesh.roughness = 0.28;
                         bp.mesh = Some(mesh);
@@ -846,7 +1003,7 @@ impl LuroCcgApp {
             }
         }
 
-        // Despawn 3D beasts, their 3D card bases, and any summon pillars when creatures leave the board
+        // Transition leaving/killed 3D beasts into articulated `Death` collapse animation before despawning!
         let stale: Vec<(EntityInstanceId, uuid::Uuid)> = self
             .live_3d_entities
             .iter()
@@ -854,11 +1011,8 @@ impl LuroCcgApp {
             .map(|(&eid, &u)| (eid, u))
             .collect();
         for (eid, u) in stale {
-            let _ = self.arena_world.despawn_by_uuid(u);
             self.live_3d_entities.remove(&eid);
-            if let Some(cu) = self.live_3d_card_bases.remove(&eid) {
-                let _ = self.arena_world.despawn_by_uuid(cu);
-            }
+            let card_u = self.live_3d_card_bases.remove(&eid);
             if let Some(pu) = self.live_3d_summon_pillars.remove(&eid) {
                 let _ = self.arena_world.despawn_by_uuid(pu);
             }
@@ -867,6 +1021,45 @@ impl LuroCcgApp {
             }
             self.live_3d_spawn_age.remove(&eid);
             self.live_3d_world_pos.remove(&eid);
+            if let Some(live_rig) = self.live_3d_rigs.remove(&eid) {
+                self.dying_3d_beasts.push(DyingBeast3D {
+                    uri: live_rig.uri,
+                    entity_uuid: u,
+                    card_uuid: card_u,
+                    rig: live_rig.rig,
+                    elapsed: 0.0,
+                    duration: 0.55,
+                });
+            } else {
+                let _ = self.arena_world.despawn_by_uuid(u);
+                if let Some(cu) = card_u {
+                    let _ = self.arena_world.despawn_by_uuid(cu);
+                }
+            }
+        }
+
+        // Tick dying 3D beasts playing articulated `Death` clip, then despawn & free GPU skin buffers cleanly
+        let mut finished_deaths = Vec::new();
+        for (idx, dying) in self.dying_3d_beasts.iter_mut().enumerate() {
+            dying.elapsed += sim_dt;
+            let prog = (dying.elapsed / dying.duration).clamp(0.0, 1.0);
+            if let Some(ent) = self.arena_world.entity_by_uuid(dying.entity_uuid) {
+                if let Ok(mut mc) = self.arena_world.ecs.get::<&mut MeshComponent>(ent) {
+                    let fade = (1.0 - prog * 0.75).max(0.15);
+                    mc.base_color = [fade * 1.15, fade * 0.45, fade * 0.45, 1.0];
+                }
+            }
+            if dying.elapsed >= dying.duration {
+                finished_deaths.push(idx);
+            }
+        }
+        for idx in finished_deaths.into_iter().rev() {
+            let dying = self.dying_3d_beasts.remove(idx);
+            let _ = self.arena_world.despawn_by_uuid(dying.entity_uuid);
+            if let Some(cu) = dying.card_uuid {
+                let _ = self.arena_world.despawn_by_uuid(cu);
+            }
+            self.pending_3d_rig_removals.push(dying.uri);
         }
         self.arena_world.propagate_transforms();
     }
@@ -1002,6 +1195,9 @@ impl LuroCcgApp {
     }
 
     fn paint_sovereign_voice_subtitle(&self, ctx: &egui::Context, full_rect: egui::Rect) {
+        if !self.accessibility.subtitles_enabled {
+            return;
+        }
         let Some((ref cue, elapsed)) = self.audio.director.active_voice else {
             return;
         };
@@ -1823,7 +2019,30 @@ impl eframe::App for LuroCcgApp {
         // Render LIVE 3D PBR Eternum Arena onto full-screen texture with MSAA 4x + Bloom HDR + SSAO + ACES!
         let mut arena_tex_id: Option<egui::TextureId> = None;
         if let Some(rs) = frame.wgpu_render_state() {
-            // Upload any newly summoned 3D card pedestal artwork textures to GPU
+            // 1. Free VRAM for finished dying skinned beasts
+            for dead_uri in self.pending_3d_rig_removals.drain(..) {
+                self.renderer.remove_skinned_asset(&dead_uri);
+            }
+            // 2. Upload newly summoned articulated/GLB GPU-skinned beasts
+            for (uri, rig) in self.pending_3d_rig_uploads.drain(..) {
+                self.renderer.upload_skinned_asset(&rs.device, uri, &rig);
+            }
+            // 3. Stream live skeletal bone palettes (Idle/Summon/Windup/Strike/Hit/Death) to GPU!
+            for live in self.live_3d_rigs.values() {
+                let clip_idx = BeastRigLibrary::match_clip_index(&live.rig, live.state);
+                let mats = live.rig.evaluate_skin_matrices_mode(
+                    clip_idx,
+                    live.state_time,
+                    live.state.is_looping(),
+                );
+                self.renderer.update_skin_pose(&rs.queue, &live.uri, &mats);
+            }
+            for dying in &self.dying_3d_beasts {
+                let clip_idx = BeastRigLibrary::match_clip_index(&dying.rig, BeastAnimState::Death);
+                let mats = dying.rig.evaluate_skin_matrices_mode(clip_idx, dying.elapsed, false);
+                self.renderer.update_skin_pose(&rs.queue, &dying.uri, &mats);
+            }
+            // 4. Upload any newly summoned 3D card pedestal artwork textures to GPU
             for (mat_key, def) in self.pending_3d_card_uploads.drain(..) {
                 if !self.renderer.has_material(&mat_key) {
                     let (cw, ch, rgba) = self.art.card_rgba_for_3d(&def);
@@ -1847,8 +2066,8 @@ impl eframe::App for LuroCcgApp {
                     (target.width as f32 / target.height.max(1) as f32).max(0.5);
                 let eternum_post = PostProcessSettings {
                     exposure: 1.08,
-                    bloom_intensity: 0.72,
-                    ssao_strength: 1.15,
+                    bloom_intensity: if self.graphics.bloom { 0.72 } else { 0.0 },
+                    ssao_strength: if self.graphics.ssao { 1.15 } else { 0.0 },
                     saturation: 1.16,
                     contrast: 1.08,
                     vignette: 0.34,
@@ -1865,10 +2084,10 @@ impl eframe::App for LuroCcgApp {
                     &self.arena_world,
                     &self.arena_camera,
                     RenderOverlayOptions {
-                        msaa_4x: true,
-                        enable_bloom: true,
-                        enable_shadows: true,
-                        enable_particles: true,
+                        msaa_4x: self.graphics.msaa_4x,
+                        enable_bloom: self.graphics.bloom,
+                        enable_shadows: self.graphics.shadows,
+                        enable_particles: self.graphics.particles,
                         post_process: eternum_post,
                         ..RenderOverlayOptions::default()
                     },
@@ -1904,7 +2123,9 @@ impl eframe::App for LuroCcgApp {
                 }
 
                 match self.screen {
-                    AppScreen::Setup => self.ui_setup_screen(ui, full_rect),
+                    AppScreen::MainMenu => self.ui_main_menu_screen(ui, ctx, full_rect),
+                    AppScreen::DeckBuilder => self.ui_deck_builder_screen(ui, ctx, full_rect),
+                    AppScreen::Options => self.ui_options_screen(ui, full_rect),
                     AppScreen::Match => self.ui_match_screen(ui, ctx, full_rect),
                 }
             });
@@ -1918,71 +2139,217 @@ impl eframe::App for LuroCcgApp {
 }
 
 impl LuroCcgApp {
-    fn ui_setup_screen(&mut self, ui: &mut egui::Ui, full_rect: egui::Rect) {
+    fn tr<'a>(&self, es: &'a str, en: &'a str) -> &'a str {
+        match self.lang {
+            UiLang::Es => es,
+            UiLang::En => en,
+        }
+    }
+
+    fn set_lang(&mut self, lang: UiLang) {
+        self.lang = lang;
+        let locale = match lang {
+            UiLang::Es => "es",
+            UiLang::En => "en",
+        };
+        let _ = self.i18n.set_locale(locale);
+    }
+
+    fn ui_top_product_nav(&mut self, ui: &mut egui::Ui) {
         let gold = egui::Color32::from_rgb(235, 192, 84);
-        let float_y = (self.arena_time * 1.8).sin() * 6.0;
+        egui::Frame::none()
+            .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 218))
+            .rounding(14.0)
+            .stroke(egui::Stroke::new(1.4_f32, egui::Color32::from_rgba_unmultiplied(235, 192, 84, 150)))
+            .inner_margin(egui::Margin::symmetric(16.0, 8.0))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(egui::RichText::new("◈ ETERNUM").strong().size(16.0).color(gold));
+                    ui.separator();
+                    let nav_btn = |ui: &mut egui::Ui, label: &str, active: bool| -> bool {
+                        let fill = if active {
+                            gold
+                        } else {
+                            egui::Color32::from_rgba_unmultiplied(26, 32, 52, 220)
+                        };
+                        let txt_col = if active {
+                            egui::Color32::from_rgb(14, 16, 24)
+                        } else {
+                            egui::Color32::from_rgb(232, 236, 248)
+                        };
+                        ui.add(
+                            egui::Button::new(egui::RichText::new(label).strong().size(13.5).color(txt_col))
+                                .fill(fill)
+                                .rounding(10.0),
+                        )
+                        .clicked()
+                    };
+                    if nav_btn(ui, self.tr("⚔ Duelo 1v1", "⚔ 1v1 Duel"), self.screen == AppScreen::MainMenu) {
+                        self.play_dark_sfx(DarkSfx::CardHover);
+                        self.screen = AppScreen::MainMenu;
+                    }
+                    if nav_btn(
+                        ui,
+                        self.tr("🃏 Constructor de Mazos", "🃏 Deck Builder"),
+                        self.screen == AppScreen::DeckBuilder,
+                    ) {
+                        self.play_dark_sfx(DarkSfx::CardHover);
+                        self.screen = AppScreen::DeckBuilder;
+                    }
+                    if nav_btn(
+                        ui,
+                        self.tr("⚙ Opciones & Calidad", "⚙ Options & Quality"),
+                        self.screen == AppScreen::Options,
+                    ) {
+                        self.play_dark_sfx(DarkSfx::CardHover);
+                        self.screen = AppScreen::Options;
+                    }
+                    ui.separator();
+                    // Live ES / EN language switcher
+                    if nav_btn(ui, "ES", self.lang == UiLang::Es) {
+                        self.set_lang(UiLang::Es);
+                    }
+                    if nav_btn(ui, "EN", self.lang == UiLang::En) {
+                        self.set_lang(UiLang::En);
+                    }
+                });
+            });
+    }
+
+    fn ui_main_menu_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, full_rect: egui::Rect) {
+        let gold = egui::Color32::from_rgb(235, 192, 84);
+        let float_y = (self.arena_time * 1.6).sin() * 5.0;
 
         ui.vertical_centered(|ui| {
-            ui.add_space((full_rect.height() * 0.10 + float_y).max(28.0));
+            ui.add_space(16.0);
+            self.ui_top_product_nav(ui);
+            ui.add_space((full_rect.height() * 0.055 + float_y).max(16.0));
             ui.label(
                 egui::RichText::new("ETERNUM")
-                    .size(54.0)
+                    .size(56.0)
                     .strong()
                     .color(gold),
             );
             ui.label(
-                egui::RichText::new("THE WAR OF REALMS  ·  LIVING 3D CARDS ENGINE")
-                    .size(14.5)
-                    .color(egui::Color32::from_rgb(215, 222, 240)),
+                egui::RichText::new(self.tr(
+                    "LA GUERRA DE LOS REINOS  ·  MOTOR LURO 3D AAA",
+                    "THE WAR OF REALMS  ·  LURO 3D AAA ENGINE",
+                ))
+                .size(14.0)
+                .color(egui::Color32::from_rgb(218, 226, 244)),
             );
-            ui.add_space(26.0);
+            ui.add_space(20.0);
 
             egui::Frame::none()
-                .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 228))
+                .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 224))
                 .rounding(18.0)
                 .stroke(egui::Stroke::new(2.2_f32, gold))
-                .inner_margin(egui::Margin::same(28.0))
+                .inner_margin(egui::Margin::same(26.0))
                 .show(ui, |ui| {
-                    ui.set_width(560.0);
-                    egui::Grid::new("setup_grid_v2")
+                    ui.set_width(640.0);
+
+                    // Sovereign matchup portrait header
+                    let p_sov = self
+                        .decks
+                        .get(self.selected_player_deck)
+                        .map(|d| (d.sovereign_id.clone(), d.faction.clone()))
+                        .unwrap_or_else(|| ("sov_aurelia".into(), "Celestial".into()));
+                    let b_sov = self
+                        .decks
+                        .get(self.selected_bot_deck)
+                        .map(|d| (d.sovereign_id.clone(), d.faction.clone()))
+                        .unwrap_or_else(|| ("sov_malachar".into(), "Legion".into()));
+                    let p_tex = self.art.sovereign_texture(ctx, &p_sov.0, &p_sov.1).id();
+                    let b_tex = self.art.sovereign_texture(ctx, &b_sov.0, &b_sov.1).id();
+
+                    ui.horizontal(|ui| {
+                        ui.add_space(135.0);
+                        ui.vertical_centered(|ui| {
+                            ui.image((p_tex, egui::vec2(72.0, 72.0)));
+                            ui.label(
+                                egui::RichText::new(short_sovereign_name(&p_sov.0))
+                                    .strong()
+                                    .color(gold),
+                            );
+                        });
+                        ui.add_space(46.0);
+                        ui.label(
+                            egui::RichText::new("VS")
+                                .size(28.0)
+                                .strong()
+                                .color(egui::Color32::from_rgb(248, 92, 96)),
+                        );
+                        ui.add_space(46.0);
+                        ui.vertical_centered(|ui| {
+                            ui.image((b_tex, egui::vec2(72.0, 72.0)));
+                            ui.label(
+                                egui::RichText::new(short_sovereign_name(&b_sov.0))
+                                    .strong()
+                                    .color(egui::Color32::from_rgb(248, 114, 118)),
+                            );
+                        });
+                    });
+                    ui.add_space(14.0);
+
+                    let lbl_pdeck = self.tr("Tu Soberano y Mazo:", "Your Sovereign & Deck:").to_string();
+                    let lbl_bdeck = self.tr("Mazo del Bot Rival:", "Rival AI Deck:").to_string();
+                    let lbl_diff = self.tr("Nivel Bot IA:", "AI Difficulty:").to_string();
+                    let lbl_spd = self.tr("Ritmo de Animaciones:", "Animation Pace:").to_string();
+                    let lbl_snd = self.tr("Audio:", "Audio:").to_string();
+                    let lbl_snd_chk = self
+                        .tr("SFX dark-fantasy + Música adaptativa 3 capas", "Dark-fantasy SFX + 3-layer adaptive music")
+                        .to_string();
+                    let lbl_epic = self.tr("Épica", "Epic").to_string();
+                    let lbl_fast = self.tr("Rápida", "Fast").to_string();
+                    let lbl_red = self.tr("Reducida", "Reduced").to_string();
+
+                    egui::Grid::new("setup_grid_v3")
                         .num_columns(2)
-                        .spacing([20.0, 14.0])
+                        .spacing([20.0, 12.0])
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Tu Soberano y Mazo:").strong().size(15.0));
-                            egui::ComboBox::from_id_salt("p_deck_v2")
-                                .width(320.0)
+                            ui.label(egui::RichText::new(lbl_pdeck).strong().size(14.5));
+                            egui::ComboBox::from_id_salt("p_deck_v3")
+                                .width(360.0)
                                 .selected_text(
                                     self.decks
                                         .get(self.selected_player_deck)
-                                        .map(|d| d.name.as_str())
-                                        .unwrap_or("Sin mazos"),
+                                        .map(|d| format!("{} ({} cartas)", d.name, d.cards.len()))
+                                        .unwrap_or_else(|| "Sin mazos".into()),
                                 )
                                 .show_ui(ui, |ui| {
                                     for (i, d) in self.decks.iter().enumerate() {
-                                        ui.selectable_value(&mut self.selected_player_deck, i, &d.name);
+                                        ui.selectable_value(
+                                            &mut self.selected_player_deck,
+                                            i,
+                                            format!("{} [{}]", d.name, d.faction),
+                                        );
                                     }
                                 });
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Mazo del Bot Rival:").strong().size(15.0));
-                            egui::ComboBox::from_id_salt("b_deck_v2")
-                                .width(320.0)
+                            ui.label(egui::RichText::new(lbl_bdeck).strong().size(14.5));
+                            egui::ComboBox::from_id_salt("b_deck_v3")
+                                .width(360.0)
                                 .selected_text(
                                     self.decks
                                         .get(self.selected_bot_deck)
-                                        .map(|d| d.name.as_str())
-                                        .unwrap_or("Sin mazos"),
+                                        .map(|d| format!("{} ({} cartas)", d.name, d.cards.len()))
+                                        .unwrap_or_else(|| "Sin mazos".into()),
                                 )
                                 .show_ui(ui, |ui| {
                                     for (i, d) in self.decks.iter().enumerate() {
-                                        ui.selectable_value(&mut self.selected_bot_deck, i, &d.name);
+                                        ui.selectable_value(
+                                            &mut self.selected_bot_deck,
+                                            i,
+                                            format!("{} [{}]", d.name, d.faction),
+                                        );
                                     }
                                 });
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Nivel Bot IA:").strong().size(15.0));
-                            egui::ComboBox::from_id_salt("b_diff_v2")
-                                .width(320.0)
+                            ui.label(egui::RichText::new(lbl_diff).strong().size(14.5));
+                            egui::ComboBox::from_id_salt("b_diff_v3")
+                                .width(360.0)
                                 .selected_text(format!("{:?}", self.bot_difficulty))
                                 .show_ui(ui, |ui| {
                                     for diff in [
@@ -1998,29 +2365,30 @@ impl LuroCcgApp {
                                 });
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Ritmo de Animaciones:").strong().size(15.0));
+                            ui.label(egui::RichText::new(lbl_spd).strong().size(14.5));
                             ui.horizontal(|ui| {
-                                ui.selectable_value(&mut self.anim_speed, AnimationSpeedMode::Full, "Épica");
-                                ui.selectable_value(&mut self.anim_speed, AnimationSpeedMode::Fast, "Rápida");
-                                ui.selectable_value(&mut self.anim_speed, AnimationSpeedMode::ReducedMotion, "Reducida");
+                                ui.selectable_value(&mut self.anim_speed, AnimationSpeedMode::Full, lbl_epic);
+                                ui.selectable_value(&mut self.anim_speed, AnimationSpeedMode::Fast, lbl_fast);
+                                ui.selectable_value(&mut self.anim_speed, AnimationSpeedMode::ReducedMotion, lbl_red);
                             });
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Sonido:").strong().size(15.0));
-                            ui.checkbox(&mut self.sound_enabled, "SFX de combate + Música adaptativa");
+                            ui.label(egui::RichText::new(lbl_snd).strong().size(14.5));
+                            ui.checkbox(&mut self.sound_enabled, lbl_snd_chk);
                             ui.end_row();
                         });
 
-                    ui.add_space(22.0);
+                    ui.add_space(20.0);
                     ui.vertical_centered(|ui| {
+                        let cta = self.tr("⚔ ENTRAR A LA ARENA 3D", "⚔ ENTER THE 3D ARENA");
                         let btn = egui::Button::new(
-                            egui::RichText::new("ENTRAR A LA ARENA 3D")
+                            egui::RichText::new(cta)
                                 .size(20.0)
                                 .strong()
                                 .color(egui::Color32::from_rgb(12, 14, 22)),
                         )
                         .fill(gold)
-                        .min_size(egui::vec2(300.0, 50.0))
+                        .min_size(egui::vec2(330.0, 50.0))
                         .rounding(25.0);
                         if ui.add(btn).clicked() {
                             self.start_new_match();
@@ -2030,13 +2398,831 @@ impl LuroCcgApp {
         });
     }
 
+    fn ui_options_screen(&mut self, ui: &mut egui::Ui, full_rect: egui::Rect) {
+        let gold = egui::Color32::from_rgb(235, 192, 84);
+        let is_en = self.lang == UiLang::En;
+        let t = |es: &'static str, en: &'static str| if is_en { en } else { es };
+        ui.vertical_centered(|ui| {
+            ui.add_space(16.0);
+            self.ui_top_product_nav(ui);
+            ui.add_space((full_rect.height() * 0.04).max(16.0));
+
+            egui::Frame::none()
+                .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 236))
+                .rounding(18.0)
+                .stroke(egui::Stroke::new(2.0_f32, gold))
+                .inner_margin(egui::Margin::same(26.0))
+                .show(ui, |ui| {
+                    ui.set_width(720.0);
+                    ui.label(
+                        egui::RichText::new(t(
+                            "OPCIONES DE CALIDAD GRÁFICA, AUDIO & ACCESIBILIDAD",
+                            "GRAPHICS QUALITY, AUDIO & ACCESSIBILITY OPTIONS",
+                        ))
+                        .size(20.0)
+                        .strong()
+                        .color(gold),
+                    );
+                    ui.add_space(14.0);
+
+                    ui.columns(2, |cols| {
+                        // Left column: 3D Graphics Quality & Audio Mixer
+                        cols[0].group(|ui| {
+                            ui.label(
+                                egui::RichText::new(t("Calidad Gráfica 3D (wgpu)", "3D Graphics Quality (wgpu)"))
+                                    .strong()
+                                    .color(gold),
+                            );
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .selectable_label(self.graphics.preset == GraphicsPreset::Ultra, "Ultra")
+                                    .clicked()
+                                {
+                                    self.graphics = GraphicsQualitySettings::default();
+                                }
+                                if ui
+                                    .selectable_label(
+                                        self.graphics.preset == GraphicsPreset::High,
+                                        t("Alta", "High"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.graphics = GraphicsQualitySettings {
+                                        preset: GraphicsPreset::High,
+                                        msaa_4x: true,
+                                        bloom: true,
+                                        ssao: false,
+                                        shadows: true,
+                                        particles: true,
+                                    };
+                                }
+                                if ui
+                                    .selectable_label(
+                                        self.graphics.preset == GraphicsPreset::Performance,
+                                        t("Rendimiento", "Performance"),
+                                    )
+                                    .clicked()
+                                {
+                                    self.graphics = GraphicsQualitySettings {
+                                        preset: GraphicsPreset::Performance,
+                                        msaa_4x: false,
+                                        bloom: false,
+                                        ssao: false,
+                                        shadows: false,
+                                        particles: true,
+                                    };
+                                }
+                            });
+                            ui.checkbox(&mut self.graphics.msaa_4x, "MSAA 4x Antialiasing");
+                            ui.checkbox(&mut self.graphics.bloom, "Bloom HDR Emissive Glow");
+                            ui.checkbox(&mut self.graphics.ssao, "SSAO Ambient Occlusion");
+                            ui.checkbox(&mut self.graphics.shadows, t("Sombras 3D Dinámicas", "Dynamic 3D Shadows"));
+                            ui.checkbox(&mut self.graphics.particles, t("Partículas GPU", "GPU Particles"));
+                        });
+
+                        cols[0].add_space(10.0);
+                        cols[0].group(|ui| {
+                            ui.label(
+                                egui::RichText::new(t("Mezclador de Audio", "Audio Mixer"))
+                                    .strong()
+                                    .color(gold),
+                            );
+                            ui.checkbox(
+                                &mut self.sound_enabled,
+                                t("Sonido Habilitado", "Audio Enabled"),
+                            );
+                            if ui
+                                .add(egui::Slider::new(&mut self.master_vol, 0.0..=1.0).text("Master"))
+                                .changed()
+                            {
+                                self.audio.set_bus_volume(AudioBus::Master, self.master_vol);
+                            }
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut self.music_vol, 0.0..=1.0)
+                                        .text(t("Música", "Music")),
+                                )
+                                .changed()
+                            {
+                                self.audio.set_bus_volume(AudioBus::Music, self.music_vol);
+                            }
+                            if ui
+                                .add(egui::Slider::new(&mut self.sfx_vol, 0.0..=1.0).text("SFX"))
+                                .changed()
+                            {
+                                self.audio.set_bus_volume(AudioBus::Sfx, self.sfx_vol);
+                            }
+                            if ui
+                                .add(
+                                    egui::Slider::new(&mut self.voice_vol, 0.0..=1.0)
+                                        .text(t("Voces", "Voice")),
+                                )
+                                .changed()
+                            {
+                                self.audio.set_bus_volume(AudioBus::Voice, self.voice_vol);
+                            }
+                        });
+
+                        // Right column: Language & Accessibility
+                        cols[1].group(|ui| {
+                            ui.label(
+                                egui::RichText::new(t("Idioma & Accesibilidad", "Language & Accessibility"))
+                                    .strong()
+                                    .color(gold),
+                            );
+                            ui.horizontal(|ui| {
+                                ui.label(t("Idioma:", "Language:"));
+                                if ui.selectable_label(self.lang == UiLang::Es, "Español").clicked() {
+                                    self.set_lang(UiLang::Es);
+                                }
+                                if ui.selectable_label(self.lang == UiLang::En, "English").clicked() {
+                                    self.set_lang(UiLang::En);
+                                }
+                            });
+                            ui.add_space(6.0);
+                            ui.checkbox(
+                                &mut self.accessibility.reduced_motion,
+                                t("Movimiento Reducido (desactiva sacudidas)", "Reduced Motion (disables shake)"),
+                            );
+                            ui.checkbox(
+                                &mut self.accessibility.subtitles_enabled,
+                                t("Subtítulos de Soberanos", "Sovereign Voice Subtitles"),
+                            );
+                            ui.checkbox(
+                                &mut self.accessibility.show_non_color_badges,
+                                t("Insignias de rareza no dependientes del color", "Non-color rarity badges"),
+                            );
+                            ui.checkbox(
+                                &mut self.accessibility.streamer_mode,
+                                t("Modo Streamer (oculta rutas locales)", "Streamer Mode (hides local paths)"),
+                            );
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.label(t("Daltonismo:", "Colorblind:"));
+                                egui::ComboBox::from_id_salt("cb_mode_opt")
+                                    .selected_text(format!("{:?}", self.accessibility.colorblind_mode))
+                                    .show_ui(ui, |ui| {
+                                        for m in [
+                                            ColorblindMode::None,
+                                            ColorblindMode::Protanopia,
+                                            ColorblindMode::Deuteranopia,
+                                            ColorblindMode::Tritanopia,
+                                            ColorblindMode::HighContrast,
+                                        ] {
+                                            ui.selectable_value(
+                                                &mut self.accessibility.colorblind_mode,
+                                                m,
+                                                format!("{m:?}"),
+                                            );
+                                        }
+                                    });
+                            });
+                            ui.add_space(6.0);
+                            ui.label(
+                                egui::RichText::new(t(
+                                    "Pipeline .glb activo: coloca tus modelos 3D riggeados en assets/models/<card_id>.glb o <arquetipo>.glb",
+                                    "Live .glb pipeline: drop rigged 3D models into assets/models/<card_id>.glb or <archetype>.glb",
+                                ))
+                                .size(11.5)
+                                .color(egui::Color32::from_rgb(168, 198, 232)),
+                            );
+                        });
+                    });
+
+                    ui.add_space(16.0);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    egui::RichText::new(t("← Volver al Menú", "← Back to Menu"))
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(12, 14, 22)),
+                                )
+                                .fill(gold)
+                                .min_size(egui::vec2(210.0, 38.0))
+                                .rounding(18.0),
+                            )
+                            .clicked()
+                        {
+                            self.screen = AppScreen::MainMenu;
+                        }
+                        if self.engine.is_some()
+                            && ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new(t("⚔ Volver al Duelo", "⚔ Return to Duel"))
+                                            .strong()
+                                            .color(egui::Color32::WHITE),
+                                    )
+                                    .fill(egui::Color32::from_rgb(44, 152, 92))
+                                    .min_size(egui::vec2(210.0, 38.0))
+                                    .rounding(18.0),
+                                )
+                                .clicked()
+                        {
+                            self.screen = AppScreen::Match;
+                        }
+                    });
+                });
+        });
+    }
+
+    fn ui_deck_builder_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, full_rect: egui::Rect) {
+        let gold = egui::Color32::from_rgb(235, 192, 84);
+        ui.vertical_centered(|ui| {
+            ui.add_space(12.0);
+            self.ui_top_product_nav(ui);
+        });
+        ui.add_space(10.0);
+
+        let panel_h = (full_rect.height() - 92.0).max(420.0);
+        let deck_faction = self.deck_builder.deck.faction.clone();
+        let validation = self.deck_builder.deck.validate(&self.catalog, &self.ruleset);
+
+        // Count current copies in the active builder deck
+        let mut copy_counts: BTreeMap<String, usize> = BTreeMap::new();
+        for cid in &self.deck_builder.deck.cards {
+            *copy_counts.entry(cid.clone()).or_insert(0) += 1;
+        }
+
+        // Filter catalog cards matching faction legality + user filters
+        let search_lc = self.deck_builder.search_query.to_lowercase();
+        let faction_filter = self.deck_builder.faction_filter.clone();
+        let cost_filter = self.deck_builder.cost_filter;
+        let rarity_filter = self.deck_builder.rarity_filter;
+        let mut filtered_cards: Vec<CardDefinition> = self
+            .catalog
+            .cards
+            .values()
+            .filter(|def| {
+                if !def.collectible || !def.enabled {
+                    return false;
+                }
+                if !def.faction.eq_ignore_ascii_case("Neutral")
+                    && !def.faction.eq_ignore_ascii_case(&deck_faction)
+                {
+                    return false;
+                }
+                if faction_filter != "All" && !def.faction.eq_ignore_ascii_case(&faction_filter) {
+                    return false;
+                }
+                if let Some(cf) = cost_filter {
+                    if cf >= 7 {
+                        if def.cost < 7 {
+                            return false;
+                        }
+                    } else if def.cost != cf {
+                        return false;
+                    }
+                }
+                if let Some(rf) = rarity_filter {
+                    if def.rarity != rf {
+                        return false;
+                    }
+                }
+                if !search_lc.is_empty()
+                    && !def.id.to_lowercase().contains(&search_lc)
+                    && !pretty_card_name(&def.id).to_lowercase().contains(&search_lc)
+                {
+                    return false;
+                }
+                true
+            })
+            .cloned()
+            .collect();
+        filtered_cards.sort_by(|a, b| a.cost.cmp(&b.cost).then_with(|| a.id.cmp(&b.id)));
+
+        let mut add_card_id: Option<String> = None;
+        let mut remove_card_id: Option<String> = None;
+        let mut trigger_export = false;
+        let mut trigger_import = false;
+        let mut trigger_autofill = false;
+        let mut trigger_save = false;
+
+        let lbl_search = self.tr("Buscar carta:", "Search card:").to_string();
+        let lbl_cost = self.tr("Coste:", "Cost:").to_string();
+        let lbl_all = self.tr("Todas", "All").to_string();
+        let lbl_deck_name = self.tr("Nombre:", "Name:").to_string();
+        let lbl_sov = self.tr("Soberano:", "Sovereign:").to_string();
+        let lbl_curve = self.tr("Curva de Energía", "Energy Curve").to_string();
+        let lbl_export = self.tr("Exportar LURO1", "Export LURO1").to_string();
+        let lbl_import = self.tr("Importar", "Import").to_string();
+        let lbl_autofill = self.tr("Auto-Completar", "Auto-Fill").to_string();
+        let lbl_save = self.tr("Guardar & Usar", "Save & Play").to_string();
+        let lbl_legal = self.tr("✔ MAZO LEGAL", "✔ LEGAL DECK").to_string();
+        let lbl_code_hint = self.tr("Pega código LURO1-...", "Paste LURO1-... code").to_string();
+
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            let total_w = (full_rect.width() - 32.0).max(860.0);
+            let left_w = total_w * 0.63;
+            let right_w = total_w - left_w - 12.0;
+
+            // LEFT PANEL: Visual Card Catalog Gallery
+            egui::Frame::none()
+                .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 232))
+                .rounding(16.0)
+                .stroke(egui::Stroke::new(1.8_f32, gold))
+                .inner_margin(egui::Margin::same(14.0))
+                .show(ui, |ui| {
+                    ui.set_width(left_w - 28.0);
+                    ui.set_min_height(panel_h - 28.0);
+
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new(&lbl_search).strong());
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.deck_builder.search_query)
+                                .desired_width(160.0),
+                        );
+                        ui.separator();
+                        ui.label(&lbl_cost);
+                        if ui
+                            .selectable_label(self.deck_builder.cost_filter.is_none(), &lbl_all)
+                            .clicked()
+                        {
+                            self.deck_builder.cost_filter = None;
+                        }
+                        for c in 1..=7 {
+                            let label = if c == 7 { "7+".to_string() } else { format!("{c}") };
+                            if ui
+                                .selectable_label(self.deck_builder.cost_filter == Some(c), label)
+                                .clicked()
+                            {
+                                self.deck_builder.cost_filter = Some(c);
+                            }
+                        }
+                        ui.separator();
+                        for (lbl, rf) in [
+                            ("★", None),
+                            ("C", Some(Rarity::Common)),
+                            ("R", Some(Rarity::Rare)),
+                            ("E", Some(Rarity::Epic)),
+                            ("L", Some(Rarity::Legendary)),
+                        ] {
+                            if ui
+                                .selectable_label(self.deck_builder.rarity_filter == rf, lbl)
+                                .clicked()
+                            {
+                                self.deck_builder.rarity_filter = rf;
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+
+                    egui::ScrollArea::vertical()
+                        .max_height(panel_h - 86.0)
+                        .show(ui, |ui| {
+                            let cols = ((left_w - 52.0) / 148.0).floor().max(3.0) as usize;
+                            for row in filtered_cards.chunks(cols) {
+                                ui.horizontal(|ui| {
+                                    for def in row {
+                                        let owned = copy_counts.get(&def.id).copied().unwrap_or(0);
+                                        let max_c = if def.rarity == Rarity::Legendary {
+                                            self.ruleset.max_copies_legendary
+                                        } else {
+                                            self.ruleset.max_copies_ordinary
+                                        };
+                                        let can_add = owned < max_c
+                                            && self.deck_builder.deck.cards.len() < self.ruleset.deck_size;
+                                        let (rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(134.0, 176.0),
+                                            egui::Sense::click(),
+                                        );
+                                        let p = ui.painter();
+                                        let border = if resp.hovered() && can_add {
+                                            egui::Color32::from_rgb(74, 245, 142)
+                                        } else {
+                                            rarity_color(def.rarity)
+                                        };
+                                        p.rect_filled(
+                                            rect,
+                                            10.0,
+                                            egui::Color32::from_rgb(16, 18, 30),
+                                        );
+                                        let tex_id = self.art.card_texture(ctx, def).id();
+                                        let art_r = egui::Rect::from_min_max(
+                                            rect.min + egui::vec2(7.0, 7.0),
+                                            egui::pos2(rect.max.x - 7.0, rect.min.y + 96.0),
+                                        );
+                                        p.image(
+                                            tex_id,
+                                            art_r,
+                                            egui::Rect::from_min_max(
+                                                egui::pos2(0.0, 0.0),
+                                                egui::pos2(1.0, 1.0),
+                                            ),
+                                            if can_add {
+                                                egui::Color32::WHITE
+                                            } else {
+                                                egui::Color32::from_rgb(130, 134, 148)
+                                            },
+                                        );
+                                        if let Some(fid) = self.ui_sprites.card_frame(ctx, def.rarity) {
+                                            p.image(
+                                                fid,
+                                                rect,
+                                                egui::Rect::from_min_max(
+                                                    egui::pos2(0.0, 0.0),
+                                                    egui::pos2(1.0, 1.0),
+                                                ),
+                                                egui::Color32::WHITE,
+                                            );
+                                        } else {
+                                            p.rect_stroke(rect, 10.0, egui::Stroke::new(2.0_f32, border));
+                                        }
+                                        // Cost & Copy badge
+                                        paint_metallic_orb(
+                                            p,
+                                            rect.min + egui::vec2(14.0, 14.0),
+                                            12.5,
+                                            egui::Color32::from_rgb(32, 118, 245),
+                                            gold,
+                                            &format!("{}", def.cost),
+                                            12.0,
+                                        );
+                                        p.rect_filled(
+                                            egui::Rect::from_center_size(
+                                                egui::pos2(rect.max.x - 22.0, rect.min.y + 16.0),
+                                                egui::vec2(34.0, 18.0),
+                                            ),
+                                            6.0,
+                                            egui::Color32::from_rgba_unmultiplied(10, 14, 24, 220),
+                                        );
+                                        p.text(
+                                            egui::pos2(rect.max.x - 22.0, rect.min.y + 16.0),
+                                            egui::Align2::CENTER_CENTER,
+                                            format!("{owned}/{max_c}"),
+                                            egui::FontId::proportional(11.0),
+                                            if owned >= max_c {
+                                                gold
+                                            } else {
+                                                egui::Color32::WHITE
+                                            },
+                                        );
+                                        p.text(
+                                            egui::pos2(rect.center().x, art_r.max.y + 14.0),
+                                            egui::Align2::CENTER_CENTER,
+                                            truncate_str(&pretty_card_name(&def.id), 16),
+                                            egui::FontId::proportional(11.5),
+                                            egui::Color32::from_rgb(252, 244, 224),
+                                        );
+                                        let stats_line = if def.card_type == CardType::Creature {
+                                            format!("⚔{}  ♥{}", def.attack, def.health)
+                                        } else {
+                                            format!("{:?}", def.card_type)
+                                        };
+                                        p.text(
+                                            egui::pos2(rect.center().x, rect.max.y - 20.0),
+                                            egui::Align2::CENTER_CENTER,
+                                            stats_line,
+                                            egui::FontId::proportional(11.5),
+                                            egui::Color32::from_rgb(212, 220, 240),
+                                        );
+                                        if resp.clicked() && can_add {
+                                            add_card_id = Some(def.id.clone());
+                                        }
+                                        ui.add_space(6.0);
+                                    }
+                                });
+                                ui.add_space(6.0);
+                            }
+                        });
+                });
+
+            ui.add_space(12.0);
+
+            // RIGHT PANEL: Active Deck, Visual Energy Curve & LURO1 Import/Export
+            egui::Frame::none()
+                .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 236))
+                .rounding(16.0)
+                .stroke(egui::Stroke::new(1.8_f32, gold))
+                .inner_margin(egui::Margin::same(14.0))
+                .show(ui, |ui| {
+                    ui.set_width(right_w - 28.0);
+                    ui.set_min_height(panel_h - 28.0);
+
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(&lbl_deck_name).strong());
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.deck_builder.deck.name)
+                                .desired_width(185.0),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}/{}",
+                                self.deck_builder.deck.cards.len(),
+                                self.ruleset.deck_size
+                            ))
+                            .strong()
+                            .size(16.0)
+                            .color(if self.deck_builder.deck.cards.len() == self.ruleset.deck_size {
+                                egui::Color32::from_rgb(74, 245, 142)
+                            } else {
+                                gold
+                            }),
+                        );
+                    });
+
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(&lbl_sov).strong());
+                        for (sid, fac, label) in [
+                            ("sov_aurelia", "Celestial", "Aurelia (Celestial)"),
+                            ("sov_malachar", "Legion", "Malachar (Legion)"),
+                        ] {
+                            let active = self.deck_builder.deck.sovereign_id == sid;
+                            if ui.selectable_label(active, label).clicked() && !active {
+                                self.deck_builder.deck.sovereign_id = sid.into();
+                                self.deck_builder.deck.faction = fac.into();
+                                self.deck_builder.deck.cards.retain(|cid| {
+                                    self.catalog.get_card(cid).is_ok_and(|d| {
+                                        d.faction.eq_ignore_ascii_case("Neutral")
+                                            || d.faction.eq_ignore_ascii_case(fac)
+                                    })
+                                });
+                            }
+                        }
+                    });
+
+                    // Validation status badge
+                    match &validation {
+                        Ok(analytics) => {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "{lbl_legal}  ·  Avg {:.1}⚡  ·  {:?}",
+                                    analytics.average_cost, analytics.estimated_archetype
+                                ))
+                                .strong()
+                                .color(egui::Color32::from_rgb(74, 245, 142)),
+                            );
+                        }
+                        Err(errs) => {
+                            if let Some(first) = errs.first() {
+                                ui.label(
+                                    egui::RichText::new(format!("⚠ {first}"))
+                                        .size(11.5)
+                                        .color(egui::Color32::from_rgb(248, 128, 128)),
+                                );
+                            }
+                        }
+                    }
+
+                    // Visual Energy Curve Bar Chart (1..7+)
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(&lbl_curve).size(12.0).color(gold));
+                    let mut buckets = [0u32; 7];
+                    for cid in &self.deck_builder.deck.cards {
+                        if let Ok(d) = self.catalog.get_card(cid) {
+                            let idx = (d.cost.saturating_sub(1) as usize).min(6);
+                            buckets[idx] += 1;
+                        }
+                    }
+                    let max_b = buckets.iter().copied().max().unwrap_or(1).max(1) as f32;
+                    let (curve_r, _) =
+                        ui.allocate_exact_size(egui::vec2(right_w - 40.0, 56.0), egui::Sense::hover());
+                    let cp = ui.painter();
+                    cp.rect_filled(curve_r, 8.0, egui::Color32::from_rgb(14, 18, 30));
+                    let bw = curve_r.width() / 7.0;
+                    for (i, &cnt) in buckets.iter().enumerate() {
+                        let bh = (cnt as f32 / max_b) * 32.0;
+                        let bx = curve_r.min.x + i as f32 * bw + 6.0;
+                        let bar = egui::Rect::from_min_max(
+                            egui::pos2(bx, curve_r.max.y - 16.0 - bh),
+                            egui::pos2(bx + bw - 12.0, curve_r.max.y - 16.0),
+                        );
+                        cp.rect_filled(bar, 3.0, gold);
+                        cp.text(
+                            egui::pos2(bar.center().x, curve_r.max.y - 8.0),
+                            egui::Align2::CENTER_CENTER,
+                            if i == 6 { "7+".to_string() } else { format!("{}", i + 1) },
+                            egui::FontId::proportional(10.0),
+                            egui::Color32::from_rgb(200, 210, 232),
+                        );
+                        if cnt > 0 {
+                            cp.text(
+                                egui::pos2(bar.center().x, bar.min.y - 6.0),
+                                egui::Align2::CENTER_CENTER,
+                                format!("{cnt}"),
+                                egui::FontId::proportional(9.5),
+                                egui::Color32::WHITE,
+                            );
+                        }
+                    }
+
+                    ui.add_space(6.0);
+                    // Compact deck list with quick remove (`-`)
+                    egui::ScrollArea::vertical()
+                        .max_height((panel_h - 290.0).max(140.0))
+                        .show(ui, |ui| {
+                            let mut entries: Vec<(String, usize, u32, Rarity)> = copy_counts
+                                .iter()
+                                .filter_map(|(cid, &cnt)| {
+                                    self.catalog
+                                        .get_card(cid)
+                                        .ok()
+                                        .map(|d| (cid.clone(), cnt, d.cost, d.rarity))
+                                })
+                                .collect();
+                            entries.sort_by(|a, b| a.2.cmp(&b.2).then_with(|| a.0.cmp(&b.0)));
+                            for (cid, cnt, cost, rar) in entries {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!("[{cost}⚡]"))
+                                            .strong()
+                                            .color(egui::Color32::from_rgb(96, 188, 255)),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(pretty_card_name(&cid))
+                                            .color(rarity_color(rar)),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.small_button("−").clicked() {
+                                                remove_card_id = Some(cid.clone());
+                                            }
+                                            ui.label(egui::RichText::new(format!("x{cnt}")).strong());
+                                        },
+                                    );
+                                });
+                            }
+                        });
+
+                    ui.separator();
+                    // LURO1-... Deck Code Import / Export bar
+                    ui.horizontal(|ui| {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.deck_builder.deck_code_input)
+                                .hint_text(&lbl_code_hint)
+                                .desired_width((right_w - 220.0).max(130.0)),
+                        );
+                        if ui.button(&lbl_export).clicked() {
+                            trigger_export = true;
+                        }
+                        if ui.button(&lbl_import).clicked() {
+                            trigger_import = true;
+                        }
+                    });
+                    if let Some((ref msg, ok)) = self.deck_builder.status_msg {
+                        ui.label(
+                            egui::RichText::new(msg)
+                                .size(11.5)
+                                .color(if ok {
+                                    egui::Color32::from_rgb(74, 245, 142)
+                                } else {
+                                    egui::Color32::from_rgb(248, 128, 128)
+                                }),
+                        );
+                    }
+
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(&lbl_autofill).clicked() {
+                            trigger_autofill = true;
+                        }
+                        let save_btn = egui::Button::new(
+                            egui::RichText::new(&lbl_save)
+                                .strong()
+                                .color(egui::Color32::from_rgb(12, 14, 22)),
+                        )
+                        .fill(gold)
+                        .rounding(12.0);
+                        if ui.add(save_btn).clicked() {
+                            trigger_save = true;
+                        }
+                    });
+                });
+        });
+
+        // Apply Deck Builder actions
+        if let Some(cid) = add_card_id {
+            self.deck_builder.deck.cards.push(cid);
+            self.play_dark_sfx(DarkSfx::CardHover);
+        }
+        if let Some(cid) = remove_card_id {
+            if let Some(pos) = self.deck_builder.deck.cards.iter().position(|c| c == &cid) {
+                self.deck_builder.deck.cards.remove(pos);
+                self.play_dark_sfx(DarkSfx::CardDrag);
+            }
+        }
+        if trigger_export {
+            match self.deck_builder.deck.encode_deck_code() {
+                Ok(code) => {
+                    ctx.copy_text(code.clone());
+                    self.deck_builder.deck_code_input = code;
+                    self.deck_builder.status_msg = Some((
+                        self.tr("Código LURO1 copiado al portapapeles ✔", "LURO1 code copied to clipboard ✔")
+                            .to_string(),
+                        true,
+                    ));
+                }
+                Err(e) => {
+                    self.deck_builder.status_msg = Some((format!("Error: {e}"), false));
+                }
+            }
+        }
+        if trigger_import {
+            let raw = self.deck_builder.deck_code_input.trim().to_string();
+            match DeckList::decode_deck_code(&raw) {
+                Ok(decoded) => {
+                    self.deck_builder.deck = decoded;
+                    self.deck_builder.status_msg = Some((
+                        self.tr("Mazo LURO1 importado ✔", "LURO1 deck imported ✔").to_string(),
+                        true,
+                    ));
+                    self.play_dark_sfx(DarkSfx::CardDraw);
+                }
+                Err(e) => {
+                    self.deck_builder.status_msg = Some((format!("Código inválido: {e}"), false));
+                }
+            }
+        }
+        if trigger_autofill {
+            let fac = self.deck_builder.deck.faction.clone();
+            let pool: Vec<CardDefinition> = self
+                .catalog
+                .cards
+                .values()
+                .filter(|d| {
+                    d.collectible
+                        && d.enabled
+                        && (d.faction.eq_ignore_ascii_case("Neutral")
+                            || d.faction.eq_ignore_ascii_case(&fac))
+                })
+                .cloned()
+                .collect();
+            for def in pool {
+                if self.deck_builder.deck.cards.len() >= self.ruleset.deck_size {
+                    break;
+                }
+                let max_c = if def.rarity == Rarity::Legendary {
+                    self.ruleset.max_copies_legendary
+                } else {
+                    self.ruleset.max_copies_ordinary
+                };
+                let cur = self
+                    .deck_builder
+                    .deck
+                    .cards
+                    .iter()
+                    .filter(|c| *c == &def.id)
+                    .count();
+                for _ in cur..max_c {
+                    if self.deck_builder.deck.cards.len() >= self.ruleset.deck_size {
+                        break;
+                    }
+                    self.deck_builder.deck.cards.push(def.id.clone());
+                }
+            }
+            self.play_dark_sfx(DarkSfx::ManaGain);
+        }
+        if trigger_save {
+            match self.deck_builder.deck.validate(&self.catalog, &self.ruleset) {
+                Ok(_) => {
+                    let saved = self.deck_builder.deck.clone();
+                    let safe_name: String = saved
+                        .name
+                        .chars()
+                        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+                        .collect();
+                    let out_dir = self.project_dir.join("decks");
+                    let _ = fs::create_dir_all(&out_dir);
+                    let out_path = out_dir.join(format!("{safe_name}.json"));
+                    if let Ok(json) = serde_json::to_string_pretty(&saved) {
+                        let _ = fs::write(&out_path, json);
+                    }
+                    if let Some(pos) = self.decks.iter().position(|d| d.name == saved.name) {
+                        self.decks[pos] = saved;
+                        self.selected_player_deck = pos;
+                    } else {
+                        self.decks.push(saved);
+                        self.selected_player_deck = self.decks.len() - 1;
+                    }
+                    self.deck_builder.status_msg = Some((
+                        self.tr("Mazo guardado y seleccionado ✔", "Deck saved & selected ✔").to_string(),
+                        true,
+                    ));
+                    self.play_dark_sfx(DarkSfx::VictoryFanfare);
+                    self.screen = AppScreen::MainMenu;
+                }
+                Err(errs) => {
+                    self.deck_builder.status_msg = Some((
+                        errs.first()
+                            .cloned()
+                            .unwrap_or_else(|| "Invalid deck".into()),
+                        false,
+                    ));
+                }
+            }
+        }
+    }
+
     fn ui_match_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, full_rect: egui::Rect) {
         let Some(view) = self
             .engine
             .as_ref()
             .map(|e| e.state.project_for_player(HUMAN_PLAYER))
         else {
-            self.screen = AppScreen::Setup;
+            self.screen = AppScreen::MainMenu;
             return;
         };
 
@@ -2638,10 +3824,10 @@ impl LuroCcgApp {
                 });
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    if ui.small_button("Menú").clicked() {
-                        self.screen = AppScreen::Setup;
+                    if ui.small_button(self.tr("Menú", "Menu")).clicked() {
+                        self.screen = AppScreen::MainMenu;
                     }
-                    if ui.small_button("Rendirse").clicked()
+                    if ui.small_button(self.tr("Rendirse", "Concede")).clicked()
                         && !matches!(view.status, MatchStatus::Finished(_))
                     {
                         *pending_cmd = Some(RuleCommand::Concede);
@@ -2651,6 +3837,9 @@ impl LuroCcgApp {
                         .clicked()
                     {
                         self.sound_enabled = !self.sound_enabled;
+                    }
+                    if ui.small_button(self.tr("Opciones", "Options")).clicked() {
+                        self.screen = AppScreen::Options;
                     }
                     if ui.small_button("Replay").clicked() {
                         self.save_active_replay();
@@ -3888,8 +5077,8 @@ impl LuroCcgApp {
                                 if ui.button("REVANCHA").clicked() {
                                     self.start_new_match();
                                 }
-                                if ui.button("Cambiar Mazos").clicked() {
-                                    self.screen = AppScreen::Setup;
+                                if ui.button(self.tr("Cambiar Mazos", "Change Decks")).clicked() {
+                                    self.screen = AppScreen::MainMenu;
                                 }
                             });
                         });
