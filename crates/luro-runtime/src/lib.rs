@@ -13,13 +13,15 @@ pub use cooker::{
     cook_and_export, inspect_lpak_index, CookReport, ExportTarget, StreamingChunkEntry,
     StreamingLpakIndex,
 };
+pub use luro_net::{coop_color_for_peer, NetLaunchMode, NetPlayerState, NetSession, NetworkRole};
 pub use mods::{load_workshop_mods, ModLoadReport};
 pub use steam::{SteamPlatform, SteamProfileState};
 
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use luro_audio::{AmbientMusicMood, AudioEngine, ProceduralSfxPreset};
 use luro_core::{
-    EventBus, GameClock, LuroWorld, SceneDocument, SceneMode, Tag, Transform3D, UiWidgetKind,
+    EntityBlueprint, EventBus, GameClock, LuroWorld, MeshComponent, SceneDocument, SceneMode,
+    StableId, Tag, Transform3D, UiWidgetKind,
 };
 use luro_input::{InputMap, InputSource, InputState};
 use luro_physics::PhysicsWorld;
@@ -31,12 +33,14 @@ use luro_scripting::{SandboxPolicy, ScriptError, ScriptHost};
 use luro_stdlib::{GamePlayStatus, StdlibRuntimeState};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 use thiserror::Error;
+use uuid::Uuid;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -60,6 +64,8 @@ pub enum RuntimeError {
     Scene(#[from] luro_core::SceneError),
     #[error("Windowing error: {0}")]
     Window(String),
+    #[error("Network error: {0}")]
+    Net(#[from] luro_net::NetError),
 }
 
 /// Serializable player save slot persisted through Steam Cloud (or local mirror).
@@ -86,6 +92,8 @@ pub struct LuroRuntime {
     pub camera: ViewportCamera,
     pub steam: SteamPlatform,
     pub loaded_mods: ModLoadReport,
+    pub net: Option<NetSession>,
+    remote_avatars: HashMap<u32, Uuid>,
 }
 
 impl LuroRuntime {
@@ -127,6 +135,162 @@ impl LuroRuntime {
             camera,
             steam,
             loaded_mods,
+            net: None,
+            remote_avatars: HashMap::new(),
+        }
+    }
+
+    pub fn start_coop_host(&mut self, bind_addr: &str) -> Result<String, RuntimeError> {
+        let session = NetSession::host(bind_addr, "HostHero", &self.world.scene_name)?;
+        let summary = session.status_summary();
+        self.net = Some(session);
+        Ok(summary)
+    }
+
+    pub fn join_coop_server(&mut self, server_addr: &str) -> Result<String, RuntimeError> {
+        let session = NetSession::join(server_addr, "CoopAlly")?;
+        let summary = session.status_summary();
+        self.net = Some(session);
+        Ok(summary)
+    }
+
+    pub fn disconnect_coop(&mut self) {
+        if let Some(session) = self.net.take() {
+            session.disconnect();
+        }
+        for (_, uuid) in self.remote_avatars.drain() {
+            let _ = self.world.despawn_by_uuid(uuid);
+        }
+    }
+
+    fn sync_coop_network(&mut self, dt_f: f32) {
+        let Some(net) = self.net.as_mut() else {
+            return;
+        };
+
+        let (player_pos, player_yaw) = self
+            .world
+            .ecs
+            .query::<(&Tag, &Transform3D)>()
+            .iter()
+            .find(|(_, (tag, _))| tag.0 == "Player")
+            .map(|(_, (_, t))| {
+                let (yaw, _, _) = t.rotation.to_euler(glam::EulerRot::YXZ);
+                (t.position, yaw)
+            })
+            .unwrap_or((Vec3::new(0.0, 0.85, 0.0), 0.0));
+
+        let attacked = self
+            .stdlib
+            .events_emitted
+            .iter()
+            .any(|ev| ev == "sfx:slash" || ev == "sfx:laser");
+        if attacked {
+            net.send_coop_damage(player_pos.to_array(), self.stdlib.player_melee_damage);
+        }
+
+        let local_state = NetPlayerState {
+            peer_id: net.local_peer_id(),
+            name: if net.role() == NetworkRole::Host {
+                "HostHero".into()
+            } else {
+                format!("Ally#{}", net.local_peer_id())
+            },
+            position: player_pos.to_array(),
+            yaw: player_yaw,
+            hp: self.stdlib.player_hp,
+            max_hp: self.stdlib.player_max_hp,
+            score: self.stdlib.score,
+            attacking: attacked,
+            color: coop_color_for_peer(net.local_peer_id()),
+        };
+
+        let boss_hp = self.stdlib.active_boss_hud.as_ref().map(|(_, hp, _, _)| *hp);
+        let sync = net.poll_and_sync(
+            dt_f,
+            local_state,
+            self.stdlib.score,
+            self.stdlib.enemies_defeated,
+            boss_hp,
+        );
+
+        // Authoritative Co-Op combat sync on Host
+        if net.role() == NetworkRole::Host && !sync.incoming_damage.is_empty() {
+            let mut defeated = Vec::new();
+            for (hit_origin, dmg) in sync.incoming_damage {
+                let origin = Vec3::from_array(hit_origin);
+                for (_e, (stable, tag, t)) in
+                    self.world.ecs.query::<(&StableId, &Tag, &Transform3D)>().iter()
+                {
+                    if tag.0 == "Enemy" && t.position.distance(origin) <= 4.2 {
+                        let hp = self.stdlib.enemy_hp.entry(stable.0).or_insert(100.0);
+                        *hp -= dmg;
+                        if *hp <= 0.0 {
+                            defeated.push(stable.0);
+                        }
+                    }
+                }
+            }
+            for id in defeated {
+                if self.world.despawn_by_uuid(id) {
+                    self.stdlib.enemy_hp.remove(&id);
+                    self.stdlib.enemies_defeated += 1;
+                    self.stdlib.score += 50;
+                }
+            }
+        }
+
+        // Mirror authoritative score/boss HP on Client
+        if net.role() == NetworkRole::Client {
+            if let Some(sc) = sync.authoritative_score {
+                self.stdlib.score = sc;
+            }
+            if let Some(ko) = sync.authoritative_enemies_defeated {
+                self.stdlib.enemies_defeated = ko;
+            }
+        }
+
+        let remotes = net.interpolated_remote_players();
+        let active_ids: HashSet<u32> = remotes.iter().map(|p| p.peer_id).collect();
+        let stale_ids: Vec<u32> = self
+            .remote_avatars
+            .keys()
+            .copied()
+            .filter(|id| !active_ids.contains(id))
+            .collect();
+        for id in stale_ids {
+            if let Some(uuid) = self.remote_avatars.remove(&id) {
+                let _ = self.world.despawn_by_uuid(uuid);
+            }
+        }
+
+        for remote in remotes {
+            if let Some(&uuid) = self.remote_avatars.get(&remote.peer_id) {
+                if let Some(ent) = self.world.entity_by_uuid(uuid) {
+                    if let Ok(mut t) = self.world.ecs.get::<&mut Transform3D>(ent) {
+                        t.position = Vec3::from_array(remote.position);
+                        t.rotation = Quat::from_rotation_y(remote.yaw);
+                    }
+                    continue;
+                }
+            }
+            let mut bp = EntityBlueprint::new(format!("CoOp_{}", remote.name));
+            bp.tag = Some("CoopAlly".into());
+            bp.transform = Transform3D {
+                position: Vec3::from_array(remote.position),
+                rotation: Quat::from_rotation_y(remote.yaw),
+                scale: Vec3::ONE,
+            };
+            let mut mesh = MeshComponent::primitive(
+                "builtin://hero",
+                [remote.color[0], remote.color[1], remote.color[2], 1.0],
+            );
+            mesh.metallic = 0.35;
+            mesh.roughness = 0.28;
+            bp.mesh = Some(mesh);
+            let avatar_uuid = bp.uuid;
+            self.world.spawn_blueprint(&bp);
+            self.remote_avatars.insert(remote.peer_id, avatar_uuid);
         }
     }
 
@@ -310,6 +474,9 @@ impl LuroRuntime {
             }
         }
 
+        // Sync multiplayer Co-Op session (if Host or Client is active)
+        self.sync_coop_network(dt_f);
+
         self.world.propagate_transforms();
         let _ = self.events.drain();
         self.input.begin_frame();
@@ -371,10 +538,30 @@ pub fn load_scene_from_lpak(path: impl AsRef<Path>) -> Result<SceneDocument, Run
 
 /// Launches a standalone native `winit` + `wgpu` window (zero editor overhead) to play a scene.
 pub fn run_standalone_window(doc: SceneDocument, window_title: String) -> Result<(), RuntimeError> {
+    run_standalone_window_with_net(doc, window_title, NetLaunchMode::Offline)
+}
+
+/// Launches a standalone native `winit` + `wgpu` window with optional UDP Co-Op Host/Client mode.
+pub fn run_standalone_window_with_net(
+    doc: SceneDocument,
+    window_title: String,
+    net_mode: NetLaunchMode,
+) -> Result<(), RuntimeError> {
     let event_loop = EventLoop::new().map_err(|e| RuntimeError::Window(e.to_string()))?;
     event_loop.set_control_flow(ControlFlow::Poll);
 
     let mut runtime = LuroRuntime::from_scene(&doc, 60);
+    match net_mode {
+        NetLaunchMode::Offline => {}
+        NetLaunchMode::Host { bind_addr } => {
+            let status = runtime.start_coop_host(&bind_addr)?;
+            println!("[Luro Co-Op] Hosting on {bind_addr} ({status})");
+        }
+        NetLaunchMode::Join { server_addr } => {
+            let status = runtime.join_coop_server(&server_addr)?;
+            println!("[Luro Co-Op] Joining {server_addr} ({status})");
+        }
+    }
     runtime.enable_hardware_audio();
     let mood = if doc.name.to_lowercase().contains("neon") || doc.name.to_lowercase().contains("fps") {
         AmbientMusicMood::NeonArena
@@ -667,13 +854,20 @@ impl ApplicationHandler for StandaloneApp {
                                 GamePlayStatus::Defeated => " | DEFEATED (Press E/Space)",
                             }
                         };
+                        let net_tag = self
+                            .runtime
+                            .net
+                            .as_ref()
+                            .map(|n| format!(" | {}", n.status_summary()))
+                            .unwrap_or_default();
                         w.set_title(&format!(
-                            "{} — HP {:.0}/{:.0} | Score {} | KO {}{}",
+                            "{} — HP {:.0}/{:.0} | Score {} | KO {}{}{}",
                             self.title,
                             self.runtime.stdlib.player_hp,
                             self.runtime.stdlib.player_max_hp,
                             self.runtime.stdlib.score,
                             self.runtime.stdlib.enemies_defeated,
+                            net_tag,
                             status_tag
                         ));
                     }

@@ -1,0 +1,13 @@
+[package]
+name = "luro-net"
+description = "Pure-Rust non-blocking UDP/LAN Co-Op Multiplayer engine for Luro Engine (30 Hz snapshots, interpolation & authoritative damage sync)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+glam.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

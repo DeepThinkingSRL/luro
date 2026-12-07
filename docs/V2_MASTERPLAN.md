@@ -2,7 +2,7 @@
 ## De Motor Completo Single-Player a Plataforma Comercial Multiplayer, Cinemática & Web/Steam/Mobile
 
 > **Auditoría realizada:** 2026-12-07  
-> **Estado base verificado:** `12 crates Rust` · `70/70 tests en verde` · `0 warnings` · CI/CD multiplataforma + Release Pipeline · Campaña demo jugable de 2 niveles (`examples/luro_chronicles`) · **Sprints v2.1 y v2.3 completados ✅**.
+> **Estado base verificado:** `13 crates Rust` · `72/72 tests en verde` · `0 warnings` · CI/CD multiplataforma + Release Pipeline · Campaña demo jugable de 2 niveles (`examples/luro_chronicles`) · **Sprints v2.1, v2.3 y v2.4 completados ✅**.
 
 ---
 
@@ -46,10 +46,10 @@
 - [x] Añadir materiales **`emissive://glow`** (HDR Bloom Emissive) + control en vivo de **Aberración Cromática** + **Viñeta** en `PostProcessSettings` y `fs_composite`, validado con test GPU offscreen.
 - **Hito verificable:** Crear un shader de lava/holograma por nodos en `Shader Graph`, pulsar *"Aplicar a Entidad"* y verlo animándose en el Viewport 3D a 120 FPS.
 
-### Sprint v2.4 — Multiplayer Co-Op Nativo (`crates/luro-net`, 13º Crate)
-- [ ] Crear `luro-net` en Rust puro (UDP / TCP sin dependencias de servidor externo): `NetworkId`, `NetSession` (`Host` / `Client`), replicación de transforms/animación/HP/proyectiles a 30 Hz con interpolación suave.
-- [ ] Botones **Host Co-Op (puerto 7777)** y **Unirse a Partida (IP)** en el Editor y CLI (`luro play --host` / `luro play --join 127.0.0.1:7777`).
-- [ ] Test automatizado de integración Loopback (Host + 2 Clientes sincronizando movimiento, daño y puntuación).
+### Sprint v2.4 — Multiplayer Co-Op Nativo (`crates/luro-net`, 13º Crate) ✅ COMPLETADO
+- [x] Crear `luro-net` en Rust puro (`std::net::UdpSocket` no-bloqueante, cero servidor externo): `NetSession` (`Host` / `Client`), `NetPlayerState`, `NetPacket`, snapshots a 30 Hz con interpolación exponencial suave, limpieza de peers inactivos y replicación autoritativa de daño Co-Op (`CoopDamageEvent`), puntuación y vida del Jefe.
+- [x] Menú **Co-Op** (Host puerto 7777 / Unirse por IP:Puerto / Desconectar) + avatares Co-Op en vivo en `luro-editor` Play Mode y flags CLI `luro play [escena] --host [puerto]` / `luro play [escena] --join 127.0.0.1:7777`.
+- [x] Tests automatizados en `luro-net`: validación determinista del protocolo/interpolación + prueba de integración UDP Loopback (Host + 2 Clientes sincronizando movimiento, daño Co-Op, puntuación compartida y HP del Jefe).
 - **Hito verificable:** Abrir 2 instancias locales de `luro play` y jugar `Luro Chronicles` en Co-Op luchando juntos contra el Jefe Titán.
 
 ### Sprint v2.5 — Animación Esquelética con Cross-Fade Blending, Foot IK & Secuenciador Cinemático

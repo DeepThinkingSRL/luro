@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `70/70` tests en verde (`cargo test --workspace`), Plan Maestro v1.0 completado al 100%, **Sprint v2.1 ✅** (GPU HUD nativo `wgpu`, Gamepad analógico, `.lpkg` Mod Loader) y **Sprint v2.3 ✅** (Live Custom `ShaderGraph` → GPU `wgpu` 1x/4x MSAA, `LightKind::Spot` con cono en SSBO, `emissive://glow` HDR y Aberración Cromática + Viñeta en PostFX). Siguiente: **Sprint v2.4 (`luro-net` Multiplayer Co-Op)** o **Sprint v2.2 (Refactor Modular)**.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `72/72` tests en verde (`cargo test --workspace`), **13 crates Rust**, Plan Maestro v1.0 completado al 100%, **Sprint v2.1 ✅** (GPU HUD nativo `wgpu`, Gamepad analógico, `.lpkg` Mod Loader), **Sprint v2.3 ✅** (Live Custom `ShaderGraph` → GPU `wgpu` 1x/4x MSAA, `LightKind::Spot` con cono en SSBO, `emissive://glow` HDR y Aberración Cromática + Viñeta) y **Sprint v2.4 ✅** (`crates/luro-net` Multiplayer Co-Op UDP no-bloqueante a 30 Hz + interpolación + Host/Join en Editor y `luro play --host / --join`). Siguiente: **Sprint v2.5 (Cross-Fade Skeletal Blending + Secuenciador Cinemático)**, **Sprint v2.6 (Exportador WebGPU/WASM + Project Hub)** o **Sprint v2.2 (Refactor Modular)**.
 
 ---
 

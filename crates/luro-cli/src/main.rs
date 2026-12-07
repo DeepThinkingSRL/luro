@@ -4,7 +4,8 @@
 use luro_ai::{AiDirector, GenerationRequest, ResolveBeforeGenerate};
 use luro_core::{AiBudgetMode, ProjectManifest, SceneDocument, SceneMode};
 use luro_runtime::{
-    cook_and_export, load_scene_from_lpak, run_standalone_window, ExportTarget, LuroRuntime,
+    cook_and_export, load_scene_from_lpak, run_standalone_window_with_net, ExportTarget,
+    LuroRuntime, NetLaunchMode,
 };
 use luro_stdlib::procedural;
 use luro_vault::{AssetKind, VaultIndex, VaultQuery};
@@ -41,7 +42,7 @@ fn print_usage() {
     println!("  luro info                                    Show engine & stdlib summary");
     println!("  luro doctor                                  Diagnose Rust, Steam, Android/iOS & Local AI readiness");
     println!("  luro new <name> [--template adventure3d|fps|citadel|chronicles|platformer2d|topdown2d]");
-    println!("  luro play [scene.lscene | game.lpak]         Launch standalone native wgpu runtime");
+    println!("  luro play [scene.lscene | game.lpak] [--host [port] | --join ip:port]");
     println!("  luro vault search <query>                    Search local Luro Vault v2 (BM25 + 0 AI tokens)");
     println!("  luro vault export <asset_id> <out.lpkg>      Export SHA-256 verified .lpkg package");
     println!("  luro vault catalog <out.json>                Export Community Registry catalog.json");
@@ -211,7 +212,47 @@ fn cmd_new(args: &[String]) {
 }
 
 fn cmd_play(args: &[String]) {
-    let doc = if let Some(path) = args.first() {
+    let mut scene_arg: Option<&str> = None;
+    let mut net_mode = NetLaunchMode::Offline;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--host" => {
+                let bind = if let Some(next) = args.get(i + 1) {
+                    if !next.starts_with('-') && next.chars().all(|c| c.is_ascii_digit() || c == ':' || c == '.') {
+                        i += 1;
+                        if next.contains(':') {
+                            next.clone()
+                        } else {
+                            format!("0.0.0.0:{next}")
+                        }
+                    } else {
+                        "0.0.0.0:7777".to_string()
+                    }
+                } else {
+                    "0.0.0.0:7777".to_string()
+                };
+                net_mode = NetLaunchMode::Host { bind_addr: bind };
+            }
+            "--join" => {
+                let addr = args
+                    .get(i + 1)
+                    .cloned()
+                    .unwrap_or_else(|| "127.0.0.1:7777".to_string());
+                if args.get(i + 1).is_some() {
+                    i += 1;
+                }
+                net_mode = NetLaunchMode::Join { server_addr: addr };
+            }
+            other if !other.starts_with('-') && scene_arg.is_none() => {
+                scene_arg = Some(other);
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+
+    let doc = if let Some(path) = scene_arg {
         if path.ends_with(".lpak") {
             load_scene_from_lpak(path).expect("load .lpak bundle")
         } else {
@@ -221,7 +262,7 @@ fn cmd_play(args: &[String]) {
         procedural::generate_3d_adventure_scene("Luro Standalone Player", 42)
     };
     let title = format!("Luro Runtime — {}", doc.name);
-    if let Err(e) = run_standalone_window(doc, title) {
+    if let Err(e) = run_standalone_window_with_net(doc, title, net_mode) {
         eprintln!("Runtime error: {e}");
         std::process::exit(1);
     }

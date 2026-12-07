@@ -29,6 +29,7 @@ use luro_editor::{
     EditorCommand, EditorPlayState, EditorSession, GizmoMode, UiPreviewDevice,
 };
 use luro_input::{InputMap, InputSource, InputState};
+use luro_net::{coop_color_for_peer, NetPlayerState, NetSession, NetworkRole};
 use luro_physics::PhysicsWorld;
 use luro_render::{
     validate_wgsl_with_naga, CameraViewPreset, EditableTerrain, FrameStats, GizmoAxis,
@@ -367,6 +368,9 @@ struct LuroEditorApp {
     tilemap_brush: usize,
     tilemap_stroke_before: Option<SceneDocument>,
     console_filter: usize,
+    net_session: Option<NetSession>,
+    coop_join_addr: String,
+    coop_avatars: HashMap<u32, uuid::Uuid>,
 
     // Collapsible Hierarchy Tree & Reparenting state
     collapsed_entities: HashSet<uuid::Uuid>,
@@ -714,6 +718,9 @@ impl LuroEditorApp {
             tilemap_brush: 0,
             tilemap_stroke_before: None,
             console_filter: 0,
+            net_session: None,
+            coop_join_addr: "127.0.0.1:7777".into(),
+            coop_avatars: HashMap::new(),
             collapsed_entities: HashSet::new(),
             collapsed_categories: HashSet::new(),
             hierarchy_group_by_category: true,
@@ -1059,6 +1066,130 @@ impl LuroEditorApp {
                     }
                 }
                 break;
+            }
+        }
+        // Live Co-Op Multiplayer sync during Play Mode (Host or Client)
+        if let Some(net) = self.net_session.as_mut() {
+            let (player_pos, player_yaw) = self
+                .world
+                .ecs
+                .query::<(&Tag, &Transform3D)>()
+                .iter()
+                .find(|(_, (tag, _))| tag.0 == "Player")
+                .map(|(_, (_, t))| {
+                    let (yaw, _, _) = t.rotation.to_euler(glam::EulerRot::YXZ);
+                    (t.position, yaw)
+                })
+                .unwrap_or((Vec3::new(0.0, 0.85, 0.0), 0.0));
+
+            let attacked = self
+                .stdlib
+                .events_emitted
+                .iter()
+                .any(|ev| ev == "sfx:slash" || ev == "sfx:laser");
+            if attacked {
+                net.send_coop_damage(player_pos.to_array(), self.stdlib.player_melee_damage);
+            }
+
+            let local_state = NetPlayerState {
+                peer_id: net.local_peer_id(),
+                name: if net.role() == NetworkRole::Host {
+                    "EditorHost".into()
+                } else {
+                    format!("Ally#{}", net.local_peer_id())
+                },
+                position: player_pos.to_array(),
+                yaw: player_yaw,
+                hp: self.stdlib.player_hp,
+                max_hp: self.stdlib.player_max_hp,
+                score: self.stdlib.score,
+                attacking: attacked,
+                color: coop_color_for_peer(net.local_peer_id()),
+            };
+            let boss_hp = self.stdlib.active_boss_hud.as_ref().map(|(_, hp, _, _)| *hp);
+            let sync = net.poll_and_sync(
+                dt,
+                local_state,
+                self.stdlib.score,
+                self.stdlib.enemies_defeated,
+                boss_hp,
+            );
+            let role = net.role();
+            let remotes = net.interpolated_remote_players();
+
+            if role == NetworkRole::Host && !sync.incoming_damage.is_empty() {
+                let mut defeated = Vec::new();
+                for (hit_origin, dmg) in sync.incoming_damage {
+                    let origin = Vec3::from_array(hit_origin);
+                    for (_e, (stable, tag, t)) in
+                        self.world.ecs.query::<(&luro_core::StableId, &Tag, &Transform3D)>().iter()
+                    {
+                        if tag.0 == "Enemy" && t.position.distance(origin) <= 4.2 {
+                            let hp = self.stdlib.enemy_hp.entry(stable.0).or_insert(100.0);
+                            *hp -= dmg;
+                            if *hp <= 0.0 {
+                                defeated.push(stable.0);
+                            }
+                        }
+                    }
+                }
+                for id in defeated {
+                    if self.world.despawn_by_uuid(id) {
+                        self.stdlib.enemy_hp.remove(&id);
+                        self.stdlib.enemies_defeated += 1;
+                        self.stdlib.score += 50;
+                    }
+                }
+            }
+            if role == NetworkRole::Client {
+                if let Some(sc) = sync.authoritative_score {
+                    self.stdlib.score = sc;
+                }
+                if let Some(ko) = sync.authoritative_enemies_defeated {
+                    self.stdlib.enemies_defeated = ko;
+                }
+            }
+
+            let active_ids: std::collections::HashSet<u32> = remotes.iter().map(|p| p.peer_id).collect();
+            let stale: Vec<u32> = self
+                .coop_avatars
+                .keys()
+                .copied()
+                .filter(|id| !active_ids.contains(id))
+                .collect();
+            for id in stale {
+                if let Some(uuid) = self.coop_avatars.remove(&id) {
+                    let _ = self.world.despawn_by_uuid(uuid);
+                }
+            }
+            for remote in remotes {
+                if let Some(&uuid) = self.coop_avatars.get(&remote.peer_id) {
+                    if let Some(ent) = self.world.entity_by_uuid(uuid) {
+                        if let Ok(mut t) = self.world.ecs.get::<&mut Transform3D>(ent) {
+                            t.position = Vec3::from_array(remote.position);
+                            t.rotation = glam::Quat::from_rotation_y(remote.yaw);
+                        }
+                        continue;
+                    }
+                }
+                let mut bp = EntityBlueprint::new(format!("CoOp_{}", remote.name));
+                bp.tag = Some("CoopAlly".into());
+                bp.transform = Transform3D {
+                    position: Vec3::from_array(remote.position),
+                    rotation: glam::Quat::from_rotation_y(remote.yaw),
+                    scale: Vec3::ONE,
+                };
+                bp.mesh = Some(MeshComponent::primitive(
+                    "builtin://hero",
+                    [remote.color[0], remote.color[1], remote.color[2], 1.0],
+                ));
+                let aid = bp.uuid;
+                self.world.spawn_blueprint(&bp);
+                self.coop_avatars.insert(remote.peer_id, aid);
+            }
+            self.world.propagate_transforms();
+            for msg in sync.notifications {
+                self.toast(msg);
             }
         }
     }
@@ -3147,6 +3278,53 @@ impl LuroEditorApp {
                                 self.toast("Controles restaurados por defecto");
                             }
                         });
+                    });
+                    let coop_label = self
+                        .net_session
+                        .as_ref()
+                        .map(|n| n.status_summary())
+                        .unwrap_or_else(|| "Co-Op".into());
+                    ui.menu_button(egui::RichText::new(coop_label).size(10.5), |ui| {
+                        ui.label(egui::RichText::new("MULTIPLAYER CO-OP (UDP / LAN)").size(10.5).color(egui::Color32::from_rgb(56, 189, 248)));
+                        if let Some(net) = &self.net_session {
+                            ui.label(egui::RichText::new(format!("Activo: {}", net.status_summary())).color(egui::Color32::from_rgb(74, 222, 128)));
+                            if ui.button("Desconectar Co-Op").clicked() {
+                                if let Some(s) = self.net_session.take() {
+                                    s.disconnect();
+                                }
+                                for (_, uid) in self.coop_avatars.drain() {
+                                    let _ = self.world.despawn_by_uuid(uid);
+                                }
+                                self.toast("Sesión Co-Op cerrada");
+                                ui.close_menu();
+                            }
+                        } else {
+                            if ui.button("Host Co-Op (puerto 7777)").clicked() {
+                                match NetSession::host("0.0.0.0:7777", "EditorHost", &self.world.scene_name) {
+                                    Ok(s) => {
+                                        let st = s.status_summary();
+                                        self.net_session = Some(s);
+                                        self.toast(format!("Co-Op iniciado: {st} (entra en Play o usa `luro play --join 127.0.0.1:7777`)"));
+                                    }
+                                    Err(e) => self.toast(format!("Error iniciando Host Co-Op: {e}")),
+                                }
+                                ui.close_menu();
+                            }
+                            ui.separator();
+                            ui.label("Unirse a partida (IP:Puerto):");
+                            ui.add(egui::TextEdit::singleline(&mut self.coop_join_addr).desired_width(170.0));
+                            if ui.button("Conectar como Cliente").clicked() {
+                                let addr = self.coop_join_addr.trim().to_string();
+                                match NetSession::join(&addr, "EditorAlly") {
+                                    Ok(s) => {
+                                        self.net_session = Some(s);
+                                        self.toast(format!("Conectando a Co-Op en {addr}..."));
+                                    }
+                                    Err(e) => self.toast(format!("Error conectando Co-Op: {e}")),
+                                }
+                                ui.close_menu();
+                            }
+                        }
                     });
                     ui.menu_button(egui::RichText::new("Clima").size(10.5), |ui| {
                         ui.label(egui::RichText::new("CLIMA GPU EN VIVO").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));

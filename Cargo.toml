@@ -6,6 +6,7 @@ members = [
     "crates/luro-physics",
     "crates/luro-audio",
     "crates/luro-input",
+    "crates/luro-net",
     "crates/luro-scripting",
     "crates/luro-stdlib",
     "crates/luro-vault",
@@ -63,6 +64,7 @@ luro-render = { path = "crates/luro-render" }
 luro-physics = { path = "crates/luro-physics" }
 luro-audio = { path = "crates/luro-audio" }
 luro-input = { path = "crates/luro-input" }
+luro-net = { path = "crates/luro-net" }
 luro-scripting = { path = "crates/luro-scripting" }
 luro-stdlib = { path = "crates/luro-stdlib" }
 luro-vault = { path = "crates/luro-vault" }

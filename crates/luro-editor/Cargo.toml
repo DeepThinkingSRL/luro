@@ -16,6 +16,7 @@ luro-ai.workspace = true
 luro-audio.workspace = true
 luro-core.workspace = true
 luro-input.workspace = true
+luro-net.workspace = true
 luro-physics.workspace = true
 luro-render.workspace = true
 luro-runtime.workspace = true

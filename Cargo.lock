@@ -1724,6 +1724,7 @@ version = "0.2.0-alpha.1"
 dependencies = [
  "luro-ai",
  "luro-core",
+ "luro-net",
  "luro-runtime",
  "luro-stdlib",
  "luro-vault",
@@ -1756,6 +1757,7 @@ dependencies = [
  "luro-audio",
  "luro-core",
  "luro-input",
+ "luro-net",
  "luro-physics",
  "luro-render",
  "luro-runtime",
@@ -1774,6 +1776,16 @@ version = "0.2.0-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "luro-net"
+version = "0.2.0-alpha.1"
+dependencies = [
+ "glam",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1813,6 +1825,7 @@ dependencies = [
  "luro-audio",
  "luro-core",
  "luro-input",
+ "luro-net",
  "luro-physics",
  "luro-render",
  "luro-scripting",
@@ -1824,6 +1837,7 @@ dependencies = [
  "sha2",
  "thiserror 2.0.21",
  "toml",
+ "uuid",
  "wgpu",
  "winit",
  "zip",
