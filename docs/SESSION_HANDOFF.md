@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `94/94` tests en verde (`cargo test --workspace`), **15 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprint v5.1 COMPLETADO ✅**: nuevo addon genérico **`crates/luro-rules`** (motor determinista puro de reglas para CCG/turnos con 26 operaciones atómicas, pipeline en 6 fases, ventanas de reacción táctica, proyección parcial antitrampas `PlayerView`/`SpectatorView`, RNG auditable, replays deterministas y 7 tests exhaustivos de bordes del Cap. 25).
+> **Estado del workspace:** Limpio, compila con 0 warnings, `97/97` tests en verde (`cargo test --workspace`), **15 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprints v5.1 y v5.2 COMPLETADOS ✅**: `crates/luro-rules` completo con núcleo determinista de 26 ops + 6 fases + reacciones tácticas + proyecciones `PlayerView`/`SpectatorView` + validador de mazos/formatos + `DeckCode` (`LURO1-...`) + `RuleBot` en 6 dificultades + `BalanceSimulator` paralelo con matriz de enfrentamientos.
 
 ---
 

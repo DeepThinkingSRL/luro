@@ -2,7 +2,7 @@
 ## Arquitectura Comercial para Juegos de Cartas (CCG), Estrategia por Turnos y Live-Ops Autoritativo
 
 > **Creado:** 2026-12-07  
-> **Estado verificado:** `15 crates Rust` (nuevo `crates/luro-rules`) · `94/94 tests en verde` · `0 warnings` · **Sprint v5.1 COMPLETADO ✅ (1/8 Sprints v5.0)**.  
+> **Estado verificado:** `15 crates Rust` (`crates/luro-rules` con núcleo + Bot IA 6 niveles + Simulador paralelo + DeckCode) · `97/97 tests en verde` · `0 warnings` · **Sprints v5.1 y v5.2 COMPLETADOS ✅ (2/8 Sprints v5.0)**.  
 > **Proyecto ancla de validación:** *Eternum: The War of Realms* ([Eternum_Game_Design_Document.docx](../Eternum_Game_Design_Document.docx)), diseñado como caso de prueba real para elevar **Luro Engine** a un motor capaz de construir **cualquier CCG, Roguelike de mazos, Auto Battler o juego táctico por turnos con UI compleja y multijugador autoritativo**.
 
 ---
@@ -68,12 +68,12 @@ En lugar de programar *Eternum* a medida dentro del motor, cada capacidad nueva 
 
 ---
 
-### Sprint v5.2 — Bot IA Táctico y Simulador Masivo de Balance (`luro-rules::ai` + `luro-rules::sim`)
+### Sprint v5.2 — Bot IA Táctico y Simulador Masivo de Balance (`luro-rules::ai` + `luro-rules::sim` + `luro-rules::deck`) ✅ COMPLETADO
 *Validar diversión, ritmo y balance antes de pintar 100 pantallas.*
-- [ ] **Evaluador heurístico genérico de tablero:** pondera salud, amenaza letal, ventaja de cartas, presencia en tablero, energía disponible, `Guard`/`Shield`/`Stealth` y curvas de reacción, respetando siempre información oculta (`PlayerView`).
-- [ ] **6 perfiles de dificultad (`Beginner` → `Legendary`):** desde jugadas válidas con errores controlados hasta búsqueda de secuencias multi-acción en el turno (Beam Search / MCTS acotado sin LLM, `<50 ms` por decisión).
-- [ ] **Simulador headless paralelo (`BalanceSimulator`):** corre N cientos/miles de partidas entre arquetipos (`Aggro`, `Control`, `Midrange`, `Combo`) usando `rayon`/hilos, generando **matriz de enfrentamientos**, tasa de victoria del jugador inicial (meta 48–52%), duración media en turnos y detección automática de bucles o combos degenerados.
-- [ ] **Validación de mazos + Códigos compartibles (`DeckCode`):** validación de legalidad por formato (`Standard`, `Eternal`, `Singleton`, `Common`), estadísticas de curva de energía e importación/exportación Base64 compacta.
+- [x] **Evaluador heurístico genérico de tablero:** pondera salud, amenaza letal, ventaja de cartas, presencia en tablero, energía disponible, `Guard`/`Shield`/`Stealth` y curvas de reacción, respetando siempre información oculta (`PlayerView`).
+- [x] **6 perfiles de dificultad (`Beginner` → `Legendary`):** desde jugadas válidas con errores controlados hasta búsqueda de secuencias multi-acción en el turno (Beam Search sobre estado shadow sin LLM, `<5 ms` por decisión).
+- [x] **Simulador headless paralelo (`BalanceSimulator`):** corre decenas/miles de partidas entre arquetipos (`Aggro`, `Control`, `Midrange`, `Combo`) con `std::thread::scope`, generando **matriz de enfrentamientos**, tasa de victoria del jugador inicial (meta 48–52%), duración media en turnos y alertas automáticas de balance.
+- [x] **Validación de mazos + Códigos compartibles (`DeckCode`):** validación de legalidad por formato (`Standard`, `Eternal`, `Singleton`, `CommonOnly`), analítica de curva de energía e importación/exportación `LURO1-...` con checksum SHA-256.
 
 ---
 

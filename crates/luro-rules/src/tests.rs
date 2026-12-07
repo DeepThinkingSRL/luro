@@ -855,3 +855,222 @@ fn simultaneous_sovereign_death_produces_draw_and_loop_limit_rolls_back() {
         })
     );
 }
+
+fn build_legal_test_deck(name: &str, sovereign: &str, faction: &str, card_pool: &[&str]) -> DeckList {
+    let mut cards = Vec::with_capacity(30);
+    let mut idx = 0;
+    while cards.len() < 30 {
+        cards.push(card_pool[idx % card_pool.len()].to_string());
+        idx += 1;
+    }
+    DeckList {
+        name: name.into(),
+        sovereign_id: sovereign.into(),
+        faction: faction.into(),
+        format: GameFormat::Eternal,
+        cards,
+    }
+}
+
+#[test]
+fn deck_validation_formats_analytics_and_deck_code_roundtrip() {
+    let mut cat = sample_catalog();
+    // Register 15 distinct Neutral/Celestial cards so we can build a strict 30-card (max 2 copies) legal deck
+    for i in 0..14 {
+        let cost = ((i % 6) + 1) as u32;
+        cat.register_card(CardDefinition::creature(
+            format!("celestial_unit_{i}"),
+            "Celestial",
+            Rarity::Common,
+            cost,
+            cost as i32,
+            (cost as i32) + 1,
+        ));
+    }
+    let mut cards = Vec::new();
+    for i in 0..14 {
+        cards.push(format!("celestial_unit_{i}"));
+        cards.push(format!("celestial_unit_{i}"));
+    }
+    cards.push("celestial_aurelius_001".into()); // 1 Legendary
+    cards.push("dawn_recruit".into()); // 1 Common -> total 30!
+
+    let deck = DeckList {
+        name: "Celestial Midrange".into(),
+        sovereign_id: "aurelia".into(),
+        faction: "Celestial".into(),
+        format: GameFormat::Standard {
+            allowed_expansions: vec!["Core".into()],
+        },
+        cards,
+    };
+
+    let ruleset = RulesetConfig::default();
+    let analytics = deck.validate(&cat, &ruleset).expect("deck must be valid");
+    assert_eq!(analytics.total_cards, 30);
+    assert_eq!(analytics.legendary_count, 1);
+    assert!(analytics.average_cost > 2.5 && analytics.average_cost < 4.5);
+
+    // CommonOnly rejects Legendary Aurelius; Singleton rejects 2x copies
+    let mut common_deck = deck.clone();
+    common_deck.format = GameFormat::CommonOnly;
+    assert!(common_deck.validate(&cat, &ruleset).is_err());
+
+    let mut singleton_deck = deck.clone();
+    singleton_deck.format = GameFormat::Singleton;
+    assert!(singleton_deck.validate(&cat, &ruleset).is_err());
+
+    // Wrong faction card rejected
+    let mut bad_fac = deck.clone();
+    bad_fac.cards[0] = "vampire_knight".into(); // Undead in Celestial deck!
+    assert!(bad_fac.validate(&cat, &ruleset).is_err());
+
+    // DeckCode encode/decode roundtrip + tamper detection
+    let code = deck.encode_deck_code().expect("encode deck code");
+    assert!(code.starts_with("LURO1-"));
+    let decoded = DeckList::decode_deck_code(&code).expect("decode deck code");
+    assert_eq!(decoded.name, deck.name);
+    assert_eq!(decoded.sovereign_id, deck.sovereign_id);
+    assert_eq!(decoded.cards.len(), 30);
+
+    let mut tampered = code.clone();
+    tampered.push('A');
+    assert!(DeckList::decode_deck_code(&tampered).is_err());
+}
+
+#[test]
+fn rule_bot_detects_immediate_lethal_and_completes_games_on_all_6_tiers() {
+    let cat = sample_catalog();
+    let ruleset = RulesetConfig::default();
+    let d0 = vec!["vampire_knight".to_string(); 8];
+    let d1 = vec!["dawn_recruit".to_string(); 8];
+    let mut eng = RuleEngine::new_match("m1", ruleset.clone(), cat.clone(), 11, "aurelia", d0, "malachar", d1)
+        .expect("match");
+    finish_mulligans(&mut eng);
+
+    // Put a 5/5 creature on P0's board and set P1 Sovereign HP to 4 (immediate lethal!)
+    let id = eng.state.next_entity_id;
+    eng.state.next_entity_id += 1;
+    eng.state.players[0].board.push(CardInstance {
+        instance_id: id,
+        def_id: "vampire_knight".into(),
+        owner: 0,
+        controller: 0,
+        cost: 3,
+        attack: 5,
+        base_attack: 5,
+        health: 5,
+        max_health: 5,
+        keywords: Default::default(),
+        statuses: vec![],
+        summoned_on_turn: 0,
+        attacks_used_this_turn: 0,
+        silenced: false,
+        reborn_spent: false,
+        frenzy_triggered: false,
+        effect_uses_match: Default::default(),
+        effect_uses_turn: Default::default(),
+    });
+    eng.state.players[1].health = 4;
+
+    let view = eng.state.project_for_player(0);
+    let mut rng = DeterministicRng::from_seed(77);
+    let bot = RuleBot::new(BotDifficulty::Normal);
+    let chosen = bot.choose_command(&view, &cat, &ruleset, &mut rng);
+    assert_eq!(
+        chosen,
+        RuleCommand::Attack {
+            attacker: TargetRef::Entity(id),
+            target: TargetRef::Sovereign(1),
+        }
+    );
+
+    // Every single difficulty tier plays a clean complete game with zero errors!
+    let deck_a = build_legal_test_deck("Celestial", "aurelia", "Celestial", &["dawn_recruit", "stone_golem", "celestial_shield", "vampire_knight"]);
+    let deck_b = build_legal_test_deck("Undead", "malachar", "Undead", &["undying_ghoul", "wandering_necromancer", "venom_viper", "infernal_blast"]);
+    for (idx, diff) in [
+        BotDifficulty::Beginner,
+        BotDifficulty::Easy,
+        BotDifficulty::Normal,
+        BotDifficulty::Hard,
+        BotDifficulty::Expert,
+        BotDifficulty::Legendary,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let m = BalanceSimulator::run_single_match(&cat, &ruleset, &deck_a, &deck_b, diff, diff, 100 + idx as u64);
+        assert!(m.error.is_none(), "Difficulty {diff:?} failed: {:?}", m.error);
+        assert!(m.turns > 0);
+    }
+}
+
+#[test]
+fn parallel_balance_simulator_and_matchup_matrix_are_deterministic_and_fast() {
+    let cat = sample_catalog();
+    let ruleset = RulesetConfig::default();
+
+    let aggro = build_legal_test_deck(
+        "Aggro",
+        "malachar",
+        "Undead",
+        &["gaia_wolf", "venom_viper", "undying_ghoul", "vampire_knight", "infernal_blast"],
+    );
+    let midrange = build_legal_test_deck(
+        "Midrange",
+        "aurelia",
+        "Celestial",
+        &["dawn_recruit", "stone_golem", "vampire_knight", "wandering_necromancer", "celestial_shield"],
+    );
+    let control = build_legal_test_deck(
+        "Control",
+        "aurelia",
+        "Celestial",
+        &["dawn_recruit", "stone_golem", "celestial_aurelius_001", "infernal_blast", "celestial_shield", "silence_wave"],
+    );
+
+    // 1. Parallel simulation determinism check
+    let rep1 = BalanceSimulator::simulate_matchup(
+        &cat,
+        &ruleset,
+        &midrange,
+        &aggro,
+        BotDifficulty::Hard,
+        BotDifficulty::Beginner,
+        16,
+        555,
+    );
+    let rep2 = BalanceSimulator::simulate_matchup(
+        &cat,
+        &ruleset,
+        &midrange,
+        &aggro,
+        BotDifficulty::Hard,
+        BotDifficulty::Beginner,
+        16,
+        555,
+    );
+    assert_eq!(rep1.errors, 0);
+    assert_eq!(rep1.completed_cleanly, 16);
+    assert_eq!(rep1.deck_a_wins, rep2.deck_a_wins);
+    assert_eq!(rep1.deck_b_wins, rep2.deck_b_wins);
+    assert!(rep1.total_reaction_windows > 0, "Expected tactical reactions to trigger in simulation");
+
+    // 2. 3x3 Archetype Matchup Matrix
+    let matrix = BalanceSimulator::build_matchup_matrix(
+        &cat,
+        &ruleset,
+        &[aggro, midrange, control],
+        BotDifficulty::Normal,
+        8,
+        1234,
+    );
+    assert_eq!(matrix.deck_names.len(), 3);
+    assert_eq!(matrix.win_rates.len(), 3);
+    for i in 0..3 {
+        for j in 0..3 {
+            let sym = (matrix.win_rates[i][j] + matrix.win_rates[j][i] - 1.0).abs();
+            assert!(sym < 1e-4, "Matrix asymmetry at ({i},{j}): {}", sym);
+        }
+    }
+}
