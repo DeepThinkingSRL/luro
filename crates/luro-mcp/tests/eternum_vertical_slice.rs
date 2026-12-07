@@ -13,11 +13,12 @@ use luro_rules::{
     CardCatalog, DeckList, MatchReplay, RuleCommand, RuleCommandEnvelope, RuleEngine, RulesetConfig,
 };
 use luro_runtime::{
-    AuthoritativeMatchServer, CdnPackCache, ClientWireMessage, ContentManifestV3, LiveMatchRoom,
-    MatchRoomConfig, ServerWireMessage,
+    pack_modular_lpak_v3, AuthoritativeMatchServer, CdnPackCache, ClientWireMessage,
+    ContentManifestV3, ContentPackKind, LiveMatchRoom, MatchRoomConfig, ServerWireMessage,
 };
 use luro_ui::{I18nCatalog, UiScreenDocument};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
 
@@ -180,14 +181,38 @@ fn eternum_vertical_slice_e2e_rules_online_ui_cdn_and_smoke() {
         .expect("valid I18nCatalog");
     assert_eq!(i18n.t("kw.Guard.name"), "Guardia");
 
-    // 6. Modular `.lpak` v3 CDN Manifest & Verified `CdnPackCache` Sync
-    let manifest = ContentManifestV3::from_json(
+    // 6. Modular `.lpak` v3 CDN Manifest & Verified `CdnPackCache` Sync (works on fresh CI clones too!)
+    let disk_manifest = ContentManifestV3::from_json(
         &fs::read_to_string(root.join("packs/content_manifest.json")).unwrap(),
     )
     .expect("valid ContentManifestV3");
-    let lpak_bytes = fs::read(root.join("packs/eternum_core_v1.lpak")).unwrap();
+    assert_eq!(disk_manifest.packs.len(), 1);
+
     let cache_dir = std::env::temp_dir().join(format!("eternum_cdn_test_{}", uuid::Uuid::new_v4()));
-    let mut cache = CdnPackCache::open(&cache_dir).unwrap();
+    let temp_lpak = cache_dir.join("built_eternum_core_v1.lpak");
+    let mut entries = BTreeMap::new();
+    entries.insert("rules/ruleset.json".into(), fs::read(root.join("rules/ruleset.json")).unwrap());
+    entries.insert("rules/catalog.json".into(), fs::read(root.join("rules/catalog.json")).unwrap());
+    entries.insert("ui/i18n.json".into(), fs::read(root.join("ui/i18n.json")).unwrap());
+    let packed_rec = pack_modular_lpak_v3(
+        "eternum_core",
+        ContentPackKind::CoreCatalog,
+        1,
+        "https://cdn.eternum.luro.gg/packs/eternum_core_v1.lpak",
+        true,
+        &entries,
+        &temp_lpak,
+    )
+    .expect("pack_modular_lpak_v3");
+    let lpak_bytes = fs::read(&temp_lpak).unwrap();
+    let manifest = ContentManifestV3 {
+        manifest_version: 1,
+        ruleset_version: ruleset.ruleset_version,
+        catalog_version: catalog.catalog_version,
+        packs: vec![packed_rec],
+    };
+
+    let mut cache = CdnPackCache::open(cache_dir.join("cache")).unwrap();
     let sync = cache
         .sync_with_fetcher(&manifest, false, |_rec| Ok(lpak_bytes.clone()))
         .expect("CDN sync verifies SHA-256");
