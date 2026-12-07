@@ -18,8 +18,11 @@ Vertical Slice jugable y verificable de **Eternum: The War of Realms** construid
 - **Tablero 2.5D/3D PBR (`scenes/main.lscene`):** Obsidiana, Oro Fundido, Cristal Arcano y Carmesí · QA **`A+ (100/100)`** · Smoke Test 60 frames aprobado.
 - **Pack Modular CDN `.lpak` v3 (`packs/eternum_core_v1.lpak` + `packs/content_manifest.json`):** verificado con SHA-256.
 
-## Cómo Probar o Regenerar
+## Cómo Jugar, Probar o Regenerar
 ```powershell
+# JUGAR AHORA MISMO 1v1 interactivo contra Bot IA (6 niveles, Mulligan, reacciones, flecha Bézier, audio):
+cargo run --bin luro-ccg
+
 # Verificar toda la integración E2E (reglas, online 1v1 autoritativo, UI, CDN .lpak v3 y QA/Smoke):
 cargo test -p luro-mcp --test eternum_vertical_slice
 

@@ -6,6 +6,14 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[[bin]]
+name = "luro-editor"
+path = "src/main.rs"
+
+[[bin]]
+name = "luro-ccg"
+path = "src/bin/luro_ccg.rs"
+
 [dependencies]
 eframe.workspace = true
 egui.workspace = true
