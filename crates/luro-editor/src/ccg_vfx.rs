@@ -459,9 +459,19 @@ pub struct ActionToast {
     pub lifetime: f32,
 }
 
+#[derive(Debug, Clone)]
+pub struct SummonRitualVfx {
+    pub center: Pos2,
+    pub color: Color32,
+    pub is_legendary: bool,
+    pub elapsed: f32,
+    pub duration: f32,
+}
+
 pub struct CcgVfxEngine {
     pub particles: Vec<VfxParticle>,
     pub shockwaves: Vec<ShockwaveRing>,
+    pub summon_rituals: Vec<SummonRitualVfx>,
     pub lunges: Vec<ActiveLunge>,
     pub bolts: Vec<SpellBolt>,
     pub flying_cards: Vec<FlyingCardAnim>,
@@ -478,6 +488,7 @@ impl Default for CcgVfxEngine {
         Self {
             particles: Vec::with_capacity(256),
             shockwaves: Vec::new(),
+            summon_rituals: Vec::new(),
             lunges: Vec::new(),
             bolts: Vec::new(),
             flying_cards: Vec::new(),
@@ -527,6 +538,40 @@ impl CcgVfxEngine {
             elapsed: 0.0,
             duration: 0.42,
         });
+    }
+
+    /// Triggers an epic vertical light-pillar summoning ritual with rising runic rings & vortex sparks!
+    pub fn spawn_summon_ritual(&mut self, center: Pos2, color: Color32, is_legendary: bool) {
+        self.summon_rituals.push(SummonRitualVfx {
+            center,
+            color,
+            is_legendary,
+            elapsed: 0.0,
+            duration: if is_legendary { 1.15 } else { 0.82 },
+        });
+        let count = if is_legendary { 48 } else { 32 };
+        for i in 0..count {
+            let a = (std::f32::consts::TAU * i as f32) / count as f32;
+            let radius = 14.0 + self.next_f32() * 44.0;
+            let start = Pos2::new(center.x + a.cos() * radius, center.y + a.sin() * radius * 0.36);
+            let up = -140.0 - self.next_f32() * (if is_legendary { 240.0 } else { 150.0 });
+            let size = 2.8 + self.next_f32() * (if is_legendary { 5.2 } else { 3.8 });
+            let lifetime = 0.55 + self.next_f32() * 0.55;
+            self.particles.push(VfxParticle {
+                pos: start,
+                vel: Vec2::new(a.cos() * 32.0, up),
+                gravity: -25.0,
+                drag: 0.97,
+                size,
+                color: if i % 4 == 0 { Color32::WHITE } else { color },
+                elapsed: 0.0,
+                lifetime,
+            });
+        }
+        self.spawn_shockwave(center, if is_legendary { 135.0 } else { 92.0 }, color);
+        if is_legendary {
+            self.camera_trauma = (self.camera_trauma + 0.45).min(1.0);
+        }
     }
 
     pub fn trigger_lunge(
@@ -677,6 +722,11 @@ impl CcgVfxEngine {
         }
         self.shockwaves.retain(|sw| sw.elapsed < sw.duration);
 
+        for sr in &mut self.summon_rituals {
+            sr.elapsed += dt;
+        }
+        self.summon_rituals.retain(|sr| sr.elapsed < sr.duration);
+
         let mut impact_events: Vec<(TargetRef, Pos2, Color32)> = Vec::new();
         for l in &mut self.lunges {
             l.elapsed += dt;
@@ -763,7 +813,61 @@ impl CcgVfxEngine {
             egui::Id::new("luro_ccg_vfx_layer"),
         ));
 
-        // 1. Shockwave rings
+        // 1. Epic Vertical Summon Pillars & Rising Runic Portals (Yu-Gi-Oh! / Hearthstone Legendary feel!)
+        for sr in &self.summon_rituals {
+            let t = (sr.elapsed / sr.duration.max(0.01)).clamp(0.0, 1.0);
+            let fade = if t < 0.2 {
+                t / 0.2
+            } else {
+                (1.0 - (t - 0.2) / 0.8).clamp(0.0, 1.0)
+            };
+            let beam_w = (if sr.is_legendary { 86.0 } else { 58.0 }) * (1.0 - t * 0.55);
+            let beam_h = if sr.is_legendary { 380.0 } else { 260.0 };
+            let beam_rect = Rect::from_min_max(
+                Pos2::new(sr.center.x - beam_w * 0.5, sr.center.y - beam_h),
+                Pos2::new(sr.center.x + beam_w * 0.5, sr.center.y + 8.0),
+            );
+            let outer_a = (fade * 82.0) as u8;
+            let inner_a = (fade * 145.0) as u8;
+            fg.rect_filled(
+                beam_rect,
+                16.0,
+                Color32::from_rgba_unmultiplied(sr.color.r(), sr.color.g(), sr.color.b(), outer_a),
+            );
+            let core_rect = Rect::from_min_max(
+                Pos2::new(sr.center.x - beam_w * 0.22, sr.center.y - beam_h * 0.92),
+                Pos2::new(sr.center.x + beam_w * 0.22, sr.center.y + 4.0),
+            );
+            fg.rect_filled(
+                core_rect,
+                8.0,
+                Color32::from_rgba_unmultiplied(255, 250, 230, inner_a),
+            );
+
+            // 3 rising concentric perspective runic portal rings
+            for ring_i in 0..3 {
+                let rt = (t * 1.35 - ring_i as f32 * 0.18).clamp(0.0, 1.0);
+                if rt <= 0.01 || rt >= 0.99 {
+                    continue;
+                }
+                let rx = (34.0 + rt * (if sr.is_legendary { 78.0 } else { 52.0 })) * (1.0 - rt * 0.2);
+                let ry = rx * 0.34;
+                let cy = sr.center.y - rt * (if sr.is_legendary { 185.0 } else { 125.0 });
+                let ra = ((1.0 - rt) * 235.0) as u8;
+                let rcol = Color32::from_rgba_unmultiplied(sr.color.r(), sr.color.g(), sr.color.b(), ra);
+                let segs = 24usize;
+                let mut pts = Vec::with_capacity(segs + 1);
+                for k in 0..=segs {
+                    let a = (k as f32 / segs as f32) * std::f32::consts::TAU;
+                    pts.push(Pos2::new(sr.center.x + a.cos() * rx, cy + a.sin() * ry));
+                }
+                for pair in pts.windows(2) {
+                    fg.line_segment([pair[0], pair[1]], Stroke::new(2.6_f32, rcol));
+                }
+            }
+        }
+
+        // 2. Shockwave rings
         for sw in &self.shockwaves {
             let t = (sw.elapsed / sw.duration.max(0.01)).clamp(0.0, 1.0);
             let rad = Easing::EaseOutCubic.sample(t) * sw.max_radius;
@@ -976,4 +1080,168 @@ pub fn paint_animated_bezier_arrow(
 
     let pulse = 18.0 + ((time_s * 6.0).sin() as f32) * 4.0;
     fg.circle_stroke(end, pulse, Stroke::new(2.2_f32, color));
+}
+
+/// Paints a sculpted Hearthstone-style Pointed Gothic Arch Sovereign/Hero Portrait frame
+/// integrated cleanly into the top/bottom border of the battlefield!
+#[allow(clippy::too_many_arguments)]
+pub fn paint_gothic_hero_frame(
+    p: &egui::Painter,
+    rect: Rect,
+    portrait_tex: egui::TextureId,
+    is_human: bool,
+    is_legal_target: bool,
+    armed_ready: bool,
+    hit_flash: f32,
+    hp: i32,
+    armor: i32,
+    time_s: f64,
+) {
+    let arch_pts = |r: Rect| -> Vec<Pos2> {
+        let cx = r.center().x;
+        let shoulder_y = r.min.y + r.height() * 0.42;
+        vec![
+            Pos2::new(r.min.x, r.max.y),
+            Pos2::new(r.min.x, shoulder_y),
+            Pos2::new(r.min.x + r.width() * 0.14, r.min.y + r.height() * 0.18),
+            Pos2::new(cx, r.min.y),
+            Pos2::new(r.max.x - r.width() * 0.14, r.min.y + r.height() * 0.18),
+            Pos2::new(r.max.x, shoulder_y),
+            Pos2::new(r.max.x, r.max.y),
+        ]
+    };
+
+    // Deep sculpted stone & gold outer housing shadow
+    let outer = rect.expand(6.0);
+    p.add(Shape::convex_polygon(
+        arch_pts(outer.translate(Vec2::new(0.0, 5.0))),
+        Color32::from_rgba_unmultiplied(0, 0, 0, 175),
+        Stroke::NONE,
+    ));
+
+    // Pulsing targetable or armed glow around the Gothic arch
+    if is_legal_target {
+        let pulse = 4.0 + ((time_s * 7.5).sin() as f32) * 2.5;
+        p.add(Shape::convex_polygon(
+            arch_pts(outer.expand(pulse)),
+            Color32::from_rgba_unmultiplied(255, 62, 62, 70),
+            Stroke::new(3.2_f32, Color32::from_rgb(255, 72, 72)),
+        ));
+    } else if armed_ready {
+        let pulse = 3.0 + ((time_s * 4.5).sin() as f32) * 2.0;
+        p.add(Shape::convex_polygon(
+            arch_pts(outer.expand(pulse)),
+            Color32::from_rgba_unmultiplied(52, 211, 153, 55),
+            Stroke::new(2.8_f32, Color32::from_rgb(64, 245, 130)),
+        ));
+    }
+
+    // Ornate metallic stone-and-gold outer bevel
+    let stone_bevel = if is_human {
+        Color32::from_rgb(168, 174, 192)
+    } else {
+        Color32::from_rgb(154, 148, 166)
+    };
+    let gold_trim = if is_human {
+        Color32::from_rgb(235, 192, 84)
+    } else {
+        Color32::from_rgb(212, 162, 72)
+    };
+    p.add(Shape::convex_polygon(
+        arch_pts(outer),
+        stone_bevel,
+        Stroke::new(2.2_f32, Color32::from_rgb(38, 34, 46)),
+    ));
+
+    // Inner dark recessed frame + Sovereign portrait image
+    let inner = rect.shrink(2.0);
+    p.add(Shape::convex_polygon(
+        arch_pts(rect),
+        Color32::from_rgb(18, 16, 26),
+        Stroke::new(2.4_f32, gold_trim),
+    ));
+    let img_rect = Rect::from_min_max(
+        Pos2::new(inner.min.x + 2.0, inner.min.y + inner.height() * 0.14),
+        Pos2::new(inner.max.x - 2.0, inner.max.y - 2.0),
+    );
+    p.image(
+        portrait_tex,
+        img_rect,
+        Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0)),
+        Color32::WHITE,
+    );
+
+    // Re-stroke inner Gothic gold arch cleanly over portrait edges
+    p.add(Shape::convex_polygon(
+        arch_pts(rect),
+        Color32::TRANSPARENT,
+        Stroke::new(2.6_f32, gold_trim),
+    ));
+
+    // White impact Hit-Flash
+    if hit_flash > 0.05 {
+        p.add(Shape::convex_polygon(
+            arch_pts(rect),
+            Color32::from_rgba_unmultiplied(255, 255, 255, (hit_flash * 195.0) as u8),
+            Stroke::NONE,
+        ));
+    }
+
+    // Iconic Hearthstone Crimson Teardrop Health Badge at bottom-right of the Gothic arch!
+    let hp_center = Pos2::new(rect.max.x + 3.0, rect.max.y - 12.0);
+    paint_teardrop_hp_orb(p, hp_center, 18.5, hp);
+
+    // Armored Shield Badge sitting cleanly above the HP teardrop when armor > 0
+    if armor > 0 {
+        let arm_c = hp_center + Vec2::new(4.0, -30.0);
+        let shield_r = Rect::from_center_size(arm_c, Vec2::new(28.0, 28.0));
+        p.rect_filled(shield_r, 7.0, Color32::from_rgb(64, 134, 224));
+        p.rect_stroke(shield_r, 7.0, Stroke::new(2.0_f32, Color32::from_rgb(220, 232, 248)));
+        p.text(
+            arm_c,
+            egui::Align2::CENTER_CENTER,
+            format!("{armor}"),
+            egui::FontId::proportional(13.5),
+            Color32::WHITE,
+        );
+    }
+}
+
+/// Paints the classic red teardrop Health orb (`30`) from the Hearthstone reference.
+pub fn paint_teardrop_hp_orb(p: &egui::Painter, center: Pos2, radius: f32, hp: i32) {
+    let tip = center + Vec2::new(0.0, -radius * 1.42);
+    let left = center + Vec2::new(-radius * 0.92, -radius * 0.18);
+    let right = center + Vec2::new(radius * 0.92, -radius * 0.18);
+    // Drop shadow
+    p.circle_filled(
+        center + Vec2::new(0.0, 3.0),
+        radius,
+        Color32::from_rgba_unmultiplied(0, 0, 0, 165),
+    );
+    // Red teardrop cone + base sphere
+    let red = Color32::from_rgb(208, 22, 28);
+    let gold = Color32::from_rgb(235, 192, 84);
+    p.add(Shape::convex_polygon(vec![tip, left, right], red, Stroke::new(1.8_f32, gold)));
+    p.circle_filled(center, radius, red);
+    p.circle_filled(
+        center + Vec2::new(-radius * 0.28, -radius * 0.28),
+        radius * 0.34,
+        Color32::from_rgba_unmultiplied(255, 160, 160, 95),
+    );
+    p.circle_stroke(center, radius, Stroke::new(2.0_f32, gold));
+    // Crisp white number with black shadow
+    p.text(
+        center + Vec2::new(1.2, 1.2),
+        egui::Align2::CENTER_CENTER,
+        format!("{hp}"),
+        egui::FontId::proportional(17.5),
+        Color32::BLACK,
+    );
+    p.text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        format!("{hp}"),
+        egui::FontId::proportional(17.5),
+        Color32::WHITE,
+    );
 }
