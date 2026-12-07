@@ -1,7 +1,10 @@
 //! Sandboxed Lua / Luau scripting runtime built on `piccolo` (100% pure Rust VM with fuel budgets).
 //!
-//! Supports Luau `--!strict` validation, sandbox enforcement, and live execution of
-//! `on_update(dt)` gameplay scripts reading `InputState` and mutating `LuroWorld` entities.
+//! Supports Luau `--!strict` validation, sandbox enforcement, Visual Behavior Graphs ("Blueprints"),
+//! and live execution of `on_update(dt)` gameplay scripts reading `InputState` and mutating `LuroWorld`.
+
+pub mod behavior_graph;
+pub use behavior_graph::{BehaviorEdge, BehaviorGraph, BehaviorNodeKind, BehaviorNodeUi};
 
 use glam::{EulerRot, Quat, Vec3};
 use luro_core::{

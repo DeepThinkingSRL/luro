@@ -612,13 +612,22 @@ impl StdlibRuntimeState {
                 "luro.movement.topdown_2d" => {
                     let base_speed = parse_f32(params, "speed", 7.5);
                     let speed = if sprinting { base_speed * 1.5 } else { base_speed };
+                    let cur = world.ecs.get::<&Transform3D>(entity).ok().map(|t| t.position);
+                    let Some(cur) = cur else { continue };
+                    let dir = Vec3::new(move_x, move_y, 0.0).normalize_or_zero();
+                    let next = resolve_2d_wall_collision(world, *uuid, cur, cur + dir * speed * dt, 0.42);
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
-                        let dir = Vec3::new(move_x, move_y, 0.0).normalize_or_zero();
-                        t.position += dir * speed * dt;
+                        t.position.x = next.x;
+                        t.position.y = next.y;
                         player_pos = Some(t.position);
                         player_uuid = Some(*uuid);
                         if dir.length_squared() > 0.01 {
                             player_forward = dir;
+                        }
+                    }
+                    if move_x.abs() > 0.01 {
+                        if let Ok(mut sp) = world.ecs.get::<&mut SpriteComponent>(entity) {
+                            sp.flip_x = move_x < 0.0;
                         }
                     }
                 }
@@ -626,31 +635,67 @@ impl StdlibRuntimeState {
                     let base_speed = parse_f32(params, "move_speed", 8.0);
                     let speed = if sprinting { base_speed * 1.45 } else { base_speed };
                     let jump_force = parse_f32(params, "jump_force", 11.5);
+                    let cur = world.ecs.get::<&Transform3D>(entity).ok().map(|t| t.position);
+                    let Some(cur) = cur else { continue };
+                    let next_x = cur.x + move_x * speed * dt;
+
+                    let vy = self.vertical_velocity.entry(*uuid).or_insert(0.0);
+                    let coyote = self.coyote_timers.entry(*uuid).or_insert(0.0);
+
+                    // Real 2D static platform surface detection (lands cleanly on elevated boxes + floor!)
+                    let half_h = 0.5;
+                    let mut support_y: Option<f32> = None;
+                    for (_pe, (p_id, pt, rb, col)) in world
+                        .ecs
+                        .query::<(&StableId, &Transform3D, &RigidBodyKind, &ColliderShape)>()
+                        .iter()
+                    {
+                        if p_id.0 == *uuid || *rb != RigidBodyKind::Static {
+                            continue;
+                        }
+                        if let ColliderShape::Box { half_extents } = col {
+                            let hx = half_extents[0] + 0.35;
+                            let top_y = pt.position.y + half_extents[1] + half_h;
+                            if (next_x - pt.position.x).abs() <= hx
+                                && cur.y >= top_y - 0.28
+                                && (*vy <= 0.0)
+                            {
+                                support_y = Some(support_y.map_or(top_y, |best| best.max(top_y)));
+                            }
+                        }
+                    }
+                    let floor_y = support_y.unwrap_or(-1.5);
+
+                    let mut next_y = cur.y;
+                    if next_y <= floor_y + 0.05 && *vy <= 0.0 {
+                        next_y = floor_y;
+                        *vy = 0.0;
+                        *coyote = 0.14;
+                    } else {
+                        *coyote = (*coyote - dt).max(0.0);
+                    }
+
+                    if jump_pressed && *coyote > 0.0 {
+                        *vy = jump_force;
+                        *coyote = 0.0;
+                        self.events_emitted.push("sfx:jump".into());
+                    } else if next_y > floor_y || *vy > 0.0 {
+                        *vy -= 28.0 * dt;
+                        next_y = (next_y + *vy * dt).max(floor_y);
+                    }
+
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
-                        t.position.x += move_x * speed * dt;
-                        let vy = self.vertical_velocity.entry(*uuid).or_insert(0.0);
-                        let coyote = self.coyote_timers.entry(*uuid).or_insert(0.0);
-
-                        if t.position.y <= -1.5 && *vy <= 0.0 {
-                            t.position.y = -1.5;
-                            *vy = 0.0;
-                            *coyote = 0.14;
-                        } else {
-                            *coyote = (*coyote - dt).max(0.0);
-                        }
-
-                        if jump_pressed && *coyote > 0.0 {
-                            *vy = jump_force;
-                            *coyote = 0.0;
-                            self.events_emitted.push("sfx:jump".into());
-                        } else if t.position.y > -1.5 || *vy > 0.0 {
-                            *vy -= 28.0 * dt;
-                            t.position.y = (t.position.y + *vy * dt).max(-1.5);
-                        }
+                        t.position.x = next_x;
+                        t.position.y = next_y;
                         player_pos = Some(t.position);
                         player_uuid = Some(*uuid);
                         if move_x.abs() > 0.01 {
                             player_forward = Vec3::new(move_x.signum(), 0.0, 0.0);
+                        }
+                    }
+                    if move_x.abs() > 0.01 {
+                        if let Ok(mut sp) = world.ecs.get::<&mut SpriteComponent>(entity) {
+                            sp.flip_x = move_x < 0.0;
                         }
                     }
                 }
@@ -1102,6 +1147,41 @@ fn parse_f32(params: &BTreeMap<String, String>, key: &str, default: f32) -> f32 
         .unwrap_or(default)
 }
 
+/// Axis-separated 2D AABB collision resolution against static box colliders (smooth wall sliding).
+fn resolve_2d_wall_collision(
+    world: &LuroWorld,
+    self_id: Uuid,
+    cur: Vec3,
+    desired: Vec3,
+    radius: f32,
+) -> Vec3 {
+    let boxes: Vec<(Vec3, [f32; 2])> = world
+        .ecs
+        .query::<(&StableId, &Transform3D, &RigidBodyKind, &ColliderShape)>()
+        .iter()
+        .filter(|(_, (id, _, rb, _))| id.0 != self_id && **rb == RigidBodyKind::Static)
+        .filter_map(|(_, (_, t, _, col))| match col {
+            ColliderShape::Box { half_extents } => Some((t.position, [half_extents[0], half_extents[1]])),
+            _ => None,
+        })
+        .collect();
+
+    let blocked = |x: f32, y: f32| -> bool {
+        boxes.iter().any(|(pos, he)| {
+            (x - pos.x).abs() < he[0] + radius && (y - pos.y).abs() < he[1] + radius
+        })
+    };
+
+    let mut out = cur;
+    if !blocked(desired.x, out.y) {
+        out.x = desired.x;
+    }
+    if !blocked(out.x, desired.y) {
+        out.y = desired.y;
+    }
+    out
+}
+
 /// Deterministic procedural level generators & playable game templates (0 AI tokens!).
 pub mod procedural {
     use super::*;
@@ -1379,8 +1459,7 @@ pub mod procedural {
                 texture_path: String::new(),
                 color: [0.28, 0.30, 0.38, 1.0],
                 sorting_layer: 0,
-                flip_x: false,
-                flip_y: false,
+                ..SpriteComponent::default()
             });
             wall.rigid_body = Some(RigidBodyKind::Static);
             wall.collider = Some(ColliderShape::Box {
@@ -1399,8 +1478,7 @@ pub mod procedural {
                 texture_path: String::new(),
                 color: [0.92, 0.26, 0.32, 1.0],
                 sorting_layer: 2,
-                flip_x: false,
-                flip_y: false,
+                ..SpriteComponent::default()
             });
             enemy.scripts.push(ScriptAttachment {
                 script_uri: "luro.ai.patrol_enemy".into(),
@@ -1653,8 +1731,7 @@ pub mod procedural {
             texture_path: "assets/sprites/player.png".into(),
             color: [1.0, 1.0, 1.0, 1.0],
             sorting_layer: 2,
-            flip_x: false,
-            flip_y: false,
+            ..SpriteComponent::default()
         });
         player.scripts.push(ScriptAttachment {
             script_uri: if is_platformer {
@@ -1669,7 +1746,7 @@ pub mod procedural {
         });
         scene.entities.push(player);
 
-        // Floor / platforms
+        // Floor / elevated stepping platforms with real static 2D colliders
         if is_platformer {
             let mut floor = EntityBlueprint::new("Ground2D");
             floor.transform = Transform3D::from_xyz(0.0, -2.4, 0.0);
@@ -1678,10 +1755,30 @@ pub mod procedural {
                 texture_path: String::new(),
                 color: [0.25, 0.42, 0.32, 1.0],
                 sorting_layer: 0,
-                flip_x: false,
-                flip_y: false,
+                ..SpriteComponent::default()
+            });
+            floor.rigid_body = Some(RigidBodyKind::Static);
+            floor.collider = Some(ColliderShape::Box {
+                half_extents: [8.0, 0.4, 0.5],
             });
             scene.entities.push(floor);
+
+            for (idx, (px, py, pw)) in [(-3.6, -0.5, 3.2), (3.2, 0.4, 3.2)].iter().enumerate() {
+                let mut plat = EntityBlueprint::new(format!("Platform2D_{}", idx + 1));
+                plat.transform = Transform3D::from_xyz(*px, *py, 0.0);
+                plat.transform.scale = Vec3::new(*pw, 0.45, 1.0);
+                plat.sprite = Some(SpriteComponent {
+                    texture_path: String::new(),
+                    color: [0.34, 0.55, 0.44, 1.0],
+                    sorting_layer: 0,
+                    ..SpriteComponent::default()
+                });
+                plat.rigid_body = Some(RigidBodyKind::Static);
+                plat.collider = Some(ColliderShape::Box {
+                    half_extents: [pw * 0.5, 0.225, 0.5],
+                });
+                scene.entities.push(plat);
+            }
         }
 
         for i in 0..4 {
@@ -1693,8 +1790,7 @@ pub mod procedural {
                 texture_path: String::new(),
                 color: [1.0, 0.85, 0.2, 1.0],
                 sorting_layer: 1,
-                flip_x: false,
-                flip_y: false,
+                ..SpriteComponent::default()
             });
             coin.scripts.push(ScriptAttachment {
                 script_uri: "luro.gameplay.collectible".into(),
@@ -2200,5 +2296,55 @@ mod tests {
         stdlib.tick(&mut world, &input, 0.05);
         assert!(stdlib.player_hp > hp_before);
         assert_eq!(*stdlib.inventory.get("HealthPotion").unwrap_or(&0), 2);
+    }
+
+    #[test]
+    fn platformer_2d_lands_on_elevated_platform_and_topdown_blocks_walls() {
+        // 1. Platformer 2D lands on elevated static platform at y = 1.0
+        let mut p_scene = SceneDocument::new("Plat2D", SceneMode::D2);
+        let mut hero = EntityBlueprint::new("Hero2D");
+        hero.tag = Some("Player".into());
+        hero.transform = Transform3D::from_xyz(0.0, 1.8, 0.0);
+        hero.scripts.push(ScriptAttachment {
+            script_uri: "luro.movement.platformer_2d".into(),
+            params: BTreeMap::new(),
+        });
+        let hero_id = hero.uuid;
+        p_scene.entities.push(hero);
+
+        let mut plat = EntityBlueprint::new("HighPlat");
+        plat.transform = Transform3D::from_xyz(0.0, 0.5, 0.0);
+        plat.rigid_body = Some(RigidBodyKind::Static);
+        plat.collider = Some(ColliderShape::Box {
+            half_extents: [3.0, 0.25, 0.5],
+        });
+        p_scene.entities.push(plat);
+
+        let mut world = LuroWorld::from_scene(&p_scene);
+        let mut stdlib = StdlibRuntimeState::default();
+        let input = InputState::new(InputMap::default_action_map());
+        for _ in 0..30 {
+            stdlib.tick(&mut world, &input, 1.0 / 30.0);
+        }
+        let pos = world.ecs.get::<&Transform3D>(world.entity_by_uuid(hero_id).unwrap()).unwrap().position;
+        assert!((pos.y - 1.25).abs() < 0.08, "Hero should land on top of elevated platform (y=1.25), got {}", pos.y);
+
+        // 2. Top-Down 2D stops cleanly at dungeon wall
+        let td = procedural::generate_topdown_dungeon_scene("DungeonWallTest");
+        let mut td_world = LuroWorld::from_scene(&td);
+        let mut td_stdlib = StdlibRuntimeState::default();
+        let mut td_input = InputState::new(InputMap::default_action_map());
+        td_input.set_source(InputSource::Key("W".into()), true);
+        for _ in 0..60 {
+            td_stdlib.tick(&mut td_world, &td_input, 1.0 / 30.0);
+        }
+        let p_y = td_world
+            .ecs
+            .query::<(&Tag, &Transform3D)>()
+            .iter()
+            .find(|(_, (t, _))| t.0 == "Player")
+            .map(|(_, (_, tr))| tr.position.y)
+            .unwrap();
+        assert!(p_y < 3.6, "Top-down player should be blocked by WallNorth (y=4.2), got {p_y}");
     }
 }

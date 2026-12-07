@@ -36,7 +36,7 @@ use luro_render::{
     WgpuSceneRenderer,
 };
 use luro_runtime::{cook_and_export, CookReport, ExportTarget, LuroRuntime};
-use luro_scripting::{SandboxPolicy, ScriptHost};
+use luro_scripting::{BehaviorGraph, BehaviorNodeKind, SandboxPolicy, ScriptHost};
 use luro_stdlib::procedural::{self, GameTemplateKind};
 use luro_stdlib::{CapabilityMode, GamePlayStatus, StdlibRuntimeState};
 use luro_vault::{AssetKind, AssetManifest, AssetOrigin, VaultIndex, VaultQuery};
@@ -53,6 +53,7 @@ enum EditorTab {
     Assets,
     UiDesigner,
     ShaderGraph,
+    BehaviorGraph,
     Animator,
     MultimodalAi,
     LuauEditor,
@@ -73,6 +74,7 @@ impl EditorTab {
             EditorTab::Assets => "Assets",
             EditorTab::UiDesigner => "UI Canvas",
             EditorTab::ShaderGraph => "Shader Graph",
+            EditorTab::BehaviorGraph => "Blueprints",
             EditorTab::Animator => "Animador",
             EditorTab::MultimodalAi => "Gen IA (PBR/3D)",
             EditorTab::LuauEditor => "Luau",
@@ -178,6 +180,7 @@ fn default_dock_state() -> DockState<EditorTab> {
             EditorTab::Assets,
             EditorTab::UiDesigner,
             EditorTab::ShaderGraph,
+            EditorTab::BehaviorGraph,
             EditorTab::Animator,
             EditorTab::MultimodalAi,
             EditorTab::LuauEditor,
@@ -232,7 +235,7 @@ fn shader_studio_dock_state() -> DockState<EditorTab> {
     let [_top, _bottom] = surface.split_below(
         NodeIndex::root(),
         0.54,
-        vec![EditorTab::ShaderGraph, EditorTab::MultimodalAi, EditorTab::Animator],
+        vec![EditorTab::ShaderGraph, EditorTab::BehaviorGraph, EditorTab::MultimodalAi, EditorTab::Animator],
     );
     let [_vp, _right] = surface.split_right(_top, 0.62, vec![EditorTab::Inspector, EditorTab::AiCopilot]);
     state
@@ -270,6 +273,11 @@ struct LuroEditorApp {
     shader_prompt: String,
     shader_wgsl_preview: String,
     shader_validation_status: String,
+
+    // Visual Behavior Graph ("Blueprints" -> --!strict Luau)
+    behavior_graph: BehaviorGraph,
+    behavior_luau_preview: String,
+    behavior_status: String,
 
     // Multimodal PBR & 3D Generator
     mm_config: MultimodalConfig,
@@ -582,6 +590,9 @@ impl LuroEditorApp {
         }];
 
         let default_luau = "--!strict\n-- Script Luau sandboxed en vivo\nfunction on_update(dt: number)\n    move(math.cos(pos_x + dt) * 0.5 * dt, 0.0, 0.0)\nend\n".to_string();
+        let behavior_graph = BehaviorGraph::preset_orbital_patrol();
+        let behavior_luau_preview = behavior_graph.compile_to_luau();
+        let behavior_status = "OK · Blueprint compilado a Luau --!strict (0 tokens)".to_string();
 
         Self {
             dock_state: default_dock_state(),
@@ -611,6 +622,9 @@ impl LuroEditorApp {
             shader_prompt: "lava volcanica brillante".into(),
             shader_wgsl_preview,
             shader_validation_status,
+            behavior_graph,
+            behavior_luau_preview,
+            behavior_status,
             mm_config: MultimodalConfig::default(),
             mm_pbr_prompt: "piedra volcanica con grietas de lava".into(),
             mm_model_prompt: "torre oscura de cristal".into(),
@@ -1282,8 +1296,7 @@ impl LuroEditorApp {
                 texture_path: "assets/sprites/player.png".into(),
                 color,
                 sorting_layer: 1,
-                flip_x: false,
-                flip_y: false,
+                ..SpriteComponent::default()
             });
         } else if mesh_uri == "point_light" {
             bp.light = Some(LightComponent { kind: LightKind::Point, color: [color[0], color[1], color[2]], intensity: 3.0, shadows: false });
@@ -1801,6 +1814,7 @@ impl LuroEditorApp {
                             EditorTab::Assets,
                             EditorTab::UiDesigner,
                             EditorTab::ShaderGraph,
+                            EditorTab::BehaviorGraph,
                             EditorTab::Animator,
                             EditorTab::MultimodalAi,
                             EditorTab::LuauEditor,
@@ -2041,8 +2055,7 @@ impl LuroEditorApp {
             texture_path: String::new(),
             color,
             sorting_layer: 1,
-            flip_x: false,
-            flip_y: false,
+            ..SpriteComponent::default()
         });
         if is_solid {
             bp.rigid_body = Some(RigidBodyKind::Static);
@@ -4379,6 +4392,39 @@ impl LuroEditorApp {
                 });
             }
 
+            let has_sprite = self.world.ecs.get::<&SpriteComponent>(entity).is_ok();
+            if has_sprite {
+                ui.add_space(6.0);
+                card_frame.show(ui, |ui| {
+                    egui::CollapsingHeader::new(egui::RichText::new("Sprite 2D & Sprite Sheet").strong()).default_open(true).show(ui, |ui| {
+                        if let Ok(mut sp) = self.world.ecs.get::<&mut SpriteComponent>(entity) {
+                            ui.horizontal(|ui| {
+                                ui.label("Textura:");
+                                ui.text_edit_singleline(&mut sp.texture_path);
+                            });
+                            ui.horizontal(|ui| {
+                                ui.label("Color:");
+                                ui.color_edit_button_rgba_unmultiplied(&mut sp.color);
+                                ui.checkbox(&mut sp.flip_x, "Flip X");
+                                ui.checkbox(&mut sp.flip_y, "Flip Y");
+                            });
+                            ui.add(egui::Slider::new(&mut sp.sorting_layer, -10..=20).text("Capa (Z-Order)"));
+                            ui.separator();
+                            ui.label(egui::RichText::new("Animación Sprite Sheet:").size(11.0).color(egui::Color32::from_rgb(148, 163, 184)));
+                            ui.horizontal(|ui| {
+                                ui.label("Cols:");
+                                ui.add(egui::DragValue::new(&mut sp.sheet_cols).range(1..=32));
+                                ui.label("Filas:");
+                                ui.add(egui::DragValue::new(&mut sp.sheet_rows).range(1..=32));
+                                ui.label("Frame:");
+                                ui.add(egui::DragValue::new(&mut sp.frame_index).range(0..=255));
+                            });
+                            ui.add(egui::Slider::new(&mut sp.anim_fps, 0.0..=30.0).text("FPS Animación"));
+                        }
+                    });
+                });
+            }
+
             let has_particles = self.world.ecs.get::<&ParticleEmitterComponent>(entity).is_ok();
             if has_particles {
                 ui.add_space(6.0);
@@ -4561,6 +4607,235 @@ impl LuroEditorApp {
                 });
                 self.toast("Componente añadido a la entidad (Ctrl+Z disponible)");
             }
+        });
+    }
+
+    fn ui_behavior_graph(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Visual Blueprints -> Luau --!strict:");
+            let mut changed = false;
+            if ui.small_button("Patrulla Orbital").clicked() {
+                self.behavior_graph = BehaviorGraph::preset_orbital_patrol();
+                changed = true;
+            }
+            if ui.small_button("Impulso Salto").clicked() {
+                self.behavior_graph = BehaviorGraph::preset_jump_booster();
+                changed = true;
+            }
+            if ui.small_button("Torreta Spawner").clicked() {
+                self.behavior_graph = BehaviorGraph::preset_turret_spawner();
+                changed = true;
+            }
+            if ui.small_button("Cristal Arcoíris").clicked() {
+                self.behavior_graph = BehaviorGraph::preset_rainbow_crystal();
+                changed = true;
+            }
+            ui.separator();
+            ui.menu_button("+ Nodo", |ui| {
+                if ui.button("Mover (X, Y, Z)").clicked() {
+                    self.behavior_graph.add_node_chained(BehaviorNodeKind::MoveOffset { dx: 1.5, dy: 0.0, dz: 0.0 });
+                    changed = true;
+                    ui.close_menu();
+                }
+                if ui.button("Rotar Continuo").clicked() {
+                    self.behavior_graph.add_node_chained(BehaviorNodeKind::RotateSpin { rx: 0.0, ry: 2.0, rz: 0.0 });
+                    changed = true;
+                    ui.close_menu();
+                }
+                if ui.button("Pulsar Escala").clicked() {
+                    self.behavior_graph.add_node_chained(BehaviorNodeKind::PulseScale { base: 1.0, amp: 0.2, speed: 3.0 });
+                    changed = true;
+                    ui.close_menu();
+                }
+                if ui.button("Color Arcoíris").clicked() {
+                    self.behavior_graph.add_node_chained(BehaviorNodeKind::RainbowColor { speed: 2.0 });
+                    changed = true;
+                    ui.close_menu();
+                }
+                if ui.button("Reproducir SFX (coin)").clicked() {
+                    self.behavior_graph.add_node_chained(BehaviorNodeKind::PlaySfx { preset: "coin".into() });
+                    changed = true;
+                    ui.close_menu();
+                }
+                if ui.button("Spawnear Esfera").clicked() {
+                    self.behavior_graph.add_node_chained(BehaviorNodeKind::SpawnEntity {
+                        name: "BpOrb".into(),
+                        mesh_uri: "builtin://sphere".into(),
+                        offset_y: 1.2,
+                    });
+                    changed = true;
+                    ui.close_menu();
+                }
+            });
+            if changed {
+                self.behavior_luau_preview = self.behavior_graph.compile_to_luau();
+                self.behavior_status = match self.scripts.validate_luau_source(&self.behavior_luau_preview) {
+                    Ok(()) => format!("OK · '{}' validado (0 tokens)", self.behavior_graph.name),
+                    Err(e) => format!("Error: {e}"),
+                };
+            }
+            ui.separator();
+            let apply_btn = egui::Button::new(
+                egui::RichText::new("Compilar y Aplicar a Entidad").strong().color(egui::Color32::WHITE),
+            )
+            .fill(egui::Color32::from_rgb(16, 155, 98));
+            if ui.add(apply_btn).clicked() {
+                self.behavior_luau_preview = self.behavior_graph.compile_to_luau();
+                let uri = format!("blueprints/{}.luau", self.behavior_graph.name);
+                match self.scripts.register_script(&uri, &self.behavior_luau_preview) {
+                    Ok(()) => {
+                        if let Some(sel) = self.session.selected_entity {
+                            let before = self.world.to_scene_document();
+                            if let Some(ent) = self.world.entity_by_uuid(sel) {
+                                if let Ok(mut sl) = self.world.ecs.get::<&mut ScriptList>(ent) {
+                                    if !sl.0.iter().any(|s| s.script_uri == uri) {
+                                        sl.0.push(ScriptAttachment {
+                                            script_uri: uri.clone(),
+                                            params: BTreeMap::new(),
+                                        });
+                                    }
+                                }
+                            }
+                            let after = self.world.to_scene_document();
+                            self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+                                label: format!("Apply Blueprint {}", self.behavior_graph.name),
+                                before,
+                                after,
+                            });
+                            self.behavior_status = format!("Aplicado '{uri}' a la entidad seleccionada! Pulsa Play.");
+                            self.toast(format!("Blueprint '{}' aplicado a entidad", self.behavior_graph.name));
+                        } else {
+                            self.behavior_status = "Compilado OK · Selecciona una entidad en la Jerarquía para aplicarlo.".into();
+                        }
+                    }
+                    Err(e) => {
+                        self.behavior_status = format!("Error de compilación Luau: {e}");
+                    }
+                }
+            }
+        });
+
+        ui.horizontal(|ui| {
+            ui.label(
+                egui::RichText::new(&self.behavior_status)
+                    .size(11.0)
+                    .color(egui::Color32::from_rgb(52, 211, 153)),
+            );
+        });
+        ui.separator();
+
+        let avail = ui.available_size();
+        ui.horizontal(|ui| {
+            // Left: Draggable Blueprint Node Canvas with Bezier Execution Wires
+            let canvas_size = egui::vec2((avail.x * 0.62).max(260.0), (avail.y - 6.0).max(180.0));
+            let (rect, _resp) = ui.allocate_exact_size(canvas_size, egui::Sense::hover());
+            let painter = ui.painter_at(rect);
+            painter.rect_filled(rect, 6.0, egui::Color32::from_rgb(13, 17, 26));
+            painter.rect_stroke(rect, 6.0, egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(40, 52, 72)));
+
+            // Blueprint grid lines
+            let step = 26.0_f32;
+            let mut gx = rect.min.x;
+            while gx < rect.max.x {
+                painter.line_segment(
+                    [egui::pos2(gx, rect.min.y), egui::pos2(gx, rect.max.y)],
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 10)),
+                );
+                gx += step;
+            }
+            let mut gy = rect.min.y;
+            while gy < rect.max.y {
+                painter.line_segment(
+                    [egui::pos2(rect.min.x, gy), egui::pos2(rect.max.x, gy)],
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 10)),
+                );
+                gy += step;
+            }
+
+            let node_w = 188.0_f32;
+            let node_h = 68.0_f32;
+
+            // Draw execution Bezier wires
+            for edge in &self.behavior_graph.edges {
+                let from_n = self.behavior_graph.nodes.iter().find(|n| n.id == edge.from_node);
+                let to_n = self.behavior_graph.nodes.iter().find(|n| n.id == edge.to_node);
+                if let (Some(a), Some(b)) = (from_n, to_n) {
+                    let p0 = rect.min + egui::vec2(a.pos[0] + node_w, a.pos[1] + 34.0);
+                    let p3 = rect.min + egui::vec2(b.pos[0], b.pos[1] + 34.0);
+                    let dx = ((p3.x - p0.x).abs() * 0.5).max(40.0);
+                    let p1 = p0 + egui::vec2(dx, 0.0);
+                    let p2 = p3 - egui::vec2(dx, 0.0);
+                    let mut pts = Vec::with_capacity(17);
+                    for s in 0..=16 {
+                        let t = s as f32 / 16.0;
+                        let omt = 1.0 - t;
+                        let x = omt * omt * omt * p0.x
+                            + 3.0 * omt * omt * t * p1.x
+                            + 3.0 * omt * t * t * p2.x
+                            + t * t * t * p3.x;
+                        let y = omt * omt * omt * p0.y
+                            + 3.0 * omt * omt * t * p1.y
+                            + 3.0 * omt * t * t * p2.y
+                            + t * t * t * p3.y;
+                        pts.push(egui::pos2(x, y));
+                    }
+                    painter.add(egui::Shape::line(
+                        pts,
+                        egui::Stroke::new(2.4_f32, egui::Color32::from_rgb(56, 189, 248)),
+                    ));
+                }
+            }
+
+            // Draw draggable nodes
+            for node in &mut self.behavior_graph.nodes {
+                let nrect = egui::Rect::from_min_size(
+                    rect.min + egui::vec2(node.pos[0], node.pos[1]),
+                    egui::vec2(node_w, node_h),
+                );
+                let nresp = ui.interact(nrect, ui.id().with(("bp_node", node.id)), egui::Sense::drag());
+                if nresp.dragged() {
+                    let d = nresp.drag_delta();
+                    node.pos[0] = (node.pos[0] + d.x).clamp(6.0, (canvas_size.x - node_w - 6.0).max(8.0));
+                    node.pos[1] = (node.pos[1] + d.y).clamp(6.0, (canvas_size.y - node_h - 6.0).max(8.0));
+                }
+                let [hr, hg, hb] = node.kind.category_color();
+                painter.rect_filled(nrect, 6.0, egui::Color32::from_rgb(24, 31, 46));
+                let header = egui::Rect::from_min_size(nrect.min, egui::vec2(node_w, 22.0));
+                painter.rect_filled(header, 6.0, egui::Color32::from_rgb(hr, hg, hb));
+                painter.rect_stroke(nrect, 6.0, egui::Stroke::new(1.2_f32, egui::Color32::from_rgb(71, 85, 105)));
+                painter.text(
+                    header.min + egui::vec2(8.0, 11.0),
+                    egui::Align2::LEFT_CENTER,
+                    node.kind.title(),
+                    egui::FontId::proportional(10.5),
+                    egui::Color32::WHITE,
+                );
+                painter.text(
+                    nrect.min + egui::vec2(8.0, 42.0),
+                    egui::Align2::LEFT_CENTER,
+                    node.kind.summary(),
+                    egui::FontId::proportional(10.5),
+                    egui::Color32::from_rgb(203, 213, 225),
+                );
+                // Input & Output exec pins
+                if !node.kind.is_event() {
+                    painter.circle_filled(egui::pos2(nrect.min.x, nrect.min.y + 34.0), 4.5, egui::Color32::from_rgb(248, 250, 252));
+                }
+                painter.circle_filled(egui::pos2(nrect.max.x, nrect.min.y + 34.0), 4.5, egui::Color32::from_rgb(56, 189, 248));
+            }
+
+            // Right: Live Generated --!strict Luau Preview
+            ui.vertical(|ui| {
+                ui.label(egui::RichText::new("Luau --!strict generado en vivo:").size(11.0).strong());
+                egui::ScrollArea::vertical().id_salt("bp_luau_scroll").show(ui, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut self.behavior_luau_preview)
+                            .code_editor()
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(12),
+                    );
+                });
+            });
         });
     }
 
@@ -6069,6 +6344,7 @@ impl TabViewer for LuroTabViewer<'_> {
             EditorTab::Assets => self.app.ui_assets(ui, self.render_state),
             EditorTab::UiDesigner => self.app.ui_designer(ui),
             EditorTab::ShaderGraph => self.app.ui_shader_graph(ui),
+            EditorTab::BehaviorGraph => self.app.ui_behavior_graph(ui),
             EditorTab::Animator => self.app.ui_animator(ui),
             EditorTab::MultimodalAi => self.app.ui_multimodal_ai(ui),
             EditorTab::LuauEditor => self.app.ui_luau_editor(ui),

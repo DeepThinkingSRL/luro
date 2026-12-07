@@ -23,6 +23,10 @@ pub enum SceneMode {
     D3,
 }
 
+fn default_sheet_dim() -> u32 {
+    1
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SpriteComponent {
     pub texture_path: String,
@@ -30,6 +34,49 @@ pub struct SpriteComponent {
     pub sorting_layer: i32,
     pub flip_x: bool,
     pub flip_y: bool,
+    #[serde(default = "default_sheet_dim")]
+    pub sheet_cols: u32,
+    #[serde(default = "default_sheet_dim")]
+    pub sheet_rows: u32,
+    #[serde(default)]
+    pub frame_index: u32,
+    #[serde(default)]
+    pub anim_fps: f32,
+}
+
+impl Default for SpriteComponent {
+    fn default() -> Self {
+        Self {
+            texture_path: String::new(),
+            color: [1.0, 1.0, 1.0, 1.0],
+            sorting_layer: 0,
+            flip_x: false,
+            flip_y: false,
+            sheet_cols: 1,
+            sheet_rows: 1,
+            frame_index: 0,
+            anim_fps: 0.0,
+        }
+    }
+}
+
+impl SpriteComponent {
+    /// Returns `[u0, v0, u1, v1]` UV sub-rectangle for the active animated sprite-sheet frame.
+    pub fn uv_rect(&self, elapsed: f32) -> [f32; 4] {
+        let cols = self.sheet_cols.max(1);
+        let rows = self.sheet_rows.max(1);
+        let total = cols * rows;
+        let frame = if self.anim_fps > 0.01 && total > 1 {
+            ((elapsed * self.anim_fps).floor() as u32 + self.frame_index) % total
+        } else {
+            self.frame_index % total
+        };
+        let c = frame % cols;
+        let r = frame / cols;
+        let du = 1.0 / cols as f32;
+        let dv = 1.0 / rows as f32;
+        [c as f32 * du, r as f32 * dv, (c + 1) as f32 * du, (r + 1) as f32 * dv]
+    }
 }
 
 fn default_white_color() -> [f32; 4] {
@@ -794,8 +841,7 @@ impl SceneDocument {
                     texture_path: "assets/sprites/player.png".to_string(),
                     color: [1.0, 1.0, 1.0, 1.0],
                     sorting_layer: 1,
-                    flip_x: false,
-                    flip_y: false,
+                    ..SpriteComponent::default()
                 });
                 player.scripts.push(ScriptAttachment {
                     script_uri: "luro.movement.topdown_2d".to_string(),

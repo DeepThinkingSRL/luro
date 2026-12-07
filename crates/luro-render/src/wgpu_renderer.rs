@@ -2081,8 +2081,35 @@ impl WgpuSceneRenderer {
                 if sprite.flip_y {
                     model *= Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
                 }
+                let sprite_mesh_uri = if sprite.sheet_cols > 1 || sprite.sheet_rows > 1 {
+                    let cols = sprite.sheet_cols.max(1);
+                    let rows = sprite.sheet_rows.max(1);
+                    let total = cols * rows;
+                    let frame = if sprite.anim_fps > 0.01 {
+                        ((elapsed * sprite.anim_fps).floor() as u32 + sprite.frame_index) % total
+                    } else {
+                        sprite.frame_index % total
+                    };
+                    let key = format!("builtin://quad2d::{cols}x{rows}::{frame}");
+                    if !self.meshes.contains_key(key.as_str()) {
+                        let [u0, v0, u1, v1] = sprite.uv_rect(elapsed);
+                        let quad = MeshData {
+                            vertices: vec![
+                                Vertex3D { position: [-0.5, -0.5, 0.0], normal: [0.0, 0.0, 1.0], uv: [u0, v1], color: [1.0; 4] },
+                                Vertex3D { position: [0.5, -0.5, 0.0], normal: [0.0, 0.0, 1.0], uv: [u1, v1], color: [1.0; 4] },
+                                Vertex3D { position: [0.5, 0.5, 0.0], normal: [0.0, 0.0, 1.0], uv: [u1, v0], color: [1.0; 4] },
+                                Vertex3D { position: [-0.5, 0.5, 0.0], normal: [0.0, 0.0, 1.0], uv: [u0, v0], color: [1.0; 4] },
+                            ],
+                            indices: vec![0, 1, 2, 0, 2, 3],
+                        };
+                        self.upload_mesh(device, &key, &quad);
+                    }
+                    key
+                } else {
+                    "builtin://quad2d".to_string()
+                };
                 items.push(DrawItem {
-                    mesh_uri: "builtin://quad2d".to_string(),
+                    mesh_uri: sprite_mesh_uri,
                     mat_key: sprite.texture_path.clone(),
                     cast_shadows: false,
                     is_water: false,
