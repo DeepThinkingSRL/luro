@@ -156,7 +156,7 @@ pub(crate) const HIERARCHY_CATEGORIES: &[&str] = &[
 
 pub(crate) fn categorize_entity(name: &str) -> &'static str {
     let l = name.to_lowercase();
-    if l.contains("player") || l.contains("hero") {
+    if l.contains("player") || l.contains("hero") || l.contains("cart") || l.contains("cannon") || l.contains("wheel") {
         "Personajes"
     } else if l.contains("house")
         || l.contains("cottage")
@@ -169,6 +169,9 @@ pub(crate) fn categorize_entity(name: &str) -> &'static str {
         "Estructuras"
     } else if l.contains("terrain")
         || l.contains("ground")
+        || l.contains("backdrop")
+        || l.contains("background")
+        || l.contains("cloud")
         || l.contains("tree")
         || l.contains("pine")
         || l.contains("rock")
@@ -178,9 +181,9 @@ pub(crate) fn categorize_entity(name: &str) -> &'static str {
         || l.contains("lava")
     {
         "Entorno y Terreno"
-    } else if l.contains("crystal") || l.contains("coin") || l.contains("chest") || l.contains("orb") || l.contains("energy") {
+    } else if l.contains("crystal") || l.contains("coin") || l.contains("chest") || l.contains("orb") || l.contains("energy") || l.contains("egg") {
         "Coleccionables"
-    } else if l.contains("sentinel") || l.contains("enemy") || l.contains("guard") {
+    } else if l.contains("sentinel") || l.contains("enemy") || l.contains("guard") || l.contains("bird") {
         "Enemigos"
     } else if l.contains("light") || l.contains("sun") || l.contains("camera") || l.contains("beacon") {
         "Luces y Cámaras"
@@ -233,9 +236,49 @@ pub(crate) fn entity_short_tag(name: &str) -> &'static str {
     }
 }
 
-pub(crate) fn scan_prefabs_dir() -> Vec<(String, PathBuf)> {
+pub(crate) fn project_root_for_scene(scene_path: &str) -> PathBuf {
+    let p = std::path::Path::new(scene_path);
+    if let Some(parent) = p.parent() {
+        if parent.file_name().and_then(|n| n.to_str()) == Some("scenes") {
+            if let Some(root) = parent.parent() {
+                if !root.as_os_str().is_empty() {
+                    return root.to_path_buf();
+                }
+            }
+        } else if !parent.as_os_str().is_empty() {
+            return parent.to_path_buf();
+        }
+    }
+    PathBuf::from(".")
+}
+
+pub(crate) fn scan_sprites_dir(scene_path: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let dir = PathBuf::from("assets/prefabs");
+    let dir = project_root_for_scene(scene_path).join("assets/sprites");
+    if let Ok(entries) = std::fs::read_dir(&dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+            if ext.eq_ignore_ascii_case("png")
+                || ext.eq_ignore_ascii_case("jpg")
+                || ext.eq_ignore_ascii_case("jpeg")
+                || ext.eq_ignore_ascii_case("webp")
+            {
+                if let Some(stem) = p.file_stem().and_then(|s| s.to_str()) {
+                    let norm = p.to_string_lossy().replace('\\', "/");
+                    let clean = norm.strip_prefix("./").unwrap_or(&norm).to_string();
+                    out.push((stem.to_string(), clean));
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+pub(crate) fn scan_prefabs_dir_for(scene_path: &str) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    let dir = project_root_for_scene(scene_path).join("assets/prefabs");
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let p = entry.path();
@@ -250,9 +293,9 @@ pub(crate) fn scan_prefabs_dir() -> Vec<(String, PathBuf)> {
     out
 }
 
-pub(crate) fn scan_materials_dir() -> Vec<(String, PathBuf, [f32; 4])> {
+pub(crate) fn scan_materials_dir_for(scene_path: &str) -> Vec<(String, PathBuf, [f32; 4])> {
     let mut out = Vec::new();
-    let dir = PathBuf::from("assets/materials");
+    let dir = project_root_for_scene(scene_path).join("assets/materials");
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let p = entry.path();
@@ -270,9 +313,9 @@ pub(crate) fn scan_materials_dir() -> Vec<(String, PathBuf, [f32; 4])> {
     out
 }
 
-pub(crate) fn scan_glb_models_dir() -> Vec<(String, String)> {
+pub(crate) fn scan_glb_models_dir_for(scene_path: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    let dir = PathBuf::from("assets/models");
+    let dir = project_root_for_scene(scene_path).join("assets/models");
     if let Ok(entries) = std::fs::read_dir(&dir) {
         for entry in entries.flatten() {
             let p = entry.path();
@@ -392,6 +435,10 @@ pub(crate) fn load_recent_projects() -> Vec<(String, String)> {
         }
     }
     vec![
+        (
+            "Picapiedras Egg Defense (2D · MCP)".into(),
+            "examples/picapiedras_egg_defense/scenes/main.lscene".into(),
+        ),
         (
             "Luro Chronicles — Nivel 1 (Valle)".into(),
             "examples/luro_chronicles/scenes/level1_valley.lscene".into(),

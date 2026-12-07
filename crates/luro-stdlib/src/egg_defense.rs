@@ -106,6 +106,30 @@ impl EggDefenseState {
     }
 }
 
+/// Returns `true` when a 2D scene uses a fixed-screen arcade camera (e.g. `luro.arcade.cannon_defense_2d`
+/// or an entity tagged `"FixedCamera"`), so Play Mode keeps the viewport centered at `(0, 0)` instead of
+/// panning to follow the player entity.
+pub fn is_fixed_camera_2d(world: &LuroWorld) -> bool {
+    if world.mode != luro_core::SceneMode::D2 {
+        return false;
+    }
+    for (_e, scripts) in world.ecs.query::<&ScriptList>().iter() {
+        if scripts
+            .0
+            .iter()
+            .any(|s| s.script_uri == "luro.arcade.cannon_defense_2d")
+        {
+            return true;
+        }
+    }
+    for (_e, tag) in world.ecs.query::<&Tag>().iter() {
+        if tag.0 == "FixedCamera" {
+            return true;
+        }
+    }
+    false
+}
+
 /// Checks if the world contains a `luro.arcade.cannon_defense_2d` controller and advances it.
 /// Returns `true` if handled (so standard platformer/3D combat logic does not interfere).
 pub fn tick_cannon_defense_2d(
@@ -605,7 +629,7 @@ fn sync_defense_hud(state: &StdlibRuntimeState, world: &mut LuroWorld) {
             ("EggsBar" | "HealthBar", UiWidgetKind::ProgressBar { value, max_value, label, .. }) => {
                 *value = rem as f32;
                 *max_value = tot as f32;
-                *label = format!("HUEVOS {rem}/{tot}");
+                *label = "HUEVOS".to_string();
             }
             ("ScoreLabel", UiWidgetKind::Label { text, .. }) => {
                 *text = format!(

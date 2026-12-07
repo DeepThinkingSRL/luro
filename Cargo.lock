@@ -1754,6 +1754,7 @@ dependencies = [
  "egui-wgpu",
  "egui_dock",
  "glam",
+ "image",
  "luro-ai",
  "luro-audio",
  "luro-core",

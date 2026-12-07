@@ -645,9 +645,19 @@ impl LuroRuntime {
                             self.camera.position = self.camera.position.lerp(desired_pos, smooth);
                         }
                         SceneMode::D2 => {
-                            let smooth = 1.0 - (-dt_f * 9.0).exp();
-                            self.camera.target.x += (t.position.x + shake_vec.x - self.camera.target.x) * smooth;
-                            self.camera.target.y += (t.position.y + shake_vec.y - self.camera.target.y) * smooth;
+                            if luro_stdlib::is_fixed_camera_2d(&self.world) {
+                                let target_w = 8.0 * (16.0 / 9.0);
+                                self.camera.ortho_size =
+                                    (target_w / self.camera.aspect_ratio.max(0.25)).max(8.0);
+                                self.camera.target.x = shake_vec.x;
+                                self.camera.target.y = shake_vec.y;
+                            } else {
+                                let smooth = 1.0 - (-dt_f * 9.0).exp();
+                                self.camera.target.x +=
+                                    (t.position.x + shake_vec.x - self.camera.target.x) * smooth;
+                                self.camera.target.y +=
+                                    (t.position.y + shake_vec.y - self.camera.target.y) * smooth;
+                            }
                         }
                     }
                     break;
@@ -852,6 +862,11 @@ impl ApplicationHandler for StandaloneApp {
             renderer.upload_mesh(&device, "procedural://terrain", &terrain_mesh);
         }
         self.runtime.camera.aspect_ratio = config.width as f32 / config.height.max(1) as f32;
+        if luro_stdlib::is_fixed_camera_2d(&self.runtime.world) {
+            self.runtime.camera.ortho_size =
+                (8.0 * (16.0 / 9.0) / self.runtime.camera.aspect_ratio.max(0.25)).max(8.0);
+            self.runtime.camera.target = Vec3::ZERO;
+        }
         self.gpu = Some(GpuState {
             surface,
             device,
@@ -874,6 +889,10 @@ impl ApplicationHandler for StandaloneApp {
                     gpu.surface.configure(&gpu.device, &gpu.config);
                     self.runtime.camera.aspect_ratio =
                         gpu.config.width as f32 / gpu.config.height.max(1) as f32;
+                    if luro_stdlib::is_fixed_camera_2d(&self.runtime.world) {
+                        self.runtime.camera.ortho_size =
+                            (8.0 * (16.0 / 9.0) / self.runtime.camera.aspect_ratio.max(0.25)).max(8.0);
+                    }
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -1253,5 +1272,37 @@ mod tests {
         let stats = rt.run_headless_smoke_test(60).expect("citadel smoke test");
         assert_eq!(stats.rendered_entities, citadel.entities.len());
         assert!(rt.stdlib.active_boss_hud.is_some(), "Citadel should activate Boss HUD");
+    }
+
+    #[test]
+    fn fixed_camera_2d_stays_centered_in_play_mode() {
+        let mut doc = SceneDocument::default_starter(SceneMode::D2);
+        doc.entities.clear();
+        let mut cart = luro_core::EntityBlueprint::new("FlintstoneCart");
+        cart.tag = Some("Player".into());
+        cart.transform = Transform3D::from_xyz(-4.25, -1.65, 0.2);
+        cart.scripts.push(luro_core::ScriptAttachment {
+            script_uri: "luro.arcade.cannon_defense_2d".into(),
+            params: std::collections::BTreeMap::new(),
+        });
+        doc.entities.push(cart);
+
+        let mut rt = LuroRuntime::from_scene(&doc, 60);
+        // Simulate a narrow docked Editor viewport (4:3)
+        rt.camera.aspect_ratio = 4.0 / 3.0;
+        rt.run_headless_smoke_test(60).expect("fixed 2D smoke");
+
+        // Camera must stay centered near (0,0) — never pan to cart (-4.25, -1.65)!
+        assert!(
+            rt.camera.target.x.abs() < 0.25 && rt.camera.target.y.abs() < 0.25,
+            "Fixed 2D camera drifted to {:?}",
+            rt.camera.target
+        );
+        // And ortho_size must auto-fit so full 16:9 width stays visible on narrower viewports!
+        assert!(
+            rt.camera.ortho_size >= 10.6,
+            "Expected auto-fit ortho_size >= 10.6 for 4:3 viewport, got {}",
+            rt.camera.ortho_size
+        );
     }
 }

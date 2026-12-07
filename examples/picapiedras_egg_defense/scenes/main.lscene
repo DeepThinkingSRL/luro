@@ -476,7 +476,7 @@
                 bg_color: (0.08, 0.1, 0.14, 0.85),
                 text_color: (0.95, 0.97, 1.0, 1.0),
                 kind: ProgressBar(
-                    label: "HUEVOS 5/5",
+                    label: "HUEVOS",
                     value: 5.0,
                     max_value: 5.0,
                     fill_color: (0.96, 0.72, 0.2, 1.0),

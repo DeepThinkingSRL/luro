@@ -4,27 +4,30 @@ use crate::*;
 
 impl LuroEditorApp {
     pub(crate) fn ui_assets(&mut self, ui: &mut egui::Ui, render_state: Option<&eframe::egui_wgpu::RenderState>) {
-        // --- Unreal-5 Content Drawer Top Toolbar ---
+        let is_2d = self.world.mode == SceneMode::D2;
+        // --- Unreal-5 / 2D Studio Content Drawer Top Toolbar ---
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::TextEdit::singleline(&mut self.asset_filter)
                     .desired_width(145.0)
-                    .hint_text("Filtrar assets..."),
+                    .hint_text(if is_2d { "Filtrar sprites 2D..." } else { "Filtrar assets..." }),
             );
-            ui.separator();
-            ui.label(".glb:");
-            ui.add(egui::TextEdit::singleline(&mut self.import_glb_path).desired_width(155.0));
-            let glb_btn = ui.add(egui::Button::new("+ Colocar .glb").sense(egui::Sense::click_and_drag()));
-            if glb_btn.clicked() {
-                let p = self.import_glb_path.clone();
-                self.spawn_asset("GltfModel", &p, [1.0, 1.0, 1.0, 1.0], 0.0, false, None);
-            }
-            if glb_btn.drag_started() {
-                let p = self.import_glb_path.clone();
-                self.dragging_asset = Some(DragAssetPayload::GltfFile {
-                    name: "GltfModel".into(),
-                    path: p,
-                });
+            if !is_2d {
+                ui.separator();
+                ui.label(".glb:");
+                ui.add(egui::TextEdit::singleline(&mut self.import_glb_path).desired_width(155.0));
+                let glb_btn = ui.add(egui::Button::new("+ Colocar .glb").sense(egui::Sense::click_and_drag()));
+                if glb_btn.clicked() {
+                    let p = self.import_glb_path.clone();
+                    self.spawn_asset("GltfModel", &p, [1.0, 1.0, 1.0, 1.0], 0.0, false, None);
+                }
+                if glb_btn.drag_started() {
+                    let p = self.import_glb_path.clone();
+                    self.dragging_asset = Some(DragAssetPayload::GltfFile {
+                        name: "GltfModel".into(),
+                        path: p,
+                    });
+                }
             }
             ui.separator();
             ui.add(
@@ -35,15 +38,25 @@ impl LuroEditorApp {
             if ui.small_button("Guardar Prefab").clicked() {
                 self.save_selected_as_prefab();
             }
-            if ui.small_button("Refrescar").on_hover_text("Refrescar prefabs, materiales .lmat y .glb locales").clicked() {
-                self.saved_prefabs = scan_prefabs_dir();
-                self.saved_materials = scan_materials_dir();
-                self.saved_glb_models = scan_glb_models_dir();
+            if ui
+                .small_button("Refrescar")
+                .on_hover_text("Refrescar sprites, prefabs, materiales y modelos del proyecto actual")
+                .clicked()
+            {
+                self.sprite_thumbnails.clear();
+                self.refresh_project_assets();
             }
+            let proj_lbl = project_root_for_scene(&self.scene_path)
+                .to_string_lossy()
+                .replace('\\', "/");
             ui.label(
-                egui::RichText::new("Arrastra tarjetas al Viewport o suelta .glb / .hdr / .lmat / .lprefab / .lscene desde Windows")
-                    .size(10.5)
-                    .color(egui::Color32::from_rgb(138, 152, 176)),
+                egui::RichText::new(if is_2d {
+                    format!("Proyecto 2D: {proj_lbl}/assets/sprites/  (clic en cualquier sprite para añadirlo a la escena)")
+                } else {
+                    "Arrastra tarjetas al Viewport o suelta .glb / .hdr / .lmat / .lprefab / .lscene desde Windows".to_string()
+                })
+                .size(10.5)
+                .color(egui::Color32::from_rgb(138, 152, 176)),
             );
         });
         ui.add_space(6.0);
@@ -52,7 +65,27 @@ impl LuroEditorApp {
         let card_w = 96.0_f32;
         let card_h = 104.0_f32;
 
-        // Pre-warm GPU 3D thumbnails once (cached in VRAM -> 0 cost per frame!)
+        // Preload real PNG sprite thumbnails for 2D mode
+        if is_2d {
+            let sprites_snapshot = self.project_sprites.clone();
+            for (name, path) in sprites_snapshot {
+                if !self.sprite_thumbnails.contains_key(&path) {
+                    if let Ok(img) = image::open(&path) {
+                        let thumb = img.thumbnail(128, 128).to_rgba8();
+                        let size = [thumb.width() as usize, thumb.height() as usize];
+                        let color_img = egui::ColorImage::from_rgba_unmultiplied(size, thumb.as_raw());
+                        let handle = ui.ctx().load_texture(
+                            format!("sprite_thumb_{name}_{path}"),
+                            color_img,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        self.sprite_thumbnails.insert(path, handle);
+                    }
+                }
+            }
+        }
+
+        // Pre-warm GPU 3D thumbnails once (only needed in 3D mode!)
         let builtins: &[(&str, &str, &str, f32, bool, Option<&str>, [f32; 4], egui::Color32, &str)] = &[
             ("Héroe", "Hero", "builtin://hero", 0.85, false, None, [1.0, 1.0, 1.0, 1.0], egui::Color32::from_rgb(56, 189, 248), "RIG"),
             ("Pino", "PineTree", "builtin://pine_tree", 0.0, false, None, [1.0, 1.0, 1.0, 1.0], egui::Color32::from_rgb(52, 211, 153), "PROP"),
@@ -70,20 +103,22 @@ impl LuroEditorApp {
         ];
 
         let mut thumb_ids: HashMap<String, egui::TextureId> = HashMap::new();
-        if let Some(rs) = render_state {
-            for &(_, _, uri, _, _, _, col, _, _) in builtins {
-                let preview_mesh = match uri {
-                    "point_light" => "builtin://sphere",
-                    "sprite2d" => "builtin://cube",
-                    other => other,
-                };
-                let tid = self.ensure_asset_thumbnail(rs, uri, preview_mesh, col);
-                thumb_ids.insert(uri.to_string(), tid);
-            }
-            let glbs = self.saved_glb_models.clone();
-            for (_, path) in glbs {
-                let tid = self.ensure_asset_thumbnail(rs, &path, &path, [1.0, 1.0, 1.0, 1.0]);
-                thumb_ids.insert(path, tid);
+        if !is_2d {
+            if let Some(rs) = render_state {
+                for &(_, _, uri, _, _, _, col, _, _) in builtins {
+                    let preview_mesh = match uri {
+                        "point_light" => "builtin://sphere",
+                        "sprite2d" => "builtin://cube",
+                        other => other,
+                    };
+                    let tid = self.ensure_asset_thumbnail(rs, uri, preview_mesh, col);
+                    thumb_ids.insert(uri.to_string(), tid);
+                }
+                let glbs = self.saved_glb_models.clone();
+                for (_, path) in glbs {
+                    let tid = self.ensure_asset_thumbnail(rs, &path, &path, [1.0, 1.0, 1.0, 1.0]);
+                    thumb_ids.insert(path, tid);
+                }
             }
         }
 
@@ -161,12 +196,31 @@ impl LuroEditorApp {
             resp
         };
 
-        // Unified horizontal/wrapped GPU Content Drawer Grid
+        // Unified horizontal/wrapped Content Drawer Grid (strictly 2D sprites in 2D mode, 3D assets in 3D mode!)
         egui::ScrollArea::horizontal().id_salt("gpu_content_drawer").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 7.0;
 
-                // 1. User Prefabs (.lprefab)
+                // 0. Project-local 2D Sprites (PNG/WebP/JPG) when editing a 2D project
+                if is_2d {
+                    let sprites = self.project_sprites.clone();
+                    for (name, path) in sprites {
+                        if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
+                            continue;
+                        }
+                        let thumb = self.sprite_thumbnails.get(&path).map(|h| h.id());
+                        let resp = draw_card(ui, &name, "PNG 2D", egui::Color32::from_rgb(52, 211, 153), thumb, "2D");
+                        if resp.clicked() {
+                            self.spawn_sprite_2d(&name, &path);
+                        }
+                    }
+                    let blank_resp = draw_card(ui, "Sprite Vacío", "2D", egui::Color32::from_rgb(99, 102, 241), None, "+2D");
+                    if blank_resp.clicked() {
+                        self.spawn_sprite_2d("Sprite2D", "");
+                    }
+                }
+
+                // 1. Project-local Prefabs (.lprefab)
                 let prefabs = self.saved_prefabs.clone();
                 for (name, path) in prefabs {
                     if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
@@ -182,59 +236,61 @@ impl LuroEditorApp {
                     }
                 }
 
-                // 1.5. Reusable PBR Materials (.lmat)
-                let mats = self.saved_materials.clone();
-                for (name, path, tint) in mats {
-                    if !filter.is_empty() && !name.to_lowercase().contains(&filter) && !"material".contains(&filter) {
-                        continue;
+                if !is_2d {
+                    // 1.5. Reusable PBR Materials (.lmat)
+                    let mats = self.saved_materials.clone();
+                    for (name, path, tint) in mats {
+                        if !filter.is_empty() && !name.to_lowercase().contains(&filter) && !"material".contains(&filter) {
+                            continue;
+                        }
+                        let swatch = rgba_to_color32(tint);
+                        let resp = draw_card(ui, &name, "LMAT", swatch, None, "MAT");
+                        if resp.clicked() {
+                            self.apply_material_lmat_to_selected(&path);
+                        }
+                        resp.on_hover_text("Clic para aplicar este material PBR (.lmat) a la entidad seleccionada");
                     }
-                    let swatch = rgba_to_color32(tint);
-                    let resp = draw_card(ui, &name, "LMAT", swatch, None, "MAT");
-                    if resp.clicked() {
-                        self.apply_material_lmat_to_selected(&path);
-                    }
-                    resp.on_hover_text("Clic para aplicar este material PBR (.lmat) a la entidad seleccionada");
-                }
 
-                // 2. Local .glb / .gltf Models (with real GPU 3D thumbnails!)
-                let glbs = self.saved_glb_models.clone();
-                for (name, path) in glbs {
-                    if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
-                        continue;
+                    // 2. Local .glb / .gltf Models (with real GPU 3D thumbnails!)
+                    let glbs = self.saved_glb_models.clone();
+                    for (name, path) in glbs {
+                        if !filter.is_empty() && !name.to_lowercase().contains(&filter) {
+                            continue;
+                        }
+                        let thumb = thumb_ids.get(&path).copied();
+                        let resp = draw_card(ui, &name, "GLB", egui::Color32::from_rgb(251, 191, 36), thumb, "GLB");
+                        if resp.clicked() {
+                            self.spawn_asset(&name, &path, [1.0, 1.0, 1.0, 1.0], 0.0, false, None);
+                        }
+                        if resp.drag_started() {
+                            self.dragging_asset = Some(DragAssetPayload::GltfFile { name, path });
+                        }
                     }
-                    let thumb = thumb_ids.get(&path).copied();
-                    let resp = draw_card(ui, &name, "GLB", egui::Color32::from_rgb(251, 191, 36), thumb, "GLB");
-                    if resp.clicked() {
-                        self.spawn_asset(&name, &path, [1.0, 1.0, 1.0, 1.0], 0.0, false, None);
-                    }
-                    if resp.drag_started() {
-                        self.dragging_asset = Some(DragAssetPayload::GltfFile { name, path });
-                    }
-                }
 
-                // 3. Built-in 3D/2D Studio Assets (with real GPU 3D thumbnails!)
-                for &(label, name, uri, y, dynamic, tag, col, accent, badge) in builtins {
-                    if !filter.is_empty()
-                        && !label.to_lowercase().contains(&filter)
-                        && !name.to_lowercase().contains(&filter)
-                        && !badge.to_lowercase().contains(&filter)
-                    {
-                        continue;
-                    }
-                    let thumb = thumb_ids.get(uri).copied();
-                    let resp = draw_card(ui, label, badge, accent, thumb, badge);
-                    if resp.clicked() {
-                        self.spawn_asset(name, uri, col, y, dynamic, tag);
-                    }
-                    if resp.drag_started() {
-                        self.dragging_asset = Some(DragAssetPayload::Builtin {
-                            name: name.to_string(),
-                            mesh_uri: uri.to_string(),
-                            color: col,
-                            y_offset: y,
-                            dynamic,
-                            tag: tag.map(ToString::to_string),
-                        });
+                    // 3. Built-in 3D Studio Assets (with real GPU 3D thumbnails!)
+                    for &(label, name, uri, y, dynamic, tag, col, accent, badge) in builtins {
+                        if !filter.is_empty()
+                            && !label.to_lowercase().contains(&filter)
+                            && !name.to_lowercase().contains(&filter)
+                            && !badge.to_lowercase().contains(&filter)
+                        {
+                            continue;
+                        }
+                        let thumb = thumb_ids.get(uri).copied();
+                        let resp = draw_card(ui, label, badge, accent, thumb, badge);
+                        if resp.clicked() {
+                            self.spawn_asset(name, uri, col, y, dynamic, tag);
+                        }
+                        if resp.drag_started() {
+                            self.dragging_asset = Some(DragAssetPayload::Builtin {
+                                name: name.to_string(),
+                                mesh_uri: uri.to_string(),
+                                color: col,
+                                y_offset: y,
+                                dynamic,
+                                tag: tag.map(ToString::to_string),
+                            });
+                        }
                     }
                 }
             });
@@ -747,11 +803,12 @@ impl LuroEditorApp {
                     cols[1].add_space(6.0);
                     cols[1].label("Plantilla inicial (0 tokens):");
                     let templates = [
+                        ("Proyecto 2D en Blanco", "Escena 2D completamente limpia (cámara ortográfica + sprites)"),
+                        ("Plataformas 2D", "Sprite Sheet GPU animado, colisiones y monedas"),
+                        ("Dungeon Top-Down 2D", "Exploración cenital 2D con muros sólidos y combate"),
                         ("Aventura RPG 3D", "Valle 3D, NPC Tienda, Cristales, Enemigos A* y Portales"),
                         ("Ciudadela Boss 3D", "Arena del Titán de Obsidiana + Intro Cinemática BossReveal"),
                         ("Arena Shooter FPS 3D", "Combate de plasma iluminado, pilares neon y oleadas"),
-                        ("Plataformas 2D", "Sprite Sheet GPU animado, colisiones y monedas"),
-                        ("Dungeon Top-Down 2D", "Exploración cenital 2D con muros sólidos y combate"),
                     ];
                     for (idx, (title, desc)) in templates.iter().enumerate() {
                         let sel = self.hub_new_project_template == idx;
@@ -780,11 +837,17 @@ impl LuroEditorApp {
                         let proj_dir = PathBuf::from("projects").join(&slug);
                         let scenes_dir = proj_dir.join("scenes");
                         let _ = std::fs::create_dir_all(&scenes_dir);
+                        let _ = std::fs::create_dir_all(proj_dir.join("assets/sprites"));
                         let doc = match self.hub_new_project_template {
-                            1 => procedural::generate_boss_citadel_scene(proj_name, "template://adventure3d"),
-                            2 => procedural::generate_fps_arena_scene(proj_name, 77),
-                            3 => procedural::generate_2d_scene(proj_name, true),
-                            4 => procedural::generate_2d_scene(proj_name, false),
+                            0 => {
+                                let mut d = SceneDocument::default_starter(SceneMode::D2);
+                                d.name = proj_name.to_string();
+                                d
+                            }
+                            1 => procedural::generate_2d_scene(proj_name, true),
+                            2 => procedural::generate_2d_scene(proj_name, false),
+                            4 => procedural::generate_boss_citadel_scene(proj_name, "template://adventure3d"),
+                            5 => procedural::generate_fps_arena_scene(proj_name, 77),
                             _ => procedural::generate_3d_adventure_scene(proj_name, 42),
                         };
                         let manifest = luro_core::ProjectManifest::new(proj_name, doc.mode);

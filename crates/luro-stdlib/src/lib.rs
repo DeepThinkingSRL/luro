@@ -23,7 +23,7 @@ pub mod procedural;
 
 pub use behavior_tree::{BehaviorNode, BehaviorStatus, BossPhase};
 pub use capabilities::builtin_capabilities;
-pub use egg_defense::{BirdStealPhase, EggDefenseState};
+pub use egg_defense::{is_fixed_camera_2d, BirdStealPhase, EggDefenseState};
 use behavior_tree::{build_boss_behavior_tree, BossBtContext};
 
 #[derive(Debug, Clone)]

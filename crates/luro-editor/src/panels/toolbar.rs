@@ -160,6 +160,18 @@ impl LuroEditorApp {
                             ui.strong(egui::RichText::new("LURO PRO").color(egui::Color32::WHITE).size(12.0));
                         });
 
+                    let (mode_txt, mode_bg) = match self.world.mode {
+                        SceneMode::D2 => ("2D", egui::Color32::from_rgb(22, 138, 108)),
+                        SceneMode::D3 => ("3D", egui::Color32::from_rgb(82, 74, 178)),
+                    };
+                    egui::Frame::none()
+                        .fill(mode_bg)
+                        .rounding(4.0)
+                        .inner_margin(egui::Margin::symmetric(6.0, 2.0))
+                        .show(ui, |ui| {
+                            ui.strong(egui::RichText::new(mode_txt).color(egui::Color32::WHITE).size(10.5));
+                        });
+
                     ui.add_space(4.0);
                     if ui
                         .small_button(egui::RichText::new("Hub").strong().color(egui::Color32::from_rgb(125, 211, 252)))
@@ -180,6 +192,12 @@ impl LuroEditorApp {
                             self.load_scene_doc(doc, "Stylized 3D Valley");
                             ui.close_menu();
                         }
+                        if ui.button("Nueva Escena 2D (En Blanco)").clicked() {
+                            let doc = SceneDocument::default_starter(SceneMode::D2);
+                            self.scene_path = "scenes/main_2d.lscene".to_string();
+                            self.load_scene_doc(doc, "Escena 2D Limpia");
+                            ui.close_menu();
+                        }
                         if ui.button("Nueva Escena 2D (Platformer)").clicked() {
                             let doc = procedural::generate_2d_scene("LuroPlatformer2D", true);
                             self.load_scene_doc(doc, "2D Platformer");
@@ -188,6 +206,7 @@ impl LuroEditorApp {
                         ui.separator();
                         ui.label(egui::RichText::new("Campaña Demo & Escenas").size(10.5).color(egui::Color32::from_rgb(56, 189, 248)));
                         for &(lbl, path) in &[
+                            ("Picapiedras Egg Defense (2D · MCP)", "examples/picapiedras_egg_defense/scenes/main.lscene"),
                             ("Chronicles: Nivel 1 (Valle)", "examples/luro_chronicles/scenes/level1_valley.lscene"),
                             ("Chronicles: Nivel 2 (Ciudadela Boss)", "examples/luro_chronicles/scenes/level2_citadel.lscene"),
                             ("Aventura 3D (Ejemplo)", "examples/adventure_3d/scenes/main.lscene"),
@@ -236,7 +255,11 @@ impl LuroEditorApp {
                     });
 
                     ui.menu_button("Layouts", |ui| {
-                        if ui.button("AI Studio (Por Defecto)").clicked() {
+                        if ui.button("2D Studio (Limpio 2D)").clicked() {
+                            self.dock_state = ai_studio_2d_dock_state();
+                            ui.close_menu();
+                        }
+                        if ui.button("AI Studio 3D (Por Defecto)").clicked() {
                             self.dock_state = ai_studio_dock_state();
                             ui.close_menu();
                         }
@@ -291,7 +314,12 @@ impl LuroEditorApp {
                             EditorPlayState::Editing => {
                                 self.sculpt_mode = false;
                                 self.foliage_mode = false;
+                                self.tilemap_mode = false;
+                                self.pre_play_camera = Some(self.camera.clone());
                                 self.session.enter_play_mode(&self.world);
+                                if luro_stdlib::is_fixed_camera_2d(&self.world) {
+                                    self.fit_fixed_2d_camera();
+                                }
                                 if self.world.cinematic_track.as_ref().is_some_and(|c| c.autoplay_on_enter && !c.keyframes.is_empty()) {
                                     self.cinematic_playing = true;
                                     self.cinematic_time = 0.0;
@@ -318,7 +346,11 @@ impl LuroEditorApp {
                                 };
                                 self.audio.start_ambient_music(mood);
                                 self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.35);
-                                self.toast("Modo Juego: WASD Mover | Shift Correr | Espacio Saltar | F Atacar");
+                                if luro_stdlib::is_fixed_camera_2d(&self.world) {
+                                    self.toast("Modo Juego 2D: W/S o ↑/↓ Apuntar Cañón | Espacio/F/Clic Disparar | E Reiniciar");
+                                } else {
+                                    self.toast("Modo Juego: WASD Mover | Shift Correr | Espacio Saltar | F Atacar");
+                                }
                             }
                             EditorPlayState::Playing => self.session.play_state = EditorPlayState::Paused,
                             EditorPlayState::Paused => self.session.play_state = EditorPlayState::Playing,
@@ -335,6 +367,9 @@ impl LuroEditorApp {
                     {
                         if let Some(restored) = self.session.stop_play_mode() {
                             self.world = restored;
+                            if let Some(cam) = self.pre_play_camera.take() {
+                                self.camera = cam;
+                            }
                             self.physics.reset(self.world.mode);
                             self.stdlib.reset();
                             self.scripts.reset_runtime_state();
@@ -378,7 +413,11 @@ impl LuroEditorApp {
                         .on_hover_text("Abre el layout amplio de Copiloto IA (40% de pantalla)")
                         .clicked()
                     {
-                        self.dock_state = ai_studio_dock_state();
+                        self.dock_state = if self.world.mode == SceneMode::D2 {
+                            ai_studio_2d_dock_state()
+                        } else {
+                            ai_studio_dock_state()
+                        };
                         self.focus_or_open_tab(EditorTab::AiCopilot);
                     }
 

@@ -270,6 +270,36 @@ fn ai_studio_dock_state() -> DockState<EditorTab> {
     state
 }
 
+fn ai_studio_2d_dock_state() -> DockState<EditorTab> {
+    let mut state = DockState::new(vec![EditorTab::Viewport]);
+    let surface = state.main_surface_mut();
+    let [left_col, _side] = surface.split_right(
+        NodeIndex::root(),
+        0.60,
+        vec![
+            EditorTab::Hierarchy,
+            EditorTab::Inspector,
+            EditorTab::AiCopilot,
+            EditorTab::AiSettings,
+        ],
+    );
+    let [_vp, _bottom] = surface.split_below(
+        left_col,
+        0.74,
+        vec![
+            EditorTab::Assets,
+            EditorTab::UiDesigner,
+            EditorTab::BehaviorGraph,
+            EditorTab::LuauEditor,
+            EditorTab::Vault,
+            EditorTab::ProfilerQa,
+            EditorTab::Export,
+            EditorTab::Console,
+        ],
+    );
+    state
+}
+
 fn shader_studio_dock_state() -> DockState<EditorTab> {
     let mut state = DockState::new(vec![EditorTab::Viewport]);
     let surface = state.main_surface_mut();
@@ -452,12 +482,16 @@ struct LuroEditorApp {
     ui_preview_device: UiPreviewDevice,
     selected_ui_widget: Option<uuid::Uuid>,
     dragging_asset: Option<DragAssetPayload>,
+    project_sprites: Vec<(String, String)>,
+    sprite_thumbnails: HashMap<String, egui::TextureHandle>,
     saved_prefabs: Vec<(String, PathBuf)>,
     saved_materials: Vec<(String, PathBuf, [f32; 4])>,
     saved_glb_models: Vec<(String, String)>,
     prefab_name_input: String,
     asset_filter: String,
     asset_thumbnails: HashMap<String, (wgpu::Texture, egui::TextureId)>,
+    pre_play_camera: Option<ViewportCamera>,
+    needs_initial_2d_fit: bool,
 }
 
 
@@ -498,15 +532,24 @@ impl LuroEditorApp {
         ];
 
         let mut scene_path = "scenes/main.lscene".to_string();
-        if let Some(arg_path) = std::env::args().nth(1) {
-            if let Ok(doc) = SceneDocument::load_from_file(&arg_path) {
+        if let Some(arg_raw) = std::env::args().nth(1) {
+            let p = PathBuf::from(&arg_raw);
+            let resolved = if p.is_dir() {
+                p.join("scenes/main.lscene")
+            } else if p.file_name().and_then(|n| n.to_str()) == Some("luro.toml") {
+                p.parent().unwrap_or(std::path::Path::new(".")).join("scenes/main.lscene")
+            } else {
+                p
+            };
+            let resolved_str = resolved.to_string_lossy().replace('\\', "/");
+            if let Ok(doc) = SceneDocument::load_from_file(&resolved) {
                 active_camera = match doc.mode {
                     SceneMode::D2 => ViewportCamera::default_2d(),
                     SceneMode::D3 => ViewportCamera::default(),
                 };
                 active_world = LuroWorld::from_scene(&doc);
-                scene_path = arg_path.clone();
-                logs.push(format!("[Scene] Loaded '{arg_path}'"));
+                scene_path = resolved_str.clone();
+                logs.push(format!("[Scene] Loaded '{resolved_str}'"));
             }
         }
 
@@ -516,19 +559,37 @@ impl LuroEditorApp {
         let shader_validation_status = validate_wgsl_with_naga(&shader_wgsl_preview)
             .unwrap_or_else(|e| format!("Error: {e}"));
 
-        let welcome_chat = vec![ChatEntry {
-            is_user: false,
-            text: "¡Hola! Estás en **Luro Pro** con docking libre estilo Unreal 5.\nPídeme editar el mundo en vivo (con Ctrl+Z atómico y 0 tokens por el Vault):\n- \"crea 3 montañas y un lago de agua\"\n- \"agrega un bosque de 8 árboles y una aldea de 3 casas\"\n- \"pon noche neon y agrega una luz dorada\"\n- También prueba las pestañas **Shader Graph**, **Animador .glb** y **Gen IA (PBR/3D)** abajo!".into(),
-            badge: Some("Unreal-5 Tier | 0 Tokens Base".into()),
-        }];
+        let welcome_chat = if mode == SceneMode::D2 {
+            vec![ChatEntry {
+                is_user: false,
+                text: "¡Hola! Estás en **Luro Pro — Modo Proyecto 2D Limpio**.\nTus sprites PNG locales aparecen en la pestaña **Assets**, y la cámara 2D encuadra automáticamente tu escena tanto en Edición como en Play Mode.\n- Pulsa **Play** arriba para probar al instante.\n- Usa **Jerarquía** e **Inspector** para ajustar capas (`sorting_layer`), posiciones y parámetros.\n- Conecta un agente IA externo vía **MCP: ON** (`127.0.0.1:7799`).".into(),
+                badge: Some("Proyecto 2D | 0 Tokens Base".into()),
+            }]
+        } else {
+            vec![ChatEntry {
+                is_user: false,
+                text: "¡Hola! Estás en **Luro Pro** con docking libre estilo Unreal 5.\nPídeme editar el mundo en vivo (con Ctrl+Z atómico y 0 tokens por el Vault):\n- \"crea 3 montañas y un lago de agua\"\n- \"agrega un bosque de 8 árboles y una aldea de 3 casas\"\n- \"pon noche neon y agrega una luz dorada\"\n- También prueba las pestañas **Shader Graph**, **Animador .glb** y **Gen IA (PBR/3D)** abajo!".into(),
+                badge: Some("Unreal-5 Tier | 0 Tokens Base".into()),
+            }]
+        };
 
         let default_luau = "--!strict\n-- Script Luau sandboxed en vivo\nfunction on_update(dt: number)\n    move(math.cos(pos_x + dt) * 0.5 * dt, 0.0, 0.0)\nend\n".to_string();
         let behavior_graph = BehaviorGraph::preset_orbital_patrol();
         let behavior_luau_preview = behavior_graph.compile_to_luau();
         let behavior_status = "OK · Blueprint compilado a Luau --!strict (0 tokens)".to_string();
 
+        let initial_dock = if mode == SceneMode::D2 {
+            ai_studio_2d_dock_state()
+        } else {
+            ai_studio_dock_state()
+        };
+        let initial_sprites = scan_sprites_dir(&scene_path);
+        let initial_prefabs = scan_prefabs_dir_for(&scene_path);
+        let initial_materials = scan_materials_dir_for(&scene_path);
+        let initial_glbs = scan_glb_models_dir_for(&scene_path);
+
         Self {
-            dock_state: ai_studio_dock_state(),
+            dock_state: initial_dock,
             world: active_world,
             session: EditorSession::default(),
             camera: active_camera,
@@ -668,12 +729,16 @@ impl LuroEditorApp {
             ui_preview_device: UiPreviewDevice::Pc16x9,
             selected_ui_widget: None,
             dragging_asset: None,
-            saved_prefabs: scan_prefabs_dir(),
-            saved_materials: scan_materials_dir(),
-            saved_glb_models: scan_glb_models_dir(),
+            project_sprites: initial_sprites,
+            sprite_thumbnails: HashMap::new(),
+            saved_prefabs: initial_prefabs,
+            saved_materials: initial_materials,
+            saved_glb_models: initial_glbs,
             prefab_name_input: String::new(),
             asset_filter: String::new(),
             asset_thumbnails: HashMap::new(),
+            pre_play_camera: None,
+            needs_initial_2d_fit: mode == SceneMode::D2,
         }
     }
 
@@ -688,30 +753,84 @@ impl LuroEditorApp {
         self.toast_msg = Some((msg.into(), Instant::now()));
     }
 
+    fn refresh_project_assets(&mut self) {
+        self.project_sprites = scan_sprites_dir(&self.scene_path);
+        self.saved_prefabs = scan_prefabs_dir_for(&self.scene_path);
+        self.saved_materials = scan_materials_dir_for(&self.scene_path);
+        self.saved_glb_models = scan_glb_models_dir_for(&self.scene_path);
+    }
+
+    fn fit_fixed_2d_camera(&mut self) {
+        let target_w = 8.0 * (16.0 / 9.0);
+        self.camera.target = Vec3::ZERO;
+        self.camera.position = Vec3::new(0.0, 0.0, 12.0);
+        self.camera.ortho_size = (target_w / self.camera.aspect_ratio.max(0.25)).max(8.0);
+    }
+
+    fn spawn_sprite_2d(&mut self, name: &str, texture_path: &str) {
+        let before = self.world.to_scene_document();
+        let mut bp = EntityBlueprint::new(format!("{name}_{}", self.world.entity_count() + 1));
+        bp.transform = Transform3D::from_xyz(self.camera.target.x, self.camera.target.y, 0.5);
+        bp.transform.scale = Vec3::new(1.5, 1.5, 1.0);
+        bp.sprite = Some(SpriteComponent {
+            texture_path: texture_path.to_string(),
+            color: [1.0, 1.0, 1.0, 1.0],
+            sorting_layer: 5,
+            ..SpriteComponent::default()
+        });
+        let id = bp.uuid;
+        self.world.spawn_blueprint(&bp);
+        self.world.propagate_transforms();
+        let after = self.world.to_scene_document();
+        self.session.select_single(Some(id));
+        self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+            label: format!("Spawn Sprite {name}"),
+            before,
+            after,
+        });
+        self.toast(format!("Sprite 2D añadido: {name}"));
+    }
+
     fn load_scene_doc(&mut self, doc: SceneDocument, label: &str) {
+        let prev_mode = self.world.mode;
         self.session = EditorSession::default();
+        self.pre_play_camera = None;
+        self.sculpt_mode = false;
+        self.foliage_mode = false;
+        self.tilemap_mode = false;
         self.camera = match doc.mode {
             SceneMode::D2 => ViewportCamera::default_2d(),
             SceneMode::D3 => ViewportCamera::default(),
         };
         self.world = LuroWorld::from_scene(&doc);
-        self.terrain = EditableTerrain::default_valley(48, 48.0);
-        if let Some(td) = &doc.terrain_data {
-            let gs = td.grid_size as usize;
-            if gs >= 4 && td.heights.len() == gs * gs {
-                self.terrain.grid_size = gs;
-                self.terrain.world_size = td.world_size;
-                self.terrain.heights = td.heights.clone();
-                self.terrain.splat_weights = if td.splat_weights.len() == gs * gs {
-                    td.splat_weights.clone()
-                } else {
-                    vec![[0.0; 4]; gs * gs]
-                };
-            }
+        if doc.mode != prev_mode {
+            self.dock_state = if doc.mode == SceneMode::D2 {
+                ai_studio_2d_dock_state()
+            } else {
+                ai_studio_dock_state()
+            };
         }
-        self.terrain_dirty = true;
+        self.needs_initial_2d_fit = doc.mode == SceneMode::D2;
+        if doc.mode == SceneMode::D3 {
+            self.terrain = EditableTerrain::default_valley(48, 48.0);
+            if let Some(td) = &doc.terrain_data {
+                let gs = td.grid_size as usize;
+                if gs >= 4 && td.heights.len() == gs * gs {
+                    self.terrain.grid_size = gs;
+                    self.terrain.world_size = td.world_size;
+                    self.terrain.heights = td.heights.clone();
+                    self.terrain.splat_weights = if td.splat_weights.len() == gs * gs {
+                        td.splat_weights.clone()
+                    } else {
+                        vec![[0.0; 4]; gs * gs]
+                    };
+                }
+            }
+            self.terrain_dirty = true;
+        }
         self.physics.reset(doc.mode);
         self.stdlib.reset();
+        self.refresh_project_assets();
         self.log(format!("[Scene] Loaded {} ({:?}, {} entities)", label, doc.mode, self.world.entity_count()));
     }
 
@@ -999,9 +1118,17 @@ impl LuroEditorApp {
                             self.camera.position = self.camera.position.lerp(desired_pos, smooth);
                         }
                         SceneMode::D2 => {
-                            let smooth = 1.0 - (-dt * 9.0).exp();
-                            self.camera.target.x += (t.position.x + shake_vec.x - self.camera.target.x) * smooth;
-                            self.camera.target.y += (t.position.y + shake_vec.y - self.camera.target.y) * smooth;
+                            if luro_stdlib::is_fixed_camera_2d(&self.world) {
+                                let target_w = 8.0 * (16.0 / 9.0);
+                                self.camera.ortho_size =
+                                    (target_w / self.camera.aspect_ratio.max(0.25)).max(8.0);
+                                self.camera.target.x = shake_vec.x;
+                                self.camera.target.y = shake_vec.y;
+                            } else {
+                                let smooth = 1.0 - (-dt * 9.0).exp();
+                                self.camera.target.x += (t.position.x + shake_vec.x - self.camera.target.x) * smooth;
+                                self.camera.target.y += (t.position.y + shake_vec.y - self.camera.target.y) * smooth;
+                            }
                         }
                     }
                     break;
@@ -1702,11 +1829,12 @@ impl LuroEditorApp {
             self.toast("No se pudo extraer la entidad seleccionada");
             return;
         };
-        let path = PathBuf::from(format!("assets/prefabs/{safe_name}.lprefab"));
+        let path = project_root_for_scene(&self.scene_path)
+            .join(format!("assets/prefabs/{safe_name}.lprefab"));
         match prefab.save_to_file(&path) {
             Ok(()) => {
                 self.prefab_name_input.clear();
-                self.saved_prefabs = scan_prefabs_dir();
+                self.saved_prefabs = scan_prefabs_dir_for(&self.scene_path);
                 self.log(format!("[Prefab] Guardado '{}' ({} hijos) en {}", safe_name, prefab.children.len(), path.display()));
                 self.toast(format!("Prefab guardado: {safe_name}.lprefab"));
             }
@@ -1743,10 +1871,11 @@ impl LuroEditorApp {
         let safe_name = if safe_name.is_empty() { "Material".into() } else { format!("{safe_name}_Mat") };
 
         let mat = MaterialDocument::from_mesh_component(&safe_name, &mesh);
-        let path = PathBuf::from(format!("assets/materials/{safe_name}.lmat"));
+        let path = project_root_for_scene(&self.scene_path)
+            .join(format!("assets/materials/{safe_name}.lmat"));
         match mat.save_to_file(&path) {
             Ok(()) => {
-                self.saved_materials = scan_materials_dir();
+                self.saved_materials = scan_materials_dir_for(&self.scene_path);
                 self.log(format!("[Material] Guardado '{safe_name}' en {}", path.display()));
                 self.toast(format!("Material PBR guardado: {safe_name}.lmat"));
             }

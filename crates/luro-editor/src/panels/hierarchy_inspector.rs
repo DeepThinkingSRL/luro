@@ -153,6 +153,29 @@ impl LuroEditorApp {
                     ui.close_menu();
                 }
                 ui.separator();
+                if self.world.mode == SceneMode::D2 {
+                    if ui.button("Sprite 2D").clicked() {
+                        self.spawn_sprite_2d("Sprite2D", "");
+                        ui.close_menu();
+                    }
+                    if ui.button("Efecto de Partículas 2D").clicked() {
+                        let before = self.world.to_scene_document();
+                        let mut bp = EntityBlueprint::new(format!("Particles_{}", self.world.entity_count() + 1));
+                        bp.transform = Transform3D::from_xyz(self.camera.target.x, self.camera.target.y, 0.7);
+                        bp.particle_emitter = Some(ParticleEmitterComponent::sparks());
+                        let id = bp.uuid;
+                        self.world.spawn_blueprint(&bp);
+                        self.world.propagate_transforms();
+                        let after = self.world.to_scene_document();
+                        self.session.select_single(Some(id));
+                        self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+                            label: "Create 2D Particles".into(),
+                            before,
+                            after,
+                        });
+                        ui.close_menu();
+                    }
+                } else {
                 for &(lbl, name, uri, y, dyn_rb, tag) in &[
                     ("Cubo 3D", "Cube", "builtin://cube", 0.5, false, None),
                     ("Esfera 3D", "Sphere", "builtin://sphere", 0.5, false, None),
@@ -337,6 +360,7 @@ impl LuroEditorApp {
                         after,
                     });
                     self.toast(format!("Creado '{}' (Ctrl+Z disponible)", bp.name));
+                }
                 }
             });
             ui.label(
@@ -550,42 +574,57 @@ impl LuroEditorApp {
 
         ui.add_space(6.0);
 
-        // 2. Compact 1-Row Categorized Quick Actions (never crushes the chat history!)
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Acciones:").size(11.0).color(egui::Color32::from_rgb(148, 163, 184)));
-            for (idx, cat_name) in ["Biomas", "Mundo", "Ambiente"].iter().enumerate() {
-                if ui.selectable_label(self.ai_quick_category == idx, egui::RichText::new(*cat_name).size(11.0)).clicked() {
-                    self.ai_quick_category = idx;
+        // 2. Compact 1-Row Categorized Quick Actions (2D-aware vs 3D-aware!)
+        if self.world.mode == SceneMode::D2 {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Acciones 2D:").size(11.0).color(egui::Color32::from_rgb(52, 211, 153)));
+                if ui.small_button("+ Sprite 2D").clicked() {
+                    self.spawn_sprite_2d("Sprite2D", "");
                 }
-            }
-        });
-        ui.add_space(2.0);
-        let quick_items: &[(&str, &str)] = match self.ai_quick_category {
-            0 => &[
-                ("Volcánico", "Viste el mundo con un bioma volcánico"),
-                ("Desierto", "Viste el mundo con un bioma desierto"),
-                ("Bosque", "Viste el mundo con un bioma bosque"),
-            ],
-            1 => &[
-                ("+ Aldea", "Agrega una aldea de 3 casas y una torre"),
-                ("+ Montañas", "Crea 3 montañas en el terreno"),
-                ("+ Enemigos", "Agrega 3 enemigos patrullando"),
-            ],
-            _ => &[
-                ("+ Lago", "Agrega un lago de agua"),
-                ("Noche Neon", "Cambia el ambiente a noche neon y agrega una luz cyan"),
-                ("Atardecer", "Cambia el ambiente a atardecer"),
-            ],
-        };
-        ui.columns(3, |cols| {
-            for (i, (label, prompt)) in quick_items.iter().enumerate() {
-                let btn = egui::Button::new(egui::RichText::new(*label).size(11.5))
-                    .min_size(egui::vec2(cols[i].available_width(), 24.0));
-                if cols[i].add(btn).clicked() {
-                    self.send_ai_chat((*prompt).to_string());
+                if ui.small_button("Encuadrar 2D").clicked() {
+                    self.fit_fixed_2d_camera();
                 }
-            }
-        });
+                if ui.small_button("Abrir UI Canvas").clicked() {
+                    self.focus_or_open_tab(EditorTab::UiDesigner);
+                }
+            });
+        } else {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("Acciones:").size(11.0).color(egui::Color32::from_rgb(148, 163, 184)));
+                for (idx, cat_name) in ["Biomas", "Mundo", "Ambiente"].iter().enumerate() {
+                    if ui.selectable_label(self.ai_quick_category == idx, egui::RichText::new(*cat_name).size(11.0)).clicked() {
+                        self.ai_quick_category = idx;
+                    }
+                }
+            });
+            ui.add_space(2.0);
+            let quick_items: &[(&str, &str)] = match self.ai_quick_category {
+                0 => &[
+                    ("Volcánico", "Viste el mundo con un bioma volcánico"),
+                    ("Desierto", "Viste el mundo con un bioma desierto"),
+                    ("Bosque", "Viste el mundo con un bioma bosque"),
+                ],
+                1 => &[
+                    ("+ Aldea", "Agrega una aldea de 3 casas y una torre"),
+                    ("+ Montañas", "Crea 3 montañas en el terreno"),
+                    ("+ Enemigos", "Agrega 3 enemigos patrullando"),
+                ],
+                _ => &[
+                    ("+ Lago", "Agrega un lago de agua"),
+                    ("Noche Neon", "Cambia el ambiente a noche neon y agrega una luz cyan"),
+                    ("Atardecer", "Cambia el ambiente a atardecer"),
+                ],
+            };
+            ui.columns(3, |cols| {
+                for (i, (label, prompt)) in quick_items.iter().enumerate() {
+                    let btn = egui::Button::new(egui::RichText::new(*label).size(11.5))
+                        .min_size(egui::vec2(cols[i].available_width(), 24.0));
+                    if cols[i].add(btn).clicked() {
+                        self.send_ai_chat((*prompt).to_string());
+                    }
+                }
+            });
+        }
 
         ui.add_space(6.0);
 

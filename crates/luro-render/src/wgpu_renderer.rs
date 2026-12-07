@@ -2830,11 +2830,13 @@ impl WgpuSceneRenderer {
                 occlusion_query_set: None,
             });
 
-            // 1A. Sky Backdrop (Procedural 3D Volumetric Clouds or Equirectangular HDRI)
-            rpass.set_pipeline(if use_msaa { &self.sky_pipeline_msaa } else { &self.sky_pipeline });
-            rpass.set_bind_group(0, &self.frame_bind_group, &[]);
-            rpass.draw(0..3, 0..1);
-            draw_calls += 1;
+            // 1A. Sky Backdrop (Procedural 3D Volumetric Clouds or Equirectangular HDRI — 3D scenes only!)
+            if world.mode == SceneMode::D3 {
+                rpass.set_pipeline(if use_msaa { &self.sky_pipeline_msaa } else { &self.sky_pipeline });
+                rpass.set_bind_group(0, &self.frame_bind_group, &[]);
+                rpass.draw(0..3, 0..1);
+                draw_calls += 1;
+            }
 
             // 1B. Instanced Lit PBR Meshes + Live Custom ShaderGraph Pipelines + Water + Sprites
             if let Some((_, main_inst_buf)) = &self.main_instance_buffer {

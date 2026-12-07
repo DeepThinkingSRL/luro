@@ -11,6 +11,14 @@ impl LuroEditorApp {
         let px_w = (avail.x * ppp).round().max(64.0) as u32;
         let px_h = (avail.y * ppp).round().max(64.0) as u32;
         self.camera.aspect_ratio = (px_w as f32) / (px_h.max(1) as f32);
+        if self.needs_initial_2d_fit && self.world.mode == SceneMode::D2 {
+            self.fit_fixed_2d_camera();
+            self.needs_initial_2d_fit = false;
+        }
+        if self.session.play_state == EditorPlayState::Playing && luro_stdlib::is_fixed_camera_2d(&self.world) {
+            let target_w = 8.0 * (16.0 / 9.0);
+            self.camera.ortho_size = (target_w / self.camera.aspect_ratio.max(0.25)).max(8.0);
+        }
 
         let Some(rs) = render_state else { return };
 
@@ -652,69 +660,6 @@ impl LuroEditorApp {
                 );
                 hud_frame.show(&mut tl_ui, |ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    egui::ComboBox::from_id_salt("vp_cam_preset")
-                        .width(68.0)
-                        .selected_text(match self.active_camera_preset {
-                            CameraViewPreset::Perspective => "Persp",
-                            CameraViewPreset::Top => "Top",
-                            CameraViewPreset::Front => "Front",
-                            CameraViewPreset::Side => "Side",
-                            CameraViewPreset::Isometric => "Iso",
-                        })
-                        .show_ui(ui, |ui| {
-                            for preset in [
-                                CameraViewPreset::Perspective,
-                                CameraViewPreset::Top,
-                                CameraViewPreset::Front,
-                                CameraViewPreset::Side,
-                                CameraViewPreset::Isometric,
-                            ] {
-                                if ui.selectable_label(self.active_camera_preset == preset, preset.label()).clicked() {
-                                    self.active_camera_preset = preset;
-                                    self.camera.apply_view_preset(preset);
-                                }
-                            }
-                            ui.separator();
-                            if ui.button("Enfocar Selección (F)").clicked() {
-                                self.focus_selected_entity();
-                                ui.close_menu();
-                            }
-                        });
-
-                    egui::ComboBox::from_id_salt("vp_debug_view")
-                        .width(76.0)
-                        .selected_text(match self.debug_mode {
-                            RenderDebugMode::LitPbr => "Lit",
-                            RenderDebugMode::Unlit => "Unlit",
-                            RenderDebugMode::Normals => "Normals",
-                            RenderDebugMode::Shadows => "Shadows",
-                            RenderDebugMode::ShadowCascades => "CSM 3x",
-                            RenderDebugMode::Wireframe => "Wireframe",
-                        })
-                        .show_ui(ui, |ui| {
-                            ui.selectable_value(&mut self.debug_mode, RenderDebugMode::LitPbr, "Lit PBR");
-                            ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Unlit, "Unlit");
-                            ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Wireframe, "Wireframe");
-                            ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Normals, "Normals");
-                            ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Shadows, "Shadows");
-                            ui.selectable_value(&mut self.debug_mode, RenderDebugMode::ShadowCascades, "CSM Cascades");
-                        });
-
-                    let mut tod = self.time_of_day;
-                    if ui
-                        .add(
-                            egui::DragValue::new(&mut tod)
-                                .range(5.0..=23.0)
-                                .speed(0.1)
-                                .prefix("Sol ")
-                                .suffix("h"),
-                        )
-                        .on_hover_text("Hora del día en vivo (arrastra para mover el Sol 3D, nubes y sombras)")
-                        .changed()
-                    {
-                        self.apply_time_of_day(tod);
-                    }
-
                     let toggle_chip = |ui: &mut egui::Ui, active: bool, lbl: &str, tip: &str| -> bool {
                         let btn = egui::Button::new(egui::RichText::new(lbl).size(10.5).color(if active {
                             egui::Color32::from_rgb(224, 242, 254)
@@ -729,20 +674,100 @@ impl LuroEditorApp {
                         .min_size(egui::vec2(28.0, 20.0));
                         ui.add(btn).on_hover_text(tip).clicked()
                     };
-                    if toggle_chip(ui, self.enable_shadows, "CSM", "Sombras CSM 2048px") {
-                        self.enable_shadows = !self.enable_shadows;
-                    }
-                    if toggle_chip(ui, self.enable_bloom, "Bloom", "HDR Bloom") {
-                        self.enable_bloom = !self.enable_bloom;
-                    }
-                    if toggle_chip(ui, self.show_grid, "Grid", "Grid 3D estilo Unreal") {
-                        self.show_grid = !self.show_grid;
-                    }
-                    if toggle_chip(ui, self.show_colliders, "Col", "Wireframe de Colisionadores") {
-                        self.show_colliders = !self.show_colliders;
-                    }
-                    if toggle_chip(ui, self.mobile_touch_preview, "Touch", "Previsualizar Controles Táctiles") {
-                        self.mobile_touch_preview = !self.mobile_touch_preview;
+
+                    if self.world.mode == SceneMode::D2 {
+                        ui.strong(egui::RichText::new("VISTA 2D").size(10.5).color(egui::Color32::from_rgb(52, 211, 153)));
+                        if ui.small_button("Encuadrar").on_hover_text("Centra y ajusta la cámara 2D al lienzo 16:9").clicked() {
+                            self.fit_fixed_2d_camera();
+                        }
+                        if toggle_chip(ui, self.show_grid, "Grid", "Cuadrícula 2D") {
+                            self.show_grid = !self.show_grid;
+                        }
+                        if toggle_chip(ui, self.show_colliders, "Col", "Colisionadores 2D") {
+                            self.show_colliders = !self.show_colliders;
+                        }
+                        if toggle_chip(ui, self.mobile_touch_preview, "Touch", "Previsualizar Controles Táctiles") {
+                            self.mobile_touch_preview = !self.mobile_touch_preview;
+                        }
+                    } else {
+                        egui::ComboBox::from_id_salt("vp_cam_preset")
+                            .width(68.0)
+                            .selected_text(match self.active_camera_preset {
+                                CameraViewPreset::Perspective => "Persp",
+                                CameraViewPreset::Top => "Top",
+                                CameraViewPreset::Front => "Front",
+                                CameraViewPreset::Side => "Side",
+                                CameraViewPreset::Isometric => "Iso",
+                            })
+                            .show_ui(ui, |ui| {
+                                for preset in [
+                                    CameraViewPreset::Perspective,
+                                    CameraViewPreset::Top,
+                                    CameraViewPreset::Front,
+                                    CameraViewPreset::Side,
+                                    CameraViewPreset::Isometric,
+                                ] {
+                                    if ui.selectable_label(self.active_camera_preset == preset, preset.label()).clicked() {
+                                        self.active_camera_preset = preset;
+                                        self.camera.apply_view_preset(preset);
+                                    }
+                                }
+                                ui.separator();
+                                if ui.button("Enfocar Selección (F)").clicked() {
+                                    self.focus_selected_entity();
+                                    ui.close_menu();
+                                }
+                            });
+
+                        egui::ComboBox::from_id_salt("vp_debug_view")
+                            .width(76.0)
+                            .selected_text(match self.debug_mode {
+                                RenderDebugMode::LitPbr => "Lit",
+                                RenderDebugMode::Unlit => "Unlit",
+                                RenderDebugMode::Normals => "Normals",
+                                RenderDebugMode::Shadows => "Shadows",
+                                RenderDebugMode::ShadowCascades => "CSM 3x",
+                                RenderDebugMode::Wireframe => "Wireframe",
+                            })
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut self.debug_mode, RenderDebugMode::LitPbr, "Lit PBR");
+                                ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Unlit, "Unlit");
+                                ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Wireframe, "Wireframe");
+                                ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Normals, "Normals");
+                                ui.selectable_value(&mut self.debug_mode, RenderDebugMode::Shadows, "Shadows");
+                                ui.selectable_value(&mut self.debug_mode, RenderDebugMode::ShadowCascades, "CSM Cascades");
+                            });
+
+                        let mut tod = self.time_of_day;
+                        if ui
+                            .add(
+                                egui::DragValue::new(&mut tod)
+                                    .range(5.0..=23.0)
+                                    .speed(0.1)
+                                    .prefix("Sol ")
+                                    .suffix("h"),
+                            )
+                            .on_hover_text("Hora del día en vivo (arrastra para mover el Sol 3D, nubes y sombras)")
+                            .changed()
+                        {
+                            self.apply_time_of_day(tod);
+                        }
+
+                        if toggle_chip(ui, self.enable_shadows, "CSM", "Sombras CSM 2048px") {
+                            self.enable_shadows = !self.enable_shadows;
+                        }
+                        if toggle_chip(ui, self.enable_bloom, "Bloom", "HDR Bloom") {
+                            self.enable_bloom = !self.enable_bloom;
+                        }
+                        if toggle_chip(ui, self.show_grid, "Grid", "Grid 3D estilo Unreal") {
+                            self.show_grid = !self.show_grid;
+                        }
+                        if toggle_chip(ui, self.show_colliders, "Col", "Wireframe de Colisionadores") {
+                            self.show_colliders = !self.show_colliders;
+                        }
+                        if toggle_chip(ui, self.mobile_touch_preview, "Touch", "Previsualizar Controles Táctiles") {
+                            self.mobile_touch_preview = !self.mobile_touch_preview;
+                        }
                     }
                     ui.menu_button(egui::RichText::new("Audio").size(10.5), |ui| {
                         ui.label(egui::RichText::new("AUDIO MIXER & MÚSICA (0 TOKENS)").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
@@ -899,6 +924,7 @@ impl LuroEditorApp {
                             }
                         }
                     });
+                    if self.world.mode == SceneMode::D3 {
                     ui.menu_button(egui::RichText::new("Clima").size(10.5), |ui| {
                         ui.label(egui::RichText::new("CLIMA GPU EN VIVO").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
                         for &w in WeatherKind::all() {
@@ -985,6 +1011,7 @@ impl LuroEditorApp {
                         }
                         ui.add(egui::Slider::new(&mut self.post_process.fog_scale, 0.0..=2.5).text("Niebla"));
                     });
+                    }
                 });
 
                 // Top-Right Floating Transform Bar: W / E / R / Sculpt / Foliage / Sims Snap
@@ -1153,11 +1180,19 @@ impl LuroEditorApp {
                         let sel_count = self.session.all_selected().len();
                         if sel_count > 1 {
                             format!("{sel_count} entidades seleccionadas | Arrastra juntas | Ctrl+D Duplicar | Del Borrar")
+                        } else if self.world.mode == SceneMode::D2 {
+                            "Modo 2D | Arrastra sprites | Rueda: Zoom | RMB: Mover cámara | W/E/R: Transform".into()
                         } else {
                             "Arrastra objeto (Sims) | Vacio: Marquee | RMB+WASD: Volar | F: Enfocar | Ctrl+K: Comandos".into()
                         }
                     }
-                    EditorPlayState::Playing => "JUGANDO | WASD Mover | Shift Correr | Espacio Saltar | F Atacar".into(),
+                    EditorPlayState::Playing => {
+                        if luro_stdlib::is_fixed_camera_2d(&self.world) {
+                            "JUGANDO 2D | W/S o ↑/↓ Apuntar Cañón | Espacio / F / Clic: Disparar | E: Reiniciar".into()
+                        } else {
+                            "JUGANDO | WASD Mover | Shift Correr | Espacio Saltar | F Atacar".into()
+                        }
+                    }
                     EditorPlayState::Paused => "PAUSADO".into(),
                 }
             };

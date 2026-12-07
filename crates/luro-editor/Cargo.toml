@@ -12,6 +12,7 @@ egui.workspace = true
 egui_dock.workspace = true
 egui-wgpu.workspace = true
 glam.workspace = true
+image.workspace = true
 luro-ai.workspace = true
 luro-audio.workspace = true
 luro-core.workspace = true
