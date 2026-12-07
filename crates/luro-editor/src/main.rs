@@ -335,6 +335,7 @@ struct LuroEditorApp {
     hdri_preset: HdriPreset,
     pending_hdri_preset: Option<HdriPreset>,
     pending_hdri_file: Option<PathBuf>,
+    pending_custom_shaders: Vec<(String, String)>,
     debug_mode: RenderDebugMode,
     mobile_touch_preview: bool,
     fly_speed: f32,
@@ -686,6 +687,7 @@ impl LuroEditorApp {
             hdri_preset: HdriPreset::ProceduralSky,
             pending_hdri_preset: None,
             pending_hdri_file: None,
+            pending_custom_shaders: Vec::new(),
             debug_mode: RenderDebugMode::LitPbr,
             mobile_touch_preview: false,
             fly_speed: 14.0,
@@ -2380,6 +2382,19 @@ impl LuroEditorApp {
         for (key, albedo, normal) in self.pending_pbr_uploads.drain(..) {
             let _ = self.renderer.load_pbr_pair(&rs.device, &rs.queue, key, albedo, normal);
         }
+        let queued_shaders: Vec<(String, String)> = self.pending_custom_shaders.drain(..).collect();
+        for (uri, live_wgsl) in queued_shaders {
+            match self.renderer.register_custom_shader(&rs.device, &uri, &live_wgsl) {
+                Ok(()) => {
+                    self.shader_validation_status = format!("GPU Live activo: {uri}");
+                    self.toast(format!("⚡ Shader GPU compilado en vivo: {uri}"));
+                }
+                Err(e) => {
+                    self.shader_validation_status = format!("Error Shader GPU ({uri}): {e}");
+                    self.toast(format!("❌ Error Shader GPU ({uri}): {e}"));
+                }
+            }
+        }
         if let Some(preset) = self.pending_hdri_preset.take() {
             self.renderer.set_hdri_preset(&rs.device, &rs.queue, preset);
             self.hdri_preset = preset;
@@ -3211,6 +3226,7 @@ impl LuroEditorApp {
                         ui.add(egui::Slider::new(&mut self.post_process.saturation, 0.0..=1.8).text("Saturación"));
                         ui.add(egui::Slider::new(&mut self.post_process.contrast, 0.7..=1.5).text("Contraste"));
                         ui.add(egui::Slider::new(&mut self.post_process.vignette, 0.0..=0.9).text("Viñeta"));
+                        ui.add(egui::Slider::new(&mut self.post_process.chromatic_aberration, 0.0..=0.015).text("Aberración Crom."));
                         ui.add(egui::Slider::new(&mut self.post_process.fog_scale, 0.0..=2.5).text("Niebla"));
                     });
                 });
@@ -4167,6 +4183,10 @@ impl LuroEditorApp {
                     special_prefab = Some(7);
                     ui.close_menu();
                 }
+                if ui.button("Foco Direccional (Spot Light)").clicked() {
+                    special_prefab = Some(8);
+                    ui.close_menu();
+                }
                 if let Some(kind) = special_prefab {
                     let before = self.world.to_scene_document();
                     let p = self.camera.target;
@@ -4251,7 +4271,7 @@ impl LuroEditorApp {
                             });
                             e
                         }
-                        _ => {
+                        7 => {
                             let mut e = EntityBlueprint::new(format!("MovingPlatform_{}", self.world.entity_count() + 1));
                             e.transform = Transform3D::from_xyz(p.x, gy + 1.1, p.z);
                             e.transform.scale = Vec3::new(3.0, 0.35, 3.0);
@@ -4265,6 +4285,23 @@ impl LuroEditorApp {
                                     ("distance".into(), "3.5".into()),
                                     ("speed".into(), "1.6".into()),
                                 ]),
+                            });
+                            e
+                        }
+                        _ => {
+                            let mut e = EntityBlueprint::new(format!("SpotLight_{}", self.world.entity_count() + 1));
+                            e.transform = Transform3D::from_xyz(p.x, gy + 5.5, p.z + 2.5);
+                            e.transform.rotation = glam::Quat::from_euler(glam::EulerRot::YXZ, 0.0, -1.05, 0.0);
+                            e.transform.scale = Vec3::splat(0.32);
+                            let mut bulb = MeshComponent::primitive("builtin://sphere", [1.0, 0.94, 0.72, 1.0]);
+                            bulb.material_uri = Some("emissive://glow".into());
+                            bulb.cast_shadows = false;
+                            e.mesh = Some(bulb);
+                            e.light = Some(LightComponent {
+                                kind: LightKind::Spot,
+                                color: [1.0, 0.92, 0.70],
+                                intensity: 4.5,
+                                shadows: false,
                             });
                             e
                         }
@@ -4853,11 +4890,21 @@ impl LuroEditorApp {
                             ui.add(egui::TextEdit::singleline(&mut mesh.mesh_uri).desired_width(f32::INFINITY));
                         });
                         let current_mat = mesh.material_uri.clone().unwrap_or_else(|| "(Auto)".into());
-                        egui::ComboBox::from_label("Textura PBR").selected_text(current_mat).show_ui(ui, |ui| {
-                            if ui.selectable_label(mesh.material_uri.is_none(), "(Auto)").clicked() {
+                        egui::ComboBox::from_label("Textura / Shader GPU").selected_text(current_mat).show_ui(ui, |ui| {
+                            if ui.selectable_label(mesh.material_uri.is_none(), "(Auto PBR)").clicked() {
                                 mesh.material_uri = None;
                             }
-                            for m in ["tex://grass", "tex://stone", "tex://wood", "tex://metal", "tex://crystal"] {
+                            for m in [
+                                "tex://grass",
+                                "tex://stone",
+                                "tex://wood",
+                                "tex://metal",
+                                "tex://crystal",
+                                "emissive://glow",
+                                "shader://VolcanicLava",
+                                "shader://SciFiHologram",
+                                "shader://MagicCrystal",
+                            ] {
                                 if ui.selectable_label(mesh.material_uri.as_deref() == Some(m), m).clicked() {
                                     mesh.material_uri = Some(m.to_string());
                                 }
@@ -5598,24 +5645,45 @@ impl LuroEditorApp {
                 self.shader_validation_status = validate_wgsl_with_naga(&self.shader_wgsl_preview).unwrap_or_else(|e| e);
                 self.toast(format!("Grafo '{}' generado y validado con naga", self.shader_graph.name));
             }
-            if ui.small_button("Aplicar a Entidad").clicked() {
+            if ui.small_button("⚡ Aplicar Shader en Vivo").clicked() {
                 let (col, met, rough) = self.shader_graph.extract_material_preview();
-                let mut applied = false;
-                if let Some(sel) = self.session.selected_entity {
-                    if let Some(e) = self.world.entity_by_uuid(sel) {
-                        if let Ok(mut m) = self.world.ecs.get::<&mut MeshComponent>(e) {
-                            m.base_color = col;
-                            m.metallic = met;
-                            m.roughness = rough;
-                            applied = true;
+                let uri = self.shader_graph.shader_uri();
+                let live_wgsl = self.shader_graph.compile_live_scene_wgsl();
+                match validate_wgsl_with_naga(&live_wgsl) {
+                    Ok(report) => {
+                        self.shader_validation_status = format!("GPU Live: {report}");
+                        self.pending_custom_shaders.push((uri.clone(), live_wgsl));
+                        let mut applied = false;
+                        if let Some(sel) = self.session.selected_entity {
+                            let before = self.world.to_scene_document();
+                            if let Some(e) = self.world.entity_by_uuid(sel) {
+                                if let Ok(mut m) = self.world.ecs.get::<&mut MeshComponent>(e) {
+                                    m.base_color = col;
+                                    m.metallic = met;
+                                    m.roughness = rough;
+                                    m.material_uri = Some(uri.clone());
+                                    applied = true;
+                                }
+                            }
+                            if applied {
+                                let after = self.world.to_scene_document();
+                                self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+                                    label: format!("Apply Live Shader {uri}"),
+                                    before,
+                                    after,
+                                });
+                            }
+                        }
+                        if applied {
+                            self.toast(format!("Shader GPU en vivo '{uri}' compilado y aplicado en el Viewport"));
+                        } else {
+                            self.toast(format!("Shader '{uri}' compilado en GPU (selecciona una entidad para aplicarlo)"));
                         }
                     }
-                }
-                if applied {
-                    let name = self.shader_graph.name.clone();
-                    self.toast(format!("Shader '{name}' aplicado a la entidad seleccionada"));
-                } else {
-                    self.toast("Selecciona una entidad primero para aplicar el material");
+                    Err(e) => {
+                        self.shader_validation_status = e.clone();
+                        self.toast(format!("Error WGSL: {e}"));
+                    }
                 }
             }
             if ui.small_button("Guardar en Vault").clicked() {

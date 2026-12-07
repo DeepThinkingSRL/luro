@@ -10,6 +10,8 @@
 struct PointLight {
     pos_radius: vec4<f32>,      // xyz = world position, w = radius
     color_intensity: vec4<f32>, // rgb = color, w = intensity
+    dir_inner: vec4<f32>,       // xyz = spot forward dir, w = cos(inner_cone)
+    spot_params: vec4<f32>,     // x = cos(outer_cone), y = is_spot (1.0=spot, 0.0=point), zw = pad
 };
 
 struct FrameUniforms {
@@ -627,7 +629,13 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
                 let norm_d = clamp(1.0 - dist_sq / (radius * radius), 0.0, 1.0);
                 let atten = (norm_d * norm_d) / (1.0 + dist_sq * 0.18);
                 let pl_dir = to_light / max(dist, 1e-4);
-                let pl_rad = pl.color_intensity.rgb * pl.color_intensity.w * 2.2 * atten;
+                var spot_atten = 1.0;
+                if (pl.spot_params.y > 0.5) {
+                    let light_to_frag = -pl_dir;
+                    let cos_theta = dot(light_to_frag, normalize(pl.dir_inner.xyz));
+                    spot_atten = smoothstep(pl.spot_params.x, pl.dir_inner.w, cos_theta);
+                }
+                let pl_rad = pl.color_intensity.rgb * pl.color_intensity.w * 2.2 * atten * spot_atten;
                 point_contrib += evaluate_pbr_light(surf_albedo, n, v, pl_dir, pl_rad, metallic, roughness, f0);
             }
         }
@@ -920,9 +928,17 @@ fn sample_fxaa_hdr(uv: vec2<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
+    let centered = in.uv - vec2<f32>(0.5);
     let ssao_raw = compute_ssao(in.uv, in.clip_position.xy);
     let ssao = mix(1.0, ssao_raw, clamp(post_params.tone.z, 0.0, 1.5));
-    let scene = sample_fxaa_hdr(in.uv) * ssao;
+    let ca_strength = clamp(post_params.fx.z, 0.0, 0.025);
+    var scene = sample_fxaa_hdr(in.uv) * ssao;
+    if (ca_strength > 0.00005) {
+        let ca_off = centered * ca_strength;
+        let r_ch = textureSample(post_tex_a, post_sampler, clamp(in.uv + ca_off, vec2<f32>(0.0), vec2<f32>(1.0))).r;
+        let b_ch = textureSample(post_tex_a, post_sampler, clamp(in.uv - ca_off, vec2<f32>(0.0), vec2<f32>(1.0))).b;
+        scene = vec3<f32>(r_ch * ssao, scene.g, b_ch * ssao);
+    }
     let bloom = textureSample(post_tex_b, post_sampler, in.uv).rgb;
     var hdr = scene + bloom * max(post_params.tone.y, 0.0);
 
@@ -937,7 +953,6 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
     let luma = dot(hdr, vec3<f32>(0.2126, 0.7152, 0.0722));
     hdr = clamp(mix(vec3<f32>(luma), hdr, clamp(post_params.tone.w, 0.0, 2.0)), vec3<f32>(0.0), vec3<f32>(1.0));
 
-    let centered = in.uv - vec2<f32>(0.5);
     let vig = 1.0 - dot(centered, centered) * clamp(post_params.fx.x, 0.0, 1.2);
     return vec4<f32>(hdr * vig, 1.0);
 }

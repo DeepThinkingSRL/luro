@@ -2,7 +2,7 @@
 ## De Motor Completo Single-Player a Plataforma Comercial Multiplayer, Cinemática & Web/Steam/Mobile
 
 > **Auditoría realizada:** 2026-12-07  
-> **Estado base verificado:** `12 crates Rust` · `69/69 tests en verde` · `0 warnings` · CI/CD multiplataforma + Release Pipeline · Campaña demo jugable de 2 niveles (`examples/luro_chronicles`) · **Sprint v2.1 completado ✅**.
+> **Estado base verificado:** `12 crates Rust` · `70/70 tests en verde` · `0 warnings` · CI/CD multiplataforma + Release Pipeline · Campaña demo jugable de 2 niveles (`examples/luro_chronicles`) · **Sprints v2.1 y v2.3 completados ✅**.
 
 ---
 
@@ -40,10 +40,10 @@
 - [ ] Añadir benchmarks y pruebas de regresión garantizando **0 warnings** y **100% de tests en verde**.
 - **Hito verificable:** Ningún archivo del workspace supera las ~1,500 líneas; compilaciones incrementales 2–3× más rápidas.
 
-### Sprint v2.3 — Shaders Custom en Vivo (`ShaderGraph` → GPU) + Spot Lights & Emissive/PostFX AAA
-- [ ] Enlazar el WGSL generado por `ShaderGraph` (validado con `naga`) como pipeline de material GPU real en `wgpu_renderer.rs` y aplicarlo a cualquier entidad 3D con 1 clic (*Lava animada*, *Holograma*, *Cristal Esmeralda* brillando en tiempo real en el Viewport).
-- [ ] Añadir **Spot Lights** reales (cono interior/exterior + atenuación) en `LightKind::Spot` + SSBO GPU.
-- [ ] Añadir **Emissive Glow Mask** + controles de **Vignette & Aberración Cromática** en `PostProcessSettings`.
+### Sprint v2.3 — Shaders Custom en Vivo (`ShaderGraph` → GPU) + Spot Lights & Emissive/PostFX AAA ✅ COMPLETADO
+- [x] Enlazar el WGSL generado por `ShaderGraph::compile_live_scene_wgsl()` (validado con `naga`) como pipeline GPU real (`1x` + `4x MSAA` + HDR Bloom + GPU Instancing) en `wgpu_renderer.rs` (`register_custom_shader` / `register_shader_graph`), pre-registrando `shader://VolcanicLava`, `shader://SciFiHologram` y `shader://MagicCrystal` y aplicándolo con 1 clic (**⚡ Aplicar Shader en Vivo**) o desde el Inspector.
+- [x] Añadir **Spot Lights** reales (`LightKind::Spot`) con cono interior/exterior (`18°`/`34°`) y atenuación direccional suave en `PointLightGpu` + SSBO GPU (`shaders.wgsl`) + prefab 1-clic **`Foco Direccional (Spot Light)`** en `+ Crear`.
+- [x] Añadir materiales **`emissive://glow`** (HDR Bloom Emissive) + control en vivo de **Aberración Cromática** + **Viñeta** en `PostProcessSettings` y `fs_composite`, validado con test GPU offscreen.
 - **Hito verificable:** Crear un shader de lava/holograma por nodos en `Shader Graph`, pulsar *"Aplicar a Entidad"* y verlo animándose en el Viewport 3D a 120 FPS.
 
 ### Sprint v2.4 — Multiplayer Co-Op Nativo (`crates/luro-net`, 13º Crate)

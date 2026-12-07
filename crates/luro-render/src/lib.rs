@@ -596,4 +596,94 @@ mod tests {
         );
         assert!(msaa_stats.draw_calls > 0);
     }
+
+    #[test]
+    fn live_custom_shader_spot_light_and_chromatic_aberration_render_on_gpu() {
+        let instance = wgpu::Instance::default();
+        let Some(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        })) else {
+            return;
+        };
+        let Ok((device, queue)) =
+            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
+        else {
+            return;
+        };
+
+        let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let mut renderer = WgpuSceneRenderer::new(&device, &queue, fmt);
+        assert!(renderer.has_custom_shader("shader://VolcanicLava"));
+        assert!(renderer.has_custom_shader("shader://SciFiHologram"));
+        assert!(renderer.has_custom_shader("shader://MagicCrystal"));
+
+        // Register a freshly customized ShaderGraph on GPU
+        let mut custom_graph = ShaderGraph::preset_hologram();
+        custom_graph.name = "CustomPlasmaTest".into();
+        let uri = renderer
+            .register_shader_graph(&device, &custom_graph)
+            .expect("custom shader compiles on GPU");
+        assert_eq!(uri, "shader://CustomPlasmaTest");
+        assert!(renderer.has_custom_shader(&uri));
+
+        let mut doc = luro_core::SceneDocument::default_starter(SceneMode::D3);
+        let mut orb = luro_core::EntityBlueprint::new("PlasmaOrb");
+        let mut orb_mesh = luro_core::MeshComponent::primitive("builtin://sphere", [1.0, 1.0, 1.0, 1.0]);
+        orb_mesh.material_uri = Some(uri);
+        orb.mesh = Some(orb_mesh);
+        doc.entities.push(orb);
+
+        let mut glow_cube = luro_core::EntityBlueprint::new("EmissiveBeacon");
+        let mut glow_mesh = luro_core::MeshComponent::primitive("builtin://cube", [0.2, 0.9, 1.0, 1.0]);
+        glow_mesh.material_uri = Some("emissive://glow".into());
+        glow_cube.mesh = Some(glow_mesh);
+        doc.entities.push(glow_cube);
+
+        let mut spot = luro_core::EntityBlueprint::new("StageSpotLight");
+        spot.transform.position = Vec3::new(0.0, 6.0, 2.0);
+        spot.transform.rotation = glam::Quat::from_euler(glam::EulerRot::YXZ, 0.0, -1.1, 0.0);
+        spot.light = Some(luro_core::LightComponent {
+            kind: luro_core::LightKind::Spot,
+            color: [1.0, 0.85, 0.4],
+            intensity: 4.0,
+            shadows: false,
+        });
+        doc.entities.push(spot);
+
+        let world = LuroWorld::from_scene(&doc);
+        let cam = ViewportCamera::default();
+        let tex = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("luro_custom_shader_test_target"),
+            size: wgpu::Extent3d {
+                width: 256,
+                height: 144,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: fmt,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let stats = renderer.render_to_view(
+            &device,
+            &queue,
+            &view,
+            256,
+            144,
+            &world,
+            &cam,
+            RenderOverlayOptions {
+                msaa_4x: true,
+                post_process: PostProcessSettings::cyber_neon(),
+                ..Default::default()
+            },
+        );
+        assert!(stats.draw_calls > 0);
+        assert!(stats.rendered_entities >= 3);
+    }
 }

@@ -26,6 +26,8 @@ const HDR_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 struct PointLightGpu {
     pos_radius: [f32; 4],
     color_intensity: [f32; 4],
+    dir_inner: [f32; 4],
+    spot_params: [f32; 4],
 }
 
 #[repr(C)]
@@ -167,6 +169,7 @@ pub struct PostProcessSettings {
     pub saturation: f32,
     pub contrast: f32,
     pub vignette: f32,
+    pub chromatic_aberration: f32,
     pub fog_scale: f32,
 }
 
@@ -185,6 +188,7 @@ impl PostProcessSettings {
             saturation: 1.07,
             contrast: 1.02,
             vignette: 0.24,
+            chromatic_aberration: 0.0,
             fog_scale: 1.0,
         }
     }
@@ -197,6 +201,7 @@ impl PostProcessSettings {
             saturation: 1.28,
             contrast: 1.06,
             vignette: 0.16,
+            chromatic_aberration: 0.0,
             fog_scale: 0.75,
         }
     }
@@ -209,6 +214,7 @@ impl PostProcessSettings {
             saturation: 0.35,
             contrast: 1.24,
             vignette: 0.58,
+            chromatic_aberration: 0.0025,
             fog_scale: 1.45,
         }
     }
@@ -221,6 +227,7 @@ impl PostProcessSettings {
             saturation: 1.36,
             contrast: 1.15,
             vignette: 0.38,
+            chromatic_aberration: 0.0045,
             fog_scale: 1.15,
         }
     }
@@ -384,6 +391,8 @@ pub struct WgpuSceneRenderer {
     clamp_sampler: wgpu::Sampler,
     default_mat: GpuMaterialTextures,
     materials: HashMap<String, GpuMaterialTextures>,
+    custom_shader_layout: wgpu::PipelineLayout,
+    custom_shader_pipelines: HashMap<String, (wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     meshes: HashMap<String, GpuMesh>,
     skinned_meshes: HashMap<String, GpuSkinnedMesh>,
     shadow_instance_buffer: Option<(usize, wgpu::Buffer)>,
@@ -1148,6 +1157,8 @@ impl WgpuSceneRenderer {
             clamp_sampler,
             default_mat,
             materials: HashMap::new(),
+            custom_shader_layout: sky_layout,
+            custom_shader_pipelines: HashMap::new(),
             meshes: HashMap::new(),
             skinned_meshes: HashMap::new(),
             shadow_instance_buffer: None,
@@ -1208,7 +1219,92 @@ impl WgpuSceneRenderer {
         let default_terrain = crate::terrain::EditableTerrain::default_valley(64, 48.0);
         renderer.upload_mesh(device, "procedural://terrain", &default_terrain.build_mesh());
 
+        // Pre-compile built-in live ShaderGraph presets on GPU so `.lscene` files work immediately
+        for preset in [
+            crate::shader_graph::ShaderGraph::preset_lava(),
+            crate::shader_graph::ShaderGraph::preset_hologram(),
+            crate::shader_graph::ShaderGraph::preset_emerald_crystal(),
+        ] {
+            let _ = renderer.register_shader_graph(device, &preset);
+        }
+
         renderer
+    }
+
+    /// Validates a live 3D WGSL shader with `naga` and hot-compiles 1x & 4x MSAA GPU pipelines
+    /// bound to `uri` (e.g. `"shader://VolcanicLava"`).
+    pub fn register_custom_shader(
+        &mut self,
+        device: &wgpu::Device,
+        uri: &str,
+        live_wgsl: &str,
+    ) -> Result<(), String> {
+        crate::shader_graph::validate_wgsl_with_naga(live_wgsl)?;
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some(uri),
+            source: wgpu::ShaderSource::Wgsl(live_wgsl.into()),
+        });
+        let make_custom = |count: u32| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(uri),
+                layout: Some(&self.custom_shader_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_custom"),
+                    buffers: &[Vertex3D::layout(), InstanceGpuData::layout()],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some("fs_custom"),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: true,
+                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count,
+                    mask: !0,
+                    alpha_to_coverage_enabled: false,
+                },
+                multiview: None,
+                cache: None,
+            })
+        };
+        let p1 = make_custom(1);
+        let p4 = make_custom(MSAA_SAMPLE_COUNT);
+        self.custom_shader_pipelines.insert(uri.to_string(), (p1, p4));
+        Ok(())
+    }
+
+    /// Compiles a visual `ShaderGraph` directly to live GPU pipelines and returns its `shader://` URI.
+    pub fn register_shader_graph(
+        &mut self,
+        device: &wgpu::Device,
+        graph: &crate::shader_graph::ShaderGraph,
+    ) -> Result<String, String> {
+        let uri = graph.shader_uri();
+        let wgsl = graph.compile_live_scene_wgsl();
+        self.register_custom_shader(device, &uri, &wgsl)?;
+        Ok(uri)
+    }
+
+    pub fn has_custom_shader(&self, uri: &str) -> bool {
+        self.custom_shader_pipelines.contains_key(uri)
     }
 
     pub fn format(&self) -> wgpu::TextureFormat {
@@ -1939,7 +2035,7 @@ impl WgpuSceneRenderer {
         let mut pl_count = 0usize;
 
         for (_e, (light, global)) in world.ecs.query::<(&LightComponent, &GlobalTransform)>().iter() {
-            let (_s, _r, pos) = global.0.to_scale_rotation_translation();
+            let (_s, rot, pos) = global.0.to_scale_rotation_translation();
             match light.kind {
                 LightKind::Directional => {
                     if pos.length_squared() > 0.01 {
@@ -1947,11 +2043,32 @@ impl WgpuSceneRenderer {
                     }
                     light_color = [light.color[0], light.color[1], light.color[2], light.intensity];
                 }
-                LightKind::Point | LightKind::Spot => {
+                LightKind::Point => {
                     if pl_count < MAX_POINT_LIGHTS {
                         point_lights[pl_count] = PointLightGpu {
                             pos_radius: [pos.x, pos.y, pos.z, 12.0],
                             color_intensity: [light.color[0], light.color[1], light.color[2], light.intensity * 1.4],
+                            dir_inner: [0.0, -1.0, 0.0, 0.0],
+                            spot_params: [0.0, 0.0, 0.0, 0.0],
+                        };
+                        pl_count += 1;
+                    }
+                }
+                LightKind::Spot => {
+                    if pl_count < MAX_POINT_LIGHTS {
+                        let fwd = rot * Vec3::NEG_Z;
+                        let dir = if fwd.length_squared() > 1e-4 {
+                            fwd.normalize()
+                        } else {
+                            Vec3::NEG_Y
+                        };
+                        let inner_cos = 18.0_f32.to_radians().cos();
+                        let outer_cos = 34.0_f32.to_radians().cos();
+                        point_lights[pl_count] = PointLightGpu {
+                            pos_radius: [pos.x, pos.y, pos.z, 22.0],
+                            color_intensity: [light.color[0], light.color[1], light.color[2], light.intensity * 2.2],
+                            dir_inner: [dir.x, dir.y, dir.z, inner_cos],
+                            spot_params: [outer_cos, 1.0, 0.0, 0.0],
                         };
                         pl_count += 1;
                     }
@@ -2015,6 +2132,8 @@ impl WgpuSceneRenderer {
                         point_lights[pl_count] = PointLightGpu {
                             pos_radius: [world_pos.x, world_pos.y + 0.9, world_pos.z, 8.5],
                             color_intensity: [0.30, 0.88, 1.0, 2.2],
+                            dir_inner: [0.0, -1.0, 0.0, 0.0],
+                            spot_params: [0.0, 0.0, 0.0, 0.0],
                         };
                         pl_count += 1;
                     }
@@ -2023,6 +2142,8 @@ impl WgpuSceneRenderer {
                     point_lights[pl_count] = PointLightGpu {
                         pos_radius: [world_pos.x, world_pos.y + 5.2, world_pos.z, 14.0],
                         color_intensity: [1.0, 0.78, 0.32, 2.6],
+                        dir_inner: [0.0, -1.0, 0.0, 0.0],
+                        spot_params: [0.0, 0.0, 0.0, 0.0],
                     };
                     pl_count += 1;
                 } else if mesh_comp.mesh_uri == "builtin://sentinel" {
@@ -2030,13 +2151,18 @@ impl WgpuSceneRenderer {
                 }
 
                 let is_water = mesh_comp.mesh_uri == "builtin://water";
+                let is_emissive_mat = mesh_comp
+                    .material_uri
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with("emissive://"));
                 let surface_mode = if is_water {
                     3.0
                 } else if mesh_comp.mesh_uri == "builtin://pine_tree" {
                     4.0
                 } else if mesh_comp.mesh_uri == "procedural://terrain" {
                     5.0
-                } else if mesh_comp.mesh_uri == "builtin://crystal"
+                } else if is_emissive_mat
+                    || mesh_comp.mesh_uri == "builtin://crystal"
                     || (mesh_comp.metallic > 0.75 && mesh_comp.roughness < 0.25)
                 {
                     2.0
@@ -2149,7 +2275,7 @@ impl WgpuSceneRenderer {
                 ssao_eff,
                 pp.saturation,
             ],
-            fx: [pp.vignette, pp.contrast, 0.0, 0.0],
+            fx: [pp.vignette, pp.contrast, pp.chromatic_aberration, 0.0],
         };
         queue.write_buffer(&self.post_params_buffer, 0, bytemuck::bytes_of(&post_gpu));
 
@@ -2684,23 +2810,34 @@ impl WgpuSceneRenderer {
             rpass.draw(0..3, 0..1);
             draw_calls += 1;
 
-            // 1B. Instanced Lit PBR Meshes + Water + Sprites
+            // 1B. Instanced Lit PBR Meshes + Live Custom ShaderGraph Pipelines + Water + Sprites
             if let Some((_, main_inst_buf)) = &self.main_instance_buffer {
                 if !main_batches.is_empty() {
-                    rpass.set_pipeline(if use_msaa { &self.mesh_pipeline_msaa } else { &self.mesh_pipeline });
                     rpass.set_bind_group(0, &self.frame_bind_group, &[]);
                     rpass.set_vertex_buffer(1, main_inst_buf.slice(..));
+                    let mut bound_standard = false;
                     for (mesh_key, mat_key, start, end) in &main_batches {
                         let Some(mesh) = self.meshes.get(mesh_key.as_str()) else {
                             continue;
                         };
-                        let mat_bg = self
-                            .materials
-                            .get(mat_key.as_str())
-                            .map(|m| &m.bind_group)
-                            .unwrap_or(&self.default_mat.bind_group);
+                        if let Some((custom_1x, custom_msaa)) = self.custom_shader_pipelines.get(mat_key.as_str()) {
+                            rpass.set_pipeline(if use_msaa { custom_msaa } else { custom_1x });
+                            rpass.set_bind_group(0, &self.frame_bind_group, &[]);
+                            bound_standard = false;
+                        } else {
+                            if !bound_standard {
+                                rpass.set_pipeline(if use_msaa { &self.mesh_pipeline_msaa } else { &self.mesh_pipeline });
+                                rpass.set_bind_group(0, &self.frame_bind_group, &[]);
+                                bound_standard = true;
+                            }
+                            let mat_bg = self
+                                .materials
+                                .get(mat_key.as_str())
+                                .map(|m| &m.bind_group)
+                                .unwrap_or(&self.default_mat.bind_group);
+                            rpass.set_bind_group(1, mat_bg, &[]);
+                        }
 
-                        rpass.set_bind_group(1, mat_bg, &[]);
                         rpass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
                         rpass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                         rpass.draw_indexed(0..mesh.index_count, 0, *start..*end);

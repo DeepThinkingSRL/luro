@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `69/69` tests en verde (`cargo test --workspace`), Plan Maestro v1.0 completado al 100% y **Sprint v2.1 de `docs/V2_MASTERPLAN.md` completado ✅** (GPU HUD nativo `wgpu` sin `egui` en `luro-runtime`, Gamepad analógico con deadzone radial en `luro-input`/`luro-stdlib`, y Mod Loader `.lpkg` verificado por SHA-256 + sandbox `--!strict` en `workshop_mods/`). Siguiente: Sprint v2.3 (Live Custom `ShaderGraph` en GPU + Spot Lights + Emissive/PostFX AAA) o Sprint v2.2 (Refactor Modular).
+> **Estado del workspace:** Limpio, compila con 0 warnings, `70/70` tests en verde (`cargo test --workspace`), Plan Maestro v1.0 completado al 100%, **Sprint v2.1 ✅** (GPU HUD nativo `wgpu`, Gamepad analógico, `.lpkg` Mod Loader) y **Sprint v2.3 ✅** (Live Custom `ShaderGraph` → GPU `wgpu` 1x/4x MSAA, `LightKind::Spot` con cono en SSBO, `emissive://glow` HDR y Aberración Cromática + Viñeta en PostFX). Siguiente: **Sprint v2.4 (`luro-net` Multiplayer Co-Op)** o **Sprint v2.2 (Refactor Modular)**.
 
 ---
 
