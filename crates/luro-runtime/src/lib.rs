@@ -8,6 +8,7 @@
 pub mod cooker;
 pub mod mods;
 pub mod steam;
+pub mod telemetry;
 pub mod wasm;
 
 pub use cooker::{
@@ -15,11 +16,14 @@ pub use cooker::{
     StreamingLpakIndex,
 };
 pub use luro_net::{
-    coop_color_for_peer, LanBrowser, LanDiscoveredHost, NetEnemyState, NetLaunchMode,
-    NetPlayerState, NetProjectileState, NetSession, NetworkRole,
+    coop_color_for_peer, AuthoritativeMatchServer, ClientWireMessage, LanBrowser,
+    LanDiscoveredHost, LiveMatchRoom, MatchRoomConfig, MatchWsClient, NetEnemyState, NetLaunchMode,
+    NetPlayerState, NetProjectileState, NetSession, NetworkRole, PlatformApiClient,
+    ReconnectPolicy, ServerWireMessage,
 };
 pub use mods::{load_workshop_mods, ModLoadReport};
 pub use steam::{SteamPlatform, SteamProfileState};
+pub use telemetry::{ClientTelemetryTracker, TelemetryReport};
 pub use wasm::{WebFrameSummary, WebRuntimeBridge};
 
 use glam::{Quat, Vec3};
@@ -1304,5 +1308,26 @@ mod tests {
             "Expected auto-fit ortho_size >= 10.6 for 4:3 viewport, got {}",
             rt.camera.ortho_size
         );
+    }
+
+    #[test]
+    fn client_telemetry_tracker_computes_fps_and_p95_latencies() {
+        let mut tel = ClientTelemetryTracker::new(64);
+        for _ in 0..19 {
+            tel.record_frame_dt(1.0 / 60.0);
+            tel.record_server_rtt_ms(32.0);
+        }
+        tel.record_frame_dt(1.0 / 30.0);
+        tel.record_server_rtt_ms(88.0);
+        tel.record_disconnect();
+        tel.record_reconnect();
+        tel.record_error("transient timeout");
+
+        let rep = tel.snapshot("EternumBoard");
+        assert!(rep.avg_fps > 50.0 && rep.avg_fps <= 61.0);
+        assert!(rep.server_latency_p95_ms >= 32.0 && rep.server_latency_p95_ms <= 88.0);
+        assert_eq!(rep.disconnects, 1);
+        assert_eq!(rep.reconnects, 1);
+        assert_eq!(rep.recent_errors.len(), 1);
     }
 }

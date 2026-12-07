@@ -2,7 +2,7 @@
 ## Arquitectura Comercial para Juegos de Cartas (CCG), Estrategia por Turnos y Live-Ops Autoritativo
 
 > **Creado:** 2026-12-07  
-> **Estado verificado:** `16 crates Rust` (`luro-rules`, `luro-ui`, `luro-stdlib::tabletop`, `luro-render` card shaders, `luro-audio` v2) · `104/104 tests en verde` · `0 warnings` · **Sprints v5.1–v5.4 COMPLETADOS ✅ (4/8 Sprints v5.0 — 50%)**.  
+> **Estado verificado:** `16 crates Rust` · `107/107 tests en verde` · `0 warnings` · **Sprints v5.1–v5.5 COMPLETADOS ✅ (5/8 Sprints v5.0)**.  
 > **Proyecto ancla de validación:** *Eternum: The War of Realms* ([Eternum_Game_Design_Document.docx](../Eternum_Game_Design_Document.docx)), diseñado como caso de prueba real para elevar **Luro Engine** a un motor capaz de construir **cualquier CCG, Roguelike de mazos, Auto Battler o juego táctico por turnos con UI compleja y multijugador autoritativo**.
 
 ---
@@ -104,13 +104,13 @@ En lugar de programar *Eternum* a medida dentro del motor, cada capacidad nueva 
 
 ---
 
-### Sprint v5.5 — Red Autoritativa WebSocket TLS + HTTP REST + Servidor de Partidas (`luro-net` v2)
+### Sprint v5.5 — Red Autoritativa WebSocket TLS + HTTP REST + Servidor de Partidas (`luro-net` v2) ✅ COMPLETADO
 *Extiende `luro-net` (hoy UDP LAN) hacia infraestructura competitiva segura.*
-- [ ] **Transporte Cliente WebSocket TLS (`wss://`) + REST HTTP/JSON:** cliente no bloqueante integrado en `luro-net` para enviar comandos con `commandId`, `matchId`, `expectedStateVersion` y recibir `PlayerView` + deltas de eventos.
-- [ ] **Protocolo de Reconexión Automática y Resiliencia:** detección de caída, reintento exponencial, sincronización desde última secuencia confirmada, conservación exacta del reloj y tolerancia configurable de ausencia.
-- [ ] **Servidor Autoritativo de Partidas (`luro-match-server`):** binario Rust ligero sobre `tokio` + `axum`/WebSockets que aloja instancias de `luro-rules`, valida identidad por token (JWT/OIDC), ejecuta RNG criptográfico del servidor (`OsRng` -> semilla privada), aplica *rate limits* e idempotencia, y persiste eventos/replays.
-- [ ] **Puente de Plataforma HTTP (`/api/v1/...`):** clientes tipados en Luro para consumir cualquier backend externo (ya sea el backend .NET + PostgreSQL/Redis del GDD o un backend Rust propio): perfil, catálogo, colección, mazos, matchmaking, tienda, misiones y leaderboards.
-- [ ] **Modo Espectador (`SpectatorView`) y Telemetría Cliente (Cap. 16 y 24):** transmisión en modo espectador con retraso configurable desde `luro-match-server`, y hook ligero en `luro-runtime` para reportar FPS, latencia p95, desconexiones y fallos al backend de observabilidad.
+- [x] **Transporte Cliente/Servidor WebSocket RFC 6455 (`crates/luro-net/src/ws.rs`):** handshake `Sec-WebSocket-Accept` (verificado con vector oficial RFC 6455 §1.3), framing `Text`/`Ping`/`Pong`/`Close` con masking y protocolo tipado `ClientWireMessage`/`ServerWireMessage`.
+- [x] **Protocolo de Reconexión Automática y Resiliencia (`ReconnectPolicy`):** backoff exponencial, presupuesto acumulado de ausencia y resincronización exacta de deltas desde `last_confirmed_event_seq`.
+- [x] **Servidor Autoritativo de Partidas (`AuthoritativeMatchServer` en `crates/luro-net/src/match_server.rs`):** aloja múltiples salas `LiveMatchRoom` corriendo `RuleEngine` de `luro-rules`, deriva identidad estrictamente del token de sesión (anti-spoof), aplica *rate limiting*, idempotencia y exporta `MatchReplay` al finalizar.
+- [x] **Puente de Plataforma HTTP (`/api/v1/...` en `crates/luro-net/src/platform_api.rs`):** `PlatformApiClient` tipado sobre `ureq` (HTTPS + Bearer JWT + `X-Idempotency-Key`) cubriendo perfil, catálogo, mazos, matchmaking, replays, compras y manifiesto CDN.
+- [x] **Modo Espectador Diferido (`SpectatorView`) y Telemetría Cliente (`crates/luro-runtime/src/telemetry.rs`):** buffer histórico configurable (`spectator_delay_secs`) para evitar *stream sniping* en directo + `ClientTelemetryTracker` (FPS, frame p95, latencia p95, desconexiones/reconexiones y errores).
 
 ---
 

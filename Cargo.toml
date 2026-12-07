@@ -74,3 +74,4 @@ luro-vault = { path = "crates/luro-vault" }
 luro-ai = { path = "crates/luro-ai" }
 luro-runtime = { path = "crates/luro-runtime" }
 luro-mcp = { path = "crates/luro-mcp" }
+luro-rules = { path = "crates/luro-rules" }

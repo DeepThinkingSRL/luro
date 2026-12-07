@@ -8,6 +8,8 @@ repository.workspace = true
 
 [dependencies]
 glam.workspace = true
+luro-rules.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+ureq.workspace = true

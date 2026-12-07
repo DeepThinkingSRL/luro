@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `104/104` tests en verde (`cargo test --workspace`), **16 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprints v5.1–v5.4 COMPLETADOS ✅ (50%)**: `crates/luro-rules` + `crates/luro-ui` + `luro-stdlib::tabletop` (Tweening, Bézier, abanico, 7 slots, `VisualEventQueue`) + 5 shaders WGSL de cartas validados con `naga` + `luro-audio` v2 (streaming `.ogg`, cola priorizada de voces y stems adaptativos).
+> **Estado del workspace:** Limpio, compila con 0 warnings, `107/107` tests en verde (`cargo test --workspace`), **16 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprints v5.1–v5.5 COMPLETADOS ✅ (5/8)**: `luro-rules`, `luro-ui`, `luro-stdlib::tabletop`, shaders de cartas, `luro-audio` v2, y nuevo **`luro-net` v2** (WebSocket RFC 6455, `ReconnectPolicy`, `AuthoritativeMatchServer` anti-spoof con `SpectatorView` diferido, `PlatformApiClient` HTTPS `/api/v1/...` y `ClientTelemetryTracker`).
 
 ---
 

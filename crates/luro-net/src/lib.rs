@@ -6,6 +6,20 @@
 //! - 30 Hz world snapshots (player transforms, yaw, HP, score, boss HP) with smooth exponential interpolation
 //! - Remote Co-Op combat damage replication (`CoopDamageEvent`) so players fight bosses together!
 
+pub mod match_server;
+pub mod platform_api;
+pub mod ws;
+
+pub use match_server::{AuthoritativeMatchServer, LiveMatchRoom, MatchRoomConfig};
+pub use platform_api::{
+    ContentManifestDto, MatchmakingTicketDto, PlatformApiClient, PlayerProfileDto,
+    PurchaseRequestDto, PurchaseResultDto, RemotePackEntryDto,
+};
+pub use ws::{
+    accept_ws_handshake, compute_websocket_accept, decode_ws_frame, encode_ws_frame,
+    ClientWireMessage, MatchWsClient, ReconnectPolicy, ServerWireMessage, WsFrame, WsOpcode,
+};
+
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -1109,5 +1123,162 @@ mod tests {
         let projs = saw_projectiles.expect("client received replicated projectiles");
         assert_eq!(projs.len(), 1);
         assert!((projs[0].position[2] - (-4.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn rfc6455_websocket_accept_and_masked_frame_roundtrip() {
+        // Official RFC 6455 §1.3 test vector!
+        let accept = compute_websocket_accept("dGhlIHNhbXBsZSBub25jZQ==");
+        assert_eq!(accept, "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=");
+
+        let payload = br#"{"Heartbeat":{"client_time_ms":420}}"#;
+        let encoded = encode_ws_frame(WsOpcode::Text, payload, true, [0x37, 0xFA, 0x21, 0x3D]);
+        let mut cursor = std::io::Cursor::new(encoded);
+        let decoded = decode_ws_frame(&mut cursor).expect("decode ws frame");
+        assert_eq!(decoded.opcode, WsOpcode::Text);
+        assert_eq!(decoded.payload, payload);
+    }
+
+    #[test]
+    fn authoritative_match_server_enforces_auth_anti_spoof_reconnect_and_delayed_spectator() {
+        let mut cat = luro_rules::CardCatalog::new(1);
+        cat.register_sovereign(luro_rules::SovereignDefinition {
+            id: "aurelia".into(),
+            name_key: "sov.aurelia".into(),
+            faction: "Celestial".into(),
+            power_cost: 2,
+            power_target: luro_rules::TargetFilter::OwnSovereign,
+            power_op: luro_rules::RuleOp::Heal { amount: 2 },
+        });
+        cat.register_card(luro_rules::CardDefinition::creature(
+            "recruit",
+            "Celestial",
+            luro_rules::Rarity::Common,
+            1,
+            1,
+            2,
+        ));
+
+        let room = LiveMatchRoom::new(
+            MatchRoomConfig {
+                match_id: "match_live_1".into(),
+                player_tokens: ["tok_p0".into(), "tok_p1".into()],
+                spectator_delay_secs: 30,
+                reveal_hands_secret: Some("broadcast_secret".into()),
+                max_commands_per_second: 10,
+            },
+            luro_rules::RulesetConfig::default(),
+            cat,
+            777,
+            "aurelia".into(),
+            vec!["recruit".into(); 10],
+            "aurelia".into(),
+            vec!["recruit".into(); 10],
+        )
+        .expect("room");
+
+        let mut server = AuthoritativeMatchServer::new();
+        server.register_room(room);
+
+        // 1. Authenticate P0 & P1 via tokens
+        let mut s0 = None;
+        let r0 = server.handle_wire_message(
+            &mut s0,
+            ClientWireMessage::Authenticate {
+                session_token: "tok_p0".into(),
+                match_id: "match_live_1".into(),
+            },
+        );
+        assert!(matches!(r0[0], ServerWireMessage::Authenticated { player: 0, .. }));
+
+        let mut s1 = None;
+        let _ = server.handle_wire_message(
+            &mut s1,
+            ClientWireMessage::Authenticate {
+                session_token: "tok_p1".into(),
+                match_id: "match_live_1".into(),
+            },
+        );
+
+        // 2. Spoof attempt: P0 tries to submit mulligan claiming `actor: 1` -> server overwrites actor=0!
+        let _ = server.handle_wire_message(
+            &mut s0,
+            ClientWireMessage::SendCommand(luro_rules::RuleCommandEnvelope {
+                command_id: "mull_p0".into(),
+                match_id: "match_live_1".into(),
+                expected_state_version: None,
+                actor: 1, // spoofed!
+                command: luro_rules::RuleCommand::SubmitMulligan {
+                    replace_instance_ids: vec![],
+                },
+            }),
+        );
+        assert!(server.rooms["match_live_1"].engine.state.players[0].mulligan_done);
+        assert!(!server.rooms["match_live_1"].engine.state.players[1].mulligan_done);
+
+        // P1 finishes mulligan -> match starts Turn 1!
+        let _ = server.handle_wire_message(
+            &mut s1,
+            ClientWireMessage::SendCommand(luro_rules::RuleCommandEnvelope {
+                command_id: "mull_p1".into(),
+                match_id: "match_live_1".into(),
+                expected_state_version: None,
+                actor: 1,
+                command: luro_rules::RuleCommand::SubmitMulligan {
+                    replace_instance_ids: vec![],
+                },
+            }),
+        );
+
+        // 3. Reconnect restores all missed events since seq 1!
+        let mut s0_re = None;
+        let mut policy = ReconnectPolicy::default();
+        policy.last_confirmed_event_seq = 1;
+        assert!(policy.next_backoff_secs().is_some());
+        let recon = server.handle_wire_message(
+            &mut s0_re,
+            policy.build_reconnect_message("tok_p0", "match_live_1"),
+        );
+        assert_eq!(recon.len(), 2);
+        if let ServerWireMessage::EventsDelta { events, .. } = &recon[1] {
+            assert!(!events.is_empty(), "Reconnect must deliver missed event deltas");
+        } else {
+            panic!("expected EventsDelta on reconnect");
+        }
+
+        // 4. Delayed SpectatorView hides hands & lags by 30s; authorized broadcast secret sees hands!
+        let mut spec_sess = None;
+        let spec_pub = server.handle_wire_message(
+            &mut spec_sess,
+            ClientWireMessage::WatchAsSpectator {
+                match_id: "match_live_1".into(),
+                reveal_hands_token: None,
+            },
+        );
+        if let ServerWireMessage::SpectatorSnapshot { view, delayed_by_secs } = &spec_pub[0] {
+            assert_eq!(*delayed_by_secs, 30);
+            assert!(view.revealed_hands.is_none());
+            assert_eq!(view.state_version, 0, "Delayed spectator must receive 30s-old snapshot");
+        } else {
+            panic!("expected SpectatorSnapshot");
+        }
+
+        let spec_auth = server.handle_wire_message(
+            &mut spec_sess,
+            ClientWireMessage::WatchAsSpectator {
+                match_id: "match_live_1".into(),
+                reveal_hands_token: Some("broadcast_secret".into()),
+            },
+        );
+        if let ServerWireMessage::SpectatorSnapshot { view, delayed_by_secs } = &spec_auth[0] {
+            assert_eq!(*delayed_by_secs, 0);
+            assert!(view.revealed_hands.is_some());
+        } else {
+            panic!("expected authorized SpectatorSnapshot");
+        }
+
+        // 5. PlatformApiClient endpoint formatting
+        let api = PlatformApiClient::new("https://api.eternum.gg/").with_bearer_token("jwt_abc");
+        assert_eq!(api.endpoint_url("/api/v1/profile"), "https://api.eternum.gg/api/v1/profile");
     }
 }
