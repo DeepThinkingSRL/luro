@@ -25,7 +25,7 @@ pub use mesh::{
     Vertex3D,
 };
 pub use shader_graph::{validate_wgsl_with_naga, ShaderGraph, ShaderLink, ShaderNode, ShaderNodeKind};
-pub use skeleton::{AnimationClip, Bone, SkinnedAsset};
+pub use skeleton::{AnimCrossFadeState, AnimationClip, Bone, SkinnedAsset};
 pub use terrain::{EditableTerrain, TerrainBrush};
 pub use wgpu_renderer::{
     GizmoAxis, GizmoVisualMode, PostProcessSettings, RenderDebugMode, RenderOverlayOptions,

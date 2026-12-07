@@ -491,4 +491,42 @@
             ),
         ],
     ),
+    cinematic_track: Some((
+        name: "BossTitanReveal",
+        autoplay_on_enter: true,
+        keyframes: [
+            (
+                time: 0.0,
+                camera_pos: (0.0, 8.5, 16.0),
+                camera_target: (0.0, 2.2, -6.0),
+                fov_degrees: 58.0,
+                weather: Some(embers),
+                subtitle: "CIUDADELA DE OBSIDIANA - EL GUARDIAN DESPIERTA",
+            ),
+            (
+                time: 2.6,
+                camera_pos: (6.8, 3.8, -1.5),
+                camera_target: (0.0, 2.4, -8.5),
+                fov_degrees: 44.0,
+                weather: Some(embers),
+                subtitle: "TITAN DE OBSIDIANA: NADIE CRUZARA ESTE PORTAL",
+            ),
+            (
+                time: 4.8,
+                camera_pos: (-4.2, 4.4, 2.2),
+                camera_target: (0.0, 1.8, -7.5),
+                fov_degrees: 48.0,
+                weather: Some(embers),
+                subtitle: "PREPARA TU ESPADA [F] Y ESQUIVA [C]!",
+            ),
+            (
+                time: 5.5,
+                camera_pos: (0.0, 5.4, 9.6),
+                camera_target: (0.0, 1.2, 0.0),
+                fov_degrees: 52.0,
+                weather: Some(embers),
+                subtitle: "",
+            ),
+        ],
+    )),
 )

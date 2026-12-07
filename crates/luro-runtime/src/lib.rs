@@ -93,6 +93,8 @@ pub struct LuroRuntime {
     pub steam: SteamPlatform,
     pub loaded_mods: ModLoadReport,
     pub net: Option<NetSession>,
+    pub cinematic_time: Option<f32>,
+    pub cinematic_subtitle: Option<String>,
     remote_avatars: HashMap<u32, Uuid>,
 }
 
@@ -122,6 +124,11 @@ impl LuroRuntime {
             .unwrap_or_else(|_| InputMap::default_action_map());
         let mut scripts = ScriptHost::new(SandboxPolicy::default());
         let loaded_mods = load_workshop_mods("workshop_mods", &mut scripts);
+        let cinematic_time = world
+            .cinematic_track
+            .as_ref()
+            .filter(|c| c.autoplay_on_enter && !c.keyframes.is_empty())
+            .map(|_| 0.0_f32);
         Self {
             world,
             clock: GameClock::new(fixed_hz),
@@ -136,6 +143,8 @@ impl LuroRuntime {
             steam,
             loaded_mods,
             net: None,
+            cinematic_time,
+            cinematic_subtitle: None,
             remote_avatars: HashMap::new(),
         }
     }
@@ -440,13 +449,57 @@ impl LuroRuntime {
                 };
                 self.stdlib.reset_for_scene_transition();
                 self.scripts.reset_runtime_state();
+                self.cinematic_time = self
+                    .world
+                    .cinematic_track
+                    .as_ref()
+                    .filter(|c| c.autoplay_on_enter && !c.keyframes.is_empty())
+                    .map(|_| 0.0_f32);
+                self.cinematic_subtitle = None;
                 self.steam
                     .set_rich_presence("status", &format!("Playing {}", self.world.scene_name));
             }
         }
 
-        // Smooth 3rd-person / 2D follow camera + Trauma Screen Shake
+        // Directed Cinematic Sequencer playback (overrides camera until finished or skipped with Space)
         let dt_f = (dt as f32).clamp(0.0, 0.05);
+        let mut cinematic_active = false;
+        if let Some(t) = self.cinematic_time {
+            if self.input.is_action_just_pressed("jump") {
+                self.cinematic_time = None;
+                self.cinematic_subtitle = None;
+            } else if let Some(track) = &self.world.cinematic_track {
+                let next_t = t + dt_f;
+                if let Some(sample) = track.sample(next_t) {
+                    self.camera.position = Vec3::from_array(sample.camera_pos);
+                    self.camera.target = Vec3::from_array(sample.camera_target);
+                    self.camera.fov_degrees = sample.fov_degrees;
+                    if let Some(w) = sample.weather {
+                        self.world.environment.weather = w;
+                    }
+                    self.cinematic_subtitle = if sample.subtitle.is_empty() {
+                        None
+                    } else {
+                        Some(sample.subtitle)
+                    };
+                    if sample.finished {
+                        self.cinematic_time = None;
+                        self.cinematic_subtitle = None;
+                    } else {
+                        self.cinematic_time = Some(next_t);
+                        cinematic_active = true;
+                    }
+                } else {
+                    self.cinematic_time = None;
+                    self.cinematic_subtitle = None;
+                }
+            } else {
+                self.cinematic_time = None;
+                self.cinematic_subtitle = None;
+            }
+        }
+
+        // Smooth 3rd-person / 2D follow camera + Trauma Screen Shake
         let shake_amp = self.stdlib.camera_shake * self.stdlib.camera_shake * 0.42;
         let shake_vec = if shake_amp > 0.002 {
             let t = self.stdlib.elapsed * 42.0;
@@ -454,23 +507,25 @@ impl LuroRuntime {
         } else {
             Vec3::ZERO
         };
-        for (_e, (tag, t)) in self.world.ecs.query::<(&Tag, &Transform3D)>().iter() {
-            if tag.0 == "Player" {
-                match self.world.mode {
-                    SceneMode::D3 => {
-                        let desired_target = t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec;
-                        let desired_pos = t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec;
-                        let smooth = 1.0 - (-dt_f * 8.5).exp();
-                        self.camera.target = self.camera.target.lerp(desired_target, smooth);
-                        self.camera.position = self.camera.position.lerp(desired_pos, smooth);
+        if !cinematic_active {
+            for (_e, (tag, t)) in self.world.ecs.query::<(&Tag, &Transform3D)>().iter() {
+                if tag.0 == "Player" {
+                    match self.world.mode {
+                        SceneMode::D3 => {
+                            let desired_target = t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec;
+                            let desired_pos = t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec;
+                            let smooth = 1.0 - (-dt_f * 8.5).exp();
+                            self.camera.target = self.camera.target.lerp(desired_target, smooth);
+                            self.camera.position = self.camera.position.lerp(desired_pos, smooth);
+                        }
+                        SceneMode::D2 => {
+                            let smooth = 1.0 - (-dt_f * 9.0).exp();
+                            self.camera.target.x += (t.position.x + shake_vec.x - self.camera.target.x) * smooth;
+                            self.camera.target.y += (t.position.y + shake_vec.y - self.camera.target.y) * smooth;
+                        }
                     }
-                    SceneMode::D2 => {
-                        let smooth = 1.0 - (-dt_f * 9.0).exp();
-                        self.camera.target.x += (t.position.x + shake_vec.x - self.camera.target.x) * smooth;
-                        self.camera.target.y += (t.position.y + shake_vec.y - self.camera.target.y) * smooth;
-                    }
+                    break;
                 }
-                break;
             }
         }
 
@@ -960,7 +1015,11 @@ impl ApplicationHandler for StandaloneApp {
                                         .collect(),
                                 )
                             }),
-                            nearby_hint: self.runtime.stdlib.nearby_npc_prompt.clone(),
+                            nearby_hint: self
+                                .runtime
+                                .cinematic_subtitle
+                                .clone()
+                                .or_else(|| self.runtime.stdlib.nearby_npc_prompt.clone()),
                             status_banner,
                             loaded_mods_count: self.runtime.loaded_mods.loaded_mods.len(),
                         };

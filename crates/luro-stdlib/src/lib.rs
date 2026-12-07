@@ -1755,6 +1755,7 @@ pub mod procedural {
         let mut scene = SceneDocument::new(title, SceneMode::D3);
         scene.ambient_color = [0.08, 0.09, 0.20, 1.0];
         scene.ui_canvas = luro_core::UiCanvas::default_hud();
+        scene.cinematic_track = Some(luro_core::CinematicTrack::preset_boss_reveal());
 
         let mut moon = EntityBlueprint::new("CitadelMoonLight");
         moon.transform = Transform3D::from_xyz(-10.0, 22.0, 14.0);

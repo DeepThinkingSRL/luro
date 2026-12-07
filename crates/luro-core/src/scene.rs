@@ -832,6 +832,185 @@ impl Default for EnvironmentSettings {
     }
 }
 
+/// A single timed camera / atmosphere / subtitle keyframe inside a [`CinematicTrack`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CinematicKeyframe {
+    pub time: f32,
+    pub camera_pos: [f32; 3],
+    pub camera_target: [f32; 3],
+    pub fov_degrees: f32,
+    #[serde(default)]
+    pub weather: Option<WeatherKind>,
+    #[serde(default)]
+    pub subtitle: String,
+}
+
+/// Interpolated output produced by [`CinematicTrack::sample`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct CinematicSample {
+    pub camera_pos: [f32; 3],
+    pub camera_target: [f32; 3],
+    pub fov_degrees: f32,
+    pub weather: Option<WeatherKind>,
+    pub subtitle: String,
+    pub progress: f32,
+    pub finished: bool,
+}
+
+/// Directed cutscene / intro track stored inside `.lscene` (autoplay on enter or playable in Editor).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CinematicTrack {
+    pub name: String,
+    #[serde(default)]
+    pub autoplay_on_enter: bool,
+    pub keyframes: Vec<CinematicKeyframe>,
+}
+
+impl CinematicTrack {
+    pub fn duration(&self) -> f32 {
+        self.keyframes
+            .iter()
+            .map(|k| k.time)
+            .fold(0.0_f32, f32::max)
+    }
+
+    /// Evaluates smoothly eased camera position, target, FOV, weather, and subtitle at `time` seconds.
+    pub fn sample(&self, time: f32) -> Option<CinematicSample> {
+        if self.keyframes.is_empty() {
+            return None;
+        }
+        let mut sorted: Vec<&CinematicKeyframe> = self.keyframes.iter().collect();
+        sorted.sort_by(|a, b| a.time.total_cmp(&b.time));
+        let dur = sorted.last().map(|k| k.time).unwrap_or(0.0).max(0.001);
+        let clamped_t = time.clamp(0.0, dur);
+        let finished = time >= dur;
+
+        if sorted.len() == 1 || clamped_t <= sorted[0].time {
+            let k = sorted[0];
+            return Some(CinematicSample {
+                camera_pos: k.camera_pos,
+                camera_target: k.camera_target,
+                fov_degrees: k.fov_degrees,
+                weather: k.weather,
+                subtitle: k.subtitle.clone(),
+                progress: (clamped_t / dur).clamp(0.0, 1.0),
+                finished,
+            });
+        }
+
+        let mut seg = sorted.len() - 2;
+        for i in 0..(sorted.len() - 1) {
+            if clamped_t >= sorted[i].time && clamped_t <= sorted[i + 1].time {
+                seg = i;
+                break;
+            }
+        }
+        let a = sorted[seg];
+        let b = sorted[seg + 1];
+        let span = (b.time - a.time).max(1e-4);
+        let u = ((clamped_t - a.time) / span).clamp(0.0, 1.0);
+        let s = u * u * (3.0 - 2.0 * u); // cubic smoothstep ease-in-out
+
+        let lerp3 = |p: [f32; 3], q: [f32; 3], t: f32| {
+            [
+                p[0] + (q[0] - p[0]) * t,
+                p[1] + (q[1] - p[1]) * t,
+                p[2] + (q[2] - p[2]) * t,
+            ]
+        };
+
+        Some(CinematicSample {
+            camera_pos: lerp3(a.camera_pos, b.camera_pos, s),
+            camera_target: lerp3(a.camera_target, b.camera_target, s),
+            fov_degrees: a.fov_degrees + (b.fov_degrees - a.fov_degrees) * s,
+            weather: b.weather.or(a.weather),
+            subtitle: if u >= 0.85 && !b.subtitle.is_empty() {
+                b.subtitle.clone()
+            } else {
+                a.subtitle.clone()
+            },
+            progress: (clamped_t / dur).clamp(0.0, 1.0),
+            finished,
+        })
+    }
+
+    /// Dramatic 5.5s Boss Reveal cutscene sweeping toward the Obsidian Titan in Citadel Arena.
+    pub fn preset_boss_reveal() -> Self {
+        Self {
+            name: "BossTitanReveal".into(),
+            autoplay_on_enter: true,
+            keyframes: vec![
+                CinematicKeyframe {
+                    time: 0.0,
+                    camera_pos: [0.0, 8.5, 16.0],
+                    camera_target: [0.0, 2.2, -6.0],
+                    fov_degrees: 58.0,
+                    weather: Some(WeatherKind::Embers),
+                    subtitle: "CIUDADELA DE OBSIDIANA — EL GUARDIAN DESPIERTA".into(),
+                },
+                CinematicKeyframe {
+                    time: 2.6,
+                    camera_pos: [6.8, 3.8, -1.5],
+                    camera_target: [0.0, 2.4, -8.5],
+                    fov_degrees: 44.0,
+                    weather: Some(WeatherKind::Embers),
+                    subtitle: "TITAN DE OBSIDIANA: NADIE CRUZARA ESTE PORTAL".into(),
+                },
+                CinematicKeyframe {
+                    time: 4.8,
+                    camera_pos: [-4.2, 4.4, 2.2],
+                    camera_target: [0.0, 1.8, -7.5],
+                    fov_degrees: 48.0,
+                    weather: Some(WeatherKind::Embers),
+                    subtitle: "PREPARA TU ESPADA [F] Y ESQUIVA [C]!".into(),
+                },
+                CinematicKeyframe {
+                    time: 5.5,
+                    camera_pos: [0.0, 5.4, 9.6],
+                    camera_target: [0.0, 1.2, 0.0],
+                    fov_degrees: 52.0,
+                    weather: Some(WeatherKind::Embers),
+                    subtitle: String::new(),
+                },
+            ],
+        }
+    }
+
+    /// Scenic 5.0s aerial establishing sweep for open 3D valley scenes.
+    pub fn preset_valley_pan() -> Self {
+        Self {
+            name: "EmeraldValleyIntro".into(),
+            autoplay_on_enter: false,
+            keyframes: vec![
+                CinematicKeyframe {
+                    time: 0.0,
+                    camera_pos: [-14.0, 10.0, 14.0],
+                    camera_target: [0.0, 1.2, 0.0],
+                    fov_degrees: 56.0,
+                    weather: Some(WeatherKind::Clear),
+                    subtitle: "VALLE ESMERALDA — LURO CHRONICLES".into(),
+                },
+                CinematicKeyframe {
+                    time: 2.8,
+                    camera_pos: [12.0, 7.5, 10.0],
+                    camera_target: [0.0, 1.0, -2.0],
+                    fov_degrees: 50.0,
+                    weather: Some(WeatherKind::Clear),
+                    subtitle: "RECOGE CRISTALES Y ENCUENTRA EL PORTAL DE LA CIUDADELA".into(),
+                },
+                CinematicKeyframe {
+                    time: 5.0,
+                    camera_pos: [0.0, 5.4, 9.6],
+                    camera_target: [0.0, 1.0, 0.0],
+                    fov_degrees: 52.0,
+                    weather: Some(WeatherKind::Clear),
+                    subtitle: String::new(),
+                },
+            ],
+        }
+    }
+}
+
 /// Optional persisted sculpted terrain heightmap saved inside `.lscene` and `.lpak`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TerrainHeightData {
@@ -853,6 +1032,8 @@ pub struct SceneDocument {
     pub terrain_data: Option<TerrainHeightData>,
     #[serde(default)]
     pub environment: EnvironmentSettings,
+    #[serde(default)]
+    pub cinematic_track: Option<CinematicTrack>,
 }
 
 impl SceneDocument {
@@ -865,6 +1046,7 @@ impl SceneDocument {
             ui_canvas: UiCanvas::default_hud(),
             terrain_data: None,
             environment: EnvironmentSettings::default(),
+            cinematic_track: None,
         }
     }
 

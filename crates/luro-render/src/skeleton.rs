@@ -48,12 +48,8 @@ pub struct SkinnedAsset {
 }
 
 impl SkinnedAsset {
-    /// Evaluates world-space skinning matrices for `clip_idx` at playback time `t` (looped).
-    pub fn evaluate_skin_matrices(&self, clip_idx: usize, time: f32) -> Vec<Mat4> {
+    fn sample_local_pose(&self, clip_idx: usize, time: f32) -> (Vec<Vec3>, Vec<Quat>, Vec<Vec3>) {
         let count = self.bones.len();
-        if count == 0 {
-            return Vec::new();
-        }
         let mut translations: Vec<Vec3> = self.bones.iter().map(|b| b.rest_translation).collect();
         let mut rotations: Vec<Quat> = self.bones.iter().map(|b| b.rest_rotation).collect();
         let mut scales: Vec<Vec3> = self.bones.iter().map(|b| b.rest_scale).collect();
@@ -76,7 +72,8 @@ impl SkinnedAsset {
                 }
                 if let Some(vals) = &ch.rotations {
                     if let (Some(&a), Some(&b)) = (vals.get(i0), vals.get(i1)) {
-                        rotations[ch.bone_index] = a.slerp(b, alpha);
+                        let b_aligned = if a.dot(b) < 0.0 { -b } else { b };
+                        rotations[ch.bone_index] = a.slerp(b_aligned, alpha);
                     }
                 }
                 if let Some(vals) = &ch.scales {
@@ -86,7 +83,11 @@ impl SkinnedAsset {
                 }
             }
         }
+        (translations, rotations, scales)
+    }
 
+    fn build_skin_matrices(&self, translations: &[Vec3], rotations: &[Quat], scales: &[Vec3]) -> Vec<Mat4> {
+        let count = self.bones.len();
         let mut globals = vec![Mat4::IDENTITY; count];
         for i in 0..count {
             let local = Mat4::from_scale_rotation_translation(scales[i], rotations[i], translations[i]);
@@ -95,12 +96,78 @@ impl SkinnedAsset {
                 _ => local,
             };
         }
-
         globals
             .into_iter()
             .zip(self.bones.iter())
             .map(|(g, b)| g * b.inverse_bind_matrix)
             .collect()
+    }
+
+    /// Evaluates world-space skinning matrices for `clip_idx` at playback time `t` (looped).
+    pub fn evaluate_skin_matrices(&self, clip_idx: usize, time: f32) -> Vec<Mat4> {
+        if self.bones.is_empty() {
+            return Vec::new();
+        }
+        let (translations, rotations, scales) = self.sample_local_pose(clip_idx, time);
+        self.build_skin_matrices(&translations, &rotations, &scales)
+    }
+
+    /// Evaluates smoothly cross-faded skinning matrices between `from_clip` and `to_clip`
+    /// using shortest-arc quaternion SLERP per bone plus terrain-slope Foot IK offsets `(left_dy, right_dy)`.
+    pub fn evaluate_blended_skin_matrices(
+        &self,
+        from_clip: usize,
+        from_time: f32,
+        to_clip: usize,
+        to_time: f32,
+        blend_weight: f32,
+        slope_ik: (f32, f32),
+    ) -> Vec<Mat4> {
+        let count = self.bones.len();
+        if count == 0 {
+            return Vec::new();
+        }
+        let w = blend_weight.clamp(0.0, 1.0);
+        let (mut t_out, mut r_out, s_out) = if from_clip == to_clip || w >= 0.999 {
+            self.sample_local_pose(to_clip, to_time)
+        } else if w <= 0.001 {
+            self.sample_local_pose(from_clip, from_time)
+        } else {
+            let (ta, ra, sa) = self.sample_local_pose(from_clip, from_time);
+            let (tb, rb, sb) = self.sample_local_pose(to_clip, to_time);
+            let mut t_mix = Vec::with_capacity(count);
+            let mut r_mix = Vec::with_capacity(count);
+            let mut s_mix = Vec::with_capacity(count);
+            for i in 0..count {
+                t_mix.push(ta[i].lerp(tb[i], w));
+                let rb_aligned = if ra[i].dot(rb[i]) < 0.0 { -rb[i] } else { rb[i] };
+                r_mix.push(ra[i].slerp(rb_aligned, w));
+                s_mix.push(sa[i].lerp(sb[i], w));
+            }
+            (t_mix, r_mix, s_mix)
+        };
+
+        // Lightweight Terrain-Slope Foot IK adjustment on leg/foot bones
+        let left_dy = slope_ik.0.clamp(-0.35, 0.35);
+        let right_dy = slope_ik.1.clamp(-0.35, 0.35);
+        if left_dy.abs() > 1e-4 || right_dy.abs() > 1e-4 {
+            let pelvis_drop = left_dy.min(right_dy).min(0.0) * 0.45;
+            if let Some(root_t) = t_out.first_mut() {
+                root_t.y += pelvis_drop;
+            }
+            for (i, bone) in self.bones.iter().enumerate() {
+                let lower = bone.name.to_lowercase();
+                if lower.contains("leftleg") || lower.contains("leftfoot") || lower.contains("left_leg") {
+                    t_out[i].y += left_dy - pelvis_drop;
+                    r_out[i] = r_out[i] * Quat::from_rotation_x(-left_dy * 0.85);
+                } else if lower.contains("rightleg") || lower.contains("rightfoot") || lower.contains("right_leg") {
+                    t_out[i].y += right_dy - pelvis_drop;
+                    r_out[i] = r_out[i] * Quat::from_rotation_x(-right_dy * 0.85);
+                }
+            }
+        }
+
+        self.build_skin_matrices(&t_out, &r_out, &s_out)
     }
 
     /// Applies skeletal skinning to produce GPU-ready `MeshData` for the current animation frame.
@@ -471,6 +538,94 @@ impl SkinnedAsset {
     }
 }
 
+/// Tracks smooth SLERP cross-fade transitions between skeletal animation clips.
+#[derive(Debug, Clone)]
+pub struct AnimCrossFadeState {
+    pub current_clip: usize,
+    pub current_time: f32,
+    pub prev_clip: usize,
+    pub prev_time: f32,
+    pub blend_elapsed: f32,
+    pub blend_duration: f32,
+}
+
+impl Default for AnimCrossFadeState {
+    fn default() -> Self {
+        Self {
+            current_clip: 0,
+            current_time: 0.0,
+            prev_clip: 0,
+            prev_time: 0.0,
+            blend_elapsed: 1.0,
+            blend_duration: 0.18,
+        }
+    }
+}
+
+impl AnimCrossFadeState {
+    /// Initiates a smooth cross-fade into `next_clip` over `duration` seconds.
+    pub fn transition_to(&mut self, next_clip: usize, duration: f32) {
+        if self.current_clip == next_clip {
+            return;
+        }
+        self.prev_clip = self.current_clip;
+        self.prev_time = self.current_time;
+        self.current_clip = next_clip;
+        self.current_time = 0.0;
+        self.blend_elapsed = 0.0;
+        self.blend_duration = duration.max(0.02);
+    }
+
+    /// Forces an immediate clip reset with no cross-fade (e.g. when stopping Play Mode).
+    pub fn reset_to(&mut self, clip_idx: usize) {
+        self.current_clip = clip_idx;
+        self.prev_clip = clip_idx;
+        self.current_time = 0.0;
+        self.prev_time = 0.0;
+        self.blend_elapsed = self.blend_duration;
+    }
+
+    pub fn blend_weight(&self) -> f32 {
+        if self.blend_duration <= 1e-4 {
+            1.0
+        } else {
+            let t = (self.blend_elapsed / self.blend_duration).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t) // smoothstep ease
+        }
+    }
+
+    pub fn advance(&mut self, rig: &SkinnedAsset, dt: f32, speed: f32) {
+        let cur_dur = rig
+            .clips
+            .get(self.current_clip)
+            .map(|c| c.duration)
+            .unwrap_or(1.0)
+            .max(0.05);
+        self.current_time = (self.current_time + dt * speed).rem_euclid(cur_dur);
+        if self.blend_elapsed < self.blend_duration {
+            let prev_dur = rig
+                .clips
+                .get(self.prev_clip)
+                .map(|c| c.duration)
+                .unwrap_or(1.0)
+                .max(0.05);
+            self.prev_time = (self.prev_time + dt * speed).rem_euclid(prev_dur);
+            self.blend_elapsed = (self.blend_elapsed + dt).min(self.blend_duration);
+        }
+    }
+
+    pub fn evaluate(&self, rig: &SkinnedAsset, slope_ik: (f32, f32)) -> Vec<Mat4> {
+        rig.evaluate_blended_skin_matrices(
+            self.prev_clip,
+            self.prev_time,
+            self.current_clip,
+            self.current_time,
+            self.blend_weight(),
+            slope_ik,
+        )
+    }
+}
+
 fn sample_keyframe(times: &[f32], t: f32) -> (usize, usize, f32) {
     if times.len() <= 1 || t <= times[0] {
         return (0, 0, 0.0);
@@ -507,5 +662,28 @@ mod tests {
             .map(|(a, b)| (Vec3::from_array(a.position) - Vec3::from_array(b.position)).length())
             .sum();
         assert!(diff > 5.0, "Run animation should visibly deform limbs, total delta={diff}");
+    }
+
+    #[test]
+    fn skeletal_crossfade_slerp_and_foot_ik_blend_smoothly() {
+        let rig = SkinnedAsset::procedural_rigged_hero();
+        let mut cf = AnimCrossFadeState::default();
+        cf.transition_to(2, 0.20); // Idle -> HeroSlash
+        cf.advance(&rig, 0.10, 1.0); // midpoint (smoothstep(0.5) == 0.5)
+        assert!((cf.blend_weight() - 0.5).abs() < 1e-4);
+
+        let pose_from = rig.evaluate_skin_matrices(0, cf.prev_time);
+        let pose_to = rig.evaluate_skin_matrices(2, cf.current_time);
+        let pose_mid = cf.evaluate(&rig, (0.0, 0.0));
+        // RightArm (bone 3) should sit smoothly between Idle and HeroSlash poses
+        let d_from = (pose_mid[3].col(1) - pose_from[3].col(1)).length();
+        let d_to = (pose_mid[3].col(1) - pose_to[3].col(1)).length();
+        assert!(d_from > 0.01 && d_to > 0.01, "Midpoint cross-fade should lie between clips");
+
+        // Terrain slope Foot IK should adjust LeftLeg (bone 4) vertically
+        let pose_flat = rig.evaluate_blended_skin_matrices(0, 0.0, 0, 0.0, 1.0, (0.0, 0.0));
+        let pose_slope = rig.evaluate_blended_skin_matrices(0, 0.0, 0, 0.0, 1.0, (0.22, -0.10));
+        let leg_delta = (pose_slope[4].w_axis.y - pose_flat[4].w_axis.y).abs();
+        assert!(leg_delta > 0.15, "Slope Foot IK should offset left leg bone vertically, got {leg_delta}");
     }
 }

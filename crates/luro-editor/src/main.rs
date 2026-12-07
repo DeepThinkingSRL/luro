@@ -19,11 +19,11 @@ use luro_ai::{
 };
 use luro_audio::{AmbientMusicMood, AudioBus, AudioEngine, ProceduralSfxPreset};
 use luro_core::{
-    AiBudgetMode, ColliderShape, EntityBlueprint, Hierarchy, LightComponent, LightKind, LuroWorld,
-    MaterialDocument, MeshComponent, Name, ParticleEmitterComponent, ParticlePreset,
-    PrefabDocument, PrefabOverride, RigidBodyKind, SceneDocument, SceneMode, ScriptAttachment,
-    ScriptList, SpriteComponent, Tag, TerrainHeightData, Transform3D, UiAnchor, UiCanvas, UiWidget,
-    UiWidgetKind, WeatherKind,
+    AiBudgetMode, CinematicKeyframe, CinematicTrack, ColliderShape, EntityBlueprint, Hierarchy,
+    LightComponent, LightKind, LuroWorld, MaterialDocument, MeshComponent, Name,
+    ParticleEmitterComponent, ParticlePreset, PrefabDocument, PrefabOverride, RigidBodyKind,
+    SceneDocument, SceneMode, ScriptAttachment, ScriptList, SpriteComponent, Tag,
+    TerrainHeightData, Transform3D, UiAnchor, UiCanvas, UiWidget, UiWidgetKind, WeatherKind,
 };
 use luro_editor::{
     EditorCommand, EditorPlayState, EditorSession, GizmoMode, UiPreviewDevice,
@@ -32,8 +32,8 @@ use luro_input::{InputMap, InputSource, InputState};
 use luro_net::{coop_color_for_peer, NetPlayerState, NetSession, NetworkRole};
 use luro_physics::PhysicsWorld;
 use luro_render::{
-    validate_wgsl_with_naga, CameraViewPreset, EditableTerrain, FrameStats, GizmoAxis,
-    GizmoVisualMode, GraphicsQuality, HdriPreset, PostProcessSettings, RenderDebugMode,
+    validate_wgsl_with_naga, AnimCrossFadeState, CameraViewPreset, EditableTerrain, FrameStats,
+    GizmoAxis, GizmoVisualMode, GraphicsQuality, HdriPreset, PostProcessSettings, RenderDebugMode,
     RenderOverlayOptions, ShaderGraph, ShaderNodeKind, SkinnedAsset, TerrainBrush, ViewportCamera,
     WgpuSceneRenderer,
 };
@@ -292,11 +292,17 @@ struct LuroEditorApp {
     skinned_rig_dirty: bool,
     anim_clip_idx: usize,
     anim_time: f32,
+    anim_crossfade: AnimCrossFadeState,
+    anim_blend_duration: f32,
+    anim_foot_ik_enabled: bool,
     anim_playing: bool,
     anim_speed: f32,
     anim_attack_timer: f32,
     anim_glb_path: String,
     anim_status: String,
+    cinematic_playing: bool,
+    cinematic_time: f32,
+    cinematic_subtitle: Option<String>,
 
     // Visual Shader Graph
     shader_graph: ShaderGraph,
@@ -655,11 +661,17 @@ impl LuroEditorApp {
             skinned_rig_dirty: true,
             anim_clip_idx: 0,
             anim_time: 0.0,
+            anim_crossfade: AnimCrossFadeState::default(),
+            anim_blend_duration: 0.18,
+            anim_foot_ik_enabled: true,
             anim_playing: true,
             anim_speed: 1.0,
             anim_attack_timer: 0.0,
             anim_glb_path: "assets/models/mixamo_character.glb".into(),
-            anim_status: "Rig integrado activo: 6 huesos (Idle / Run / HeroSlash)".into(),
+            anim_status: "Rig integrado activo: 6 huesos (SLERP Cross-Fade + Foot IK)".into(),
+            cinematic_playing: false,
+            cinematic_time: 0.0,
+            cinematic_subtitle: None,
             shader_graph,
             shader_prompt: "lava volcanica brillante".into(),
             shader_wgsl_preview,
@@ -933,6 +945,7 @@ impl LuroEditorApp {
             self.anim_attack_timer = (self.anim_attack_timer - dt).max(0.0);
             if self.skinned_rig.clips.len() >= 3 {
                 self.anim_clip_idx = 2;
+                self.anim_crossfade.transition_to(2, self.anim_blend_duration * 0.6);
                 self.anim_speed = 1.0;
             }
         } else {
@@ -941,7 +954,9 @@ impl LuroEditorApp {
                 || self.input.is_action_pressed("move_left")
                 || self.input.is_action_pressed("move_right");
             if self.skinned_rig.clips.len() >= 2 {
-                self.anim_clip_idx = if moving { 1 } else { 0 };
+                let target_clip = if moving { 1 } else { 0 };
+                self.anim_clip_idx = target_clip;
+                self.anim_crossfade.transition_to(target_clip, self.anim_blend_duration);
                 self.anim_speed = if self.input.is_action_pressed("sprint") { 1.65 } else { 1.0 };
             }
         }
@@ -1033,6 +1048,11 @@ impl LuroEditorApp {
                         AmbientMusicMood::Adventure
                     };
                     self.audio.start_ambient_music(mood);
+                    if self.world.cinematic_track.as_ref().is_some_and(|c| c.autoplay_on_enter && !c.keyframes.is_empty()) {
+                        self.cinematic_playing = true;
+                        self.cinematic_time = 0.0;
+                        self.cinematic_subtitle = None;
+                    }
                     self.toast(format!("Portal activado -> {next_name}"));
                 }
                 Err(err) => {
@@ -1049,23 +1069,25 @@ impl LuroEditorApp {
             Vec3::ZERO
         };
 
-        for (_e, (tag, t)) in self.world.ecs.query::<(&Tag, &Transform3D)>().iter() {
-            if tag.0 == "Player" {
-                match self.world.mode {
-                    SceneMode::D3 => {
-                        let desired_target = t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec;
-                        let desired_pos = t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec;
-                        let smooth = 1.0 - (-dt * 8.5).exp();
-                        self.camera.target = self.camera.target.lerp(desired_target, smooth);
-                        self.camera.position = self.camera.position.lerp(desired_pos, smooth);
+        if !self.cinematic_playing {
+            for (_e, (tag, t)) in self.world.ecs.query::<(&Tag, &Transform3D)>().iter() {
+                if tag.0 == "Player" {
+                    match self.world.mode {
+                        SceneMode::D3 => {
+                            let desired_target = t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec;
+                            let desired_pos = t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec;
+                            let smooth = 1.0 - (-dt * 8.5).exp();
+                            self.camera.target = self.camera.target.lerp(desired_target, smooth);
+                            self.camera.position = self.camera.position.lerp(desired_pos, smooth);
+                        }
+                        SceneMode::D2 => {
+                            let smooth = 1.0 - (-dt * 9.0).exp();
+                            self.camera.target.x += (t.position.x + shake_vec.x - self.camera.target.x) * smooth;
+                            self.camera.target.y += (t.position.y + shake_vec.y - self.camera.target.y) * smooth;
+                        }
                     }
-                    SceneMode::D2 => {
-                        let smooth = 1.0 - (-dt * 9.0).exp();
-                        self.camera.target.x += (t.position.x + shake_vec.x - self.camera.target.x) * smooth;
-                        self.camera.target.y += (t.position.y + shake_vec.y - self.camera.target.y) * smooth;
-                    }
+                    break;
                 }
-                break;
             }
         }
         // Live Co-Op Multiplayer sync during Play Mode (Host or Client)
@@ -2178,6 +2200,11 @@ impl LuroEditorApp {
                                 self.sculpt_mode = false;
                                 self.foliage_mode = false;
                                 self.session.enter_play_mode(&self.world);
+                                if self.world.cinematic_track.as_ref().is_some_and(|c| c.autoplay_on_enter && !c.keyframes.is_empty()) {
+                                    self.cinematic_playing = true;
+                                    self.cinematic_time = 0.0;
+                                    self.cinematic_subtitle = None;
+                                }
                                 self.physics.reset(self.world.mode);
                                 if self.world.mode == SceneMode::D3 {
                                     self.physics.sync_terrain_heightfield(
@@ -2221,6 +2248,9 @@ impl LuroEditorApp {
                             self.scripts.reset_runtime_state();
                             self.audio.stop_music();
                             self.anim_clip_idx = 0;
+                            self.anim_crossfade.reset_to(0);
+                            self.cinematic_playing = false;
+                            self.cinematic_subtitle = None;
                             self.toast("Escena restaurada");
                         }
                     }
@@ -2541,7 +2571,30 @@ impl LuroEditorApp {
             self.skinned_rig_dirty = false;
         }
         if self.anim_playing {
-            let pose = self.skinned_rig.evaluate_skin_matrices(self.anim_clip_idx, self.anim_time);
+            let slope_ik = if self.anim_foot_ik_enabled && self.world.mode == SceneMode::D3 {
+                self.world
+                    .ecs
+                    .query::<(&Tag, &Transform3D)>()
+                    .iter()
+                    .find(|(_, (tag, _))| tag.0 == "Player")
+                    .map(|(_, (_, t))| {
+                        let right = (t.rotation * Vec3::X).normalize_or_zero();
+                        let hc = self.terrain.sample_height(t.position.x, t.position.z);
+                        let hl = self.terrain.sample_height(
+                            t.position.x - right.x * 0.28,
+                            t.position.z - right.z * 0.28,
+                        );
+                        let hr = self.terrain.sample_height(
+                            t.position.x + right.x * 0.28,
+                            t.position.z + right.z * 0.28,
+                        );
+                        (hl - hc, hr - hc)
+                    })
+                    .unwrap_or((0.0, 0.0))
+            } else {
+                (0.0, 0.0)
+            };
+            let pose = self.anim_crossfade.evaluate(&self.skinned_rig, slope_ik);
             self.renderer.update_skin_pose(&rs.queue, "builtin://hero", &pose);
         }
 
@@ -3597,6 +3650,38 @@ impl LuroEditorApp {
                 egui::FontId::proportional(11.0),
                 egui::Color32::from_rgb(203, 213, 225),
             );
+
+            // Widescreen Cinematic Sequencer Letterbox & Subtitle Overlay
+            if self.cinematic_playing {
+                let p = ui.painter_at(rect);
+                let bar_h = (rect.height() * 0.105).clamp(32.0, 68.0);
+                let top_bar = egui::Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(rect.max.x, rect.min.y + bar_h),
+                );
+                let bot_bar = egui::Rect::from_min_max(
+                    egui::pos2(rect.min.x, rect.max.y - bar_h),
+                    rect.max,
+                );
+                p.rect_filled(top_bar, 0.0, egui::Color32::from_rgba_unmultiplied(4, 6, 10, 238));
+                p.rect_filled(bot_bar, 0.0, egui::Color32::from_rgba_unmultiplied(4, 6, 10, 238));
+                if let Some(sub) = &self.cinematic_subtitle {
+                    p.text(
+                        bot_bar.center(),
+                        egui::Align2::CENTER_CENTER,
+                        sub,
+                        egui::FontId::proportional(15.5),
+                        egui::Color32::from_rgb(248, 250, 252),
+                    );
+                }
+                p.text(
+                    egui::pos2(top_bar.max.x - 16.0, top_bar.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    "[ESPACIO] Saltar Cinemática",
+                    egui::FontId::proportional(11.5),
+                    egui::Color32::from_rgb(148, 163, 184),
+                );
+            }
 
             if self.session.play_state == EditorPlayState::Playing {
                 // Live UI Canvas Overlay during Play Mode (responsive HUD + interactive touch controls!)
@@ -5995,8 +6080,11 @@ impl LuroEditorApp {
             ui.separator();
             ui.checkbox(&mut self.anim_playing, "Reproducir");
             ui.add(egui::Slider::new(&mut self.anim_speed, 0.1..=2.5).text("Vel."));
+            ui.add(egui::Slider::new(&mut self.anim_blend_duration, 0.02..=0.50).text("Cross-Fade (s)"));
+            ui.checkbox(&mut self.anim_foot_ik_enabled, "Foot IK");
             if self.skinned_rig.clips.len() >= 3 && ui.small_button("Probar Slash (F)").clicked() {
                 self.anim_clip_idx = 2;
+                self.anim_crossfade.transition_to(2, self.anim_blend_duration);
                 self.anim_time = 0.0;
                 self.anim_playing = true;
                 self.anim_attack_timer = self.skinned_rig.clips[2].duration;
@@ -6107,6 +6195,7 @@ impl LuroEditorApp {
                 let resp = cols[0].interact(nr, egui::Id::new(("sm_state", idx)), egui::Sense::click());
                 if resp.clicked() {
                     self.anim_clip_idx = idx;
+                    self.anim_crossfade.transition_to(idx, self.anim_blend_duration);
                     self.anim_time = 0.0;
                 }
             }
@@ -6182,6 +6271,67 @@ impl LuroEditorApp {
                 [egui::pos2(ph_x, tl_rect.min.y), egui::pos2(ph_x, tl_rect.max.y)],
                 egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(244, 63, 94)),
             );
+        });
+
+        ui.separator();
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Secuenciador Cinemático (Cámara + FOV + Clima + Subtítulos):");
+            if ui.small_button("Preset: Boss Reveal").clicked() {
+                self.world.cinematic_track = Some(CinematicTrack::preset_boss_reveal());
+                self.cinematic_time = 0.0;
+                self.toast("Cinemática 'BossTitanReveal' cargada en la escena");
+            }
+            if ui.small_button("Preset: Valle Aéreo").clicked() {
+                self.world.cinematic_track = Some(CinematicTrack::preset_valley_pan());
+                self.cinematic_time = 0.0;
+                self.toast("Cinemática 'EmeraldValleyIntro' cargada");
+            }
+            if ui.small_button("+ Capturar Keyframe Cámara").clicked() {
+                let track = self
+                    .world
+                    .cinematic_track
+                    .get_or_insert_with(|| CinematicTrack {
+                        name: "CustomCutscene".into(),
+                        autoplay_on_enter: true,
+                        keyframes: Vec::new(),
+                    });
+                let next_t = if track.keyframes.is_empty() {
+                    0.0
+                } else {
+                    track.duration() + 2.0
+                };
+                track.keyframes.push(CinematicKeyframe {
+                    time: next_t,
+                    camera_pos: self.camera.position.to_array(),
+                    camera_target: self.camera.target.to_array(),
+                    fov_degrees: self.camera.fov_degrees,
+                    weather: Some(self.world.environment.weather),
+                    subtitle: format!("Toma #{}: Nueva escena", track.keyframes.len() + 1),
+                });
+                self.toast(format!("Keyframe de cámara capturado en {next_t:.1}s"));
+            }
+            if let Some(track) = &mut self.world.cinematic_track {
+                ui.checkbox(&mut track.autoplay_on_enter, "Autoplay al entrar");
+                let dur = track.duration().max(0.1);
+                if self.cinematic_playing {
+                    if ui.small_button("⏹ Detener").clicked() {
+                        self.cinematic_playing = false;
+                        self.cinematic_subtitle = None;
+                    }
+                } else if ui.small_button("▶ Previsualizar").clicked() {
+                    self.cinematic_playing = true;
+                    self.cinematic_time = 0.0;
+                }
+                if ui.add(egui::Slider::new(&mut self.cinematic_time, 0.0..=dur).text("Tiempo (s)")).changed() {
+                    if let Some(s) = track.sample(self.cinematic_time) {
+                        self.camera.position = Vec3::from_array(s.camera_pos);
+                        self.camera.target = Vec3::from_array(s.camera_target);
+                        self.camera.fov_degrees = s.fov_degrees;
+                        self.cinematic_subtitle = if s.subtitle.is_empty() { None } else { Some(s.subtitle) };
+                    }
+                }
+                ui.label(format!("{} keyframes ({:.1}s)", track.keyframes.len(), dur));
+            }
         });
     }
 
@@ -7355,8 +7505,37 @@ impl eframe::App for LuroEditorApp {
         }
 
         if self.anim_playing {
-            let dur = self.skinned_rig.clips.get(self.anim_clip_idx).map(|c| c.duration).unwrap_or(1.0).max(0.05);
-            self.anim_time = (self.anim_time + dt * self.anim_speed).rem_euclid(dur);
+            self.anim_crossfade.advance(&self.skinned_rig, dt, self.anim_speed);
+            self.anim_time = self.anim_crossfade.current_time;
+        }
+        if self.cinematic_playing {
+            if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
+                self.cinematic_playing = false;
+                self.cinematic_subtitle = None;
+            } else if let Some(track) = &self.world.cinematic_track {
+                self.cinematic_time += dt;
+                if let Some(sample) = track.sample(self.cinematic_time) {
+                    self.camera.position = Vec3::from_array(sample.camera_pos);
+                    self.camera.target = Vec3::from_array(sample.camera_target);
+                    self.camera.fov_degrees = sample.fov_degrees;
+                    if let Some(w) = sample.weather {
+                        self.world.environment.weather = w;
+                    }
+                    self.cinematic_subtitle = if sample.subtitle.is_empty() {
+                        None
+                    } else {
+                        Some(sample.subtitle)
+                    };
+                    if sample.finished {
+                        self.cinematic_playing = false;
+                        self.cinematic_subtitle = None;
+                    }
+                } else {
+                    self.cinematic_playing = false;
+                }
+            } else {
+                self.cinematic_playing = false;
+            }
         }
 
         // Global Command Palette toggle (`Ctrl+K`) & Save (`Ctrl+S`) even while editing

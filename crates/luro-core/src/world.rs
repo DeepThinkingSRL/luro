@@ -35,6 +35,7 @@ pub struct LuroWorld {
     pub ui_canvas: UiCanvas,
     pub terrain_data: Option<crate::scene::TerrainHeightData>,
     pub environment: crate::scene::EnvironmentSettings,
+    pub cinematic_track: Option<crate::scene::CinematicTrack>,
     uuid_to_entity: HashMap<Uuid, EntityId>,
 }
 
@@ -48,6 +49,7 @@ impl LuroWorld {
             ui_canvas: UiCanvas::default_hud(),
             terrain_data: None,
             environment: crate::scene::EnvironmentSettings::default(),
+            cinematic_track: None,
             uuid_to_entity: HashMap::new(),
         }
     }
@@ -58,6 +60,7 @@ impl LuroWorld {
         world.ui_canvas = doc.ui_canvas.clone();
         world.terrain_data = doc.terrain_data.clone();
         world.environment = doc.environment.clone();
+        world.cinematic_track = doc.cinematic_track.clone();
         for bp in &doc.entities {
             world.spawn_blueprint(bp);
         }
@@ -388,6 +391,7 @@ impl LuroWorld {
             ui_canvas: self.ui_canvas.clone(),
             terrain_data: self.terrain_data.clone(),
             environment: self.environment.clone(),
+            cinematic_track: self.cinematic_track.clone(),
         }
     }
 }
@@ -555,5 +559,28 @@ mod tests {
         let world = LuroWorld::from_scene(&parsed);
         let exported = world.to_scene_document();
         assert_eq!(exported.terrain_data, doc.terrain_data);
+    }
+
+    #[test]
+    fn cinematic_track_roundtrips_and_interpolates_smoothly() {
+        let mut doc = SceneDocument::new("CitadelIntro", SceneMode::D3);
+        let track = crate::scene::CinematicTrack::preset_boss_reveal();
+        assert!(track.autoplay_on_enter);
+        assert!(track.duration() > 5.0);
+
+        let mid = track.sample(1.3).expect("sample midpoint");
+        assert!(!mid.finished);
+        assert!(mid.fov_degrees < 58.0 && mid.fov_degrees > 44.0);
+        assert!(!mid.subtitle.is_empty());
+
+        let end = track.sample(99.0).expect("sample end");
+        assert!(end.finished);
+        assert!((end.progress - 1.0).abs() < 1e-4);
+
+        doc.cinematic_track = Some(track);
+        let ron = doc.to_ron_pretty().expect("serialize cinematic");
+        let parsed = SceneDocument::from_ron_str(&ron).expect("parse cinematic");
+        let world = LuroWorld::from_scene(&parsed);
+        assert_eq!(world.to_scene_document().cinematic_track, doc.cinematic_track);
     }
 }
