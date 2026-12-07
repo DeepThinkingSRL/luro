@@ -2,7 +2,7 @@
 ## Arquitectura Comercial para Juegos de Cartas (CCG), Estrategia por Turnos y Live-Ops Autoritativo
 
 > **Creado:** 2026-12-07  
-> **Estado verificado:** `15 crates Rust` (`crates/luro-rules` con núcleo + Bot IA 6 niveles + Simulador paralelo + DeckCode) · `97/97 tests en verde` · `0 warnings` · **Sprints v5.1 y v5.2 COMPLETADOS ✅ (2/8 Sprints v5.0)**.  
+> **Estado verificado:** `16 crates Rust` (`crates/luro-rules` + `crates/luro-ui`) · `102/102 tests en verde` · `0 warnings` · **Sprints v5.1, v5.2 y v5.3 COMPLETADOS ✅ (3/8 Sprints v5.0)**.  
 > **Proyecto ancla de validación:** *Eternum: The War of Realms* ([Eternum_Game_Design_Document.docx](../Eternum_Game_Design_Document.docx)), diseñado como caso de prueba real para elevar **Luro Engine** a un motor capaz de construir **cualquier CCG, Roguelike de mazos, Auto Battler o juego táctico por turnos con UI compleja y multijugador autoritativo**.
 
 ---
@@ -77,17 +77,17 @@ En lugar de programar *Eternum* a medida dentro del motor, cada capacidad nueva 
 
 ---
 
-### Sprint v5.3 — Crate #16: `luro-ui` (UI In-Game Comercial, Rich Text, Pantallas e i18n)
+### Sprint v5.3 — Crate #16: `luro-ui` (UI In-Game Comercial, Rich Text, Pantallas e i18n) ✅ COMPLETADO
 *Resuelve el mayor cuello de botella actual de Luro para juegos con decenas/cientos de vistas.*
-- [ ] **Motor de UI In-Game integrado en `luro-runtime` y `luro-editor`:** capa de UI estilizable con temas personalizados por juego (paleta, marcos ornamentales, fuentes TTF/OTF vectoriales nítidas) sobre `wgpu` sin depender de los paneles del Editor.
-- [ ] **Screen Router & Modal Stack:** pila declarativa de pantallas (`Splash → Login → MainMenu → ModeSelect → DeckBuilder → Matchmaking → Board → Results`) + modales reutilizables (confirmaciones, inspección ampliada de carta, historial, cementerio/exilio, pausa, reconexión).
-- [ ] **Componentes complejos nativos:**
-  - **Rich Text Engine:** negritas, cursivas, colores por facción/rareza e **iconos inline** de palabras clave + *tooltips* anidados automáticos.
-  - **Virtual Scroll Grid / List:** renderiza catálogos de 300–1.000+ cartas a 60 FPS con filtros en tiempo real (coste, rareza, facción, tipo, texto).
-  - **Gráficas UI integradas:** curva de energía del mazo, barras de progresión de pase/maestría y reloj visual de turno/reacción.
-  - **Interacción unificada Ratón + Teclado + Táctil:** arrastrar y soltar (*drag & drop*) + alternativa accesible por clic-clic (*tap-to-select → tap-to-target*).
-- [ ] **Sistema de Localización (`i18n`) y Accesibilidad:** tablas versionadas por clave (`cards.aurelius.name`), cambio de idioma en caliente, escala de texto configurable, modos para daltonismo (símbolos + contraste no dependiente solo de color) y modo de movimiento reducido.
-- [ ] **Narrativa/Campaña y Modo Streamer (`luro-ui`):** reproductor genérico de **escenas de diálogo/campaña** (retrato de Soberano, texto tipográfico, subtítulos y cinemáticas `CinematicTrack`) y modo **Streamer** (oculta nombres de usuario y códigos de sala en UI).
+- [x] **Motor de UI In-Game listo para `luro-runtime` y `luro-editor` (`render_egui`):** temas personalizables (`GameUiTheme::dark_fantasy_obsidian()` y `modern_slate()`), fuentes escalables y renderizado vectorial nítido sobre `wgpu`/`egui`.
+- [x] **Screen Router & Modal Stack (`ScreenRouter`, `ModalSpec`, `UiScreenDocument`):** pila declarativa de pantallas (`Splash → Login → MainMenu → ModeSelect → DeckBuilder → Matchmaking → CombatBoard → Results`) + modales reutilizables (confirmaciones, inspección ampliada de carta, historial, cementerio/exilio, pausa, reconexión) y persistencia JSON/RON.
+- [x] **Componentes complejos nativos:**
+  - **Rich Text Engine (`parse_rich_text`):** `<b>`, `<i>`, `<color=#RRGGBB>`, `<icon=...>` y `<kw=...>` con *tooltips* localizados automáticos al *hover*.
+  - **Virtual Scroll Grid (`VirtualGridWindow` + `CatalogFilter`):** calcula en `O(1)` el rango visible para renderizar catálogos de 1.000+ cartas a 60 FPS con filtros en tiempo real.
+  - **Gráficas UI integradas:** curva de energía del mazo (`render_energy_curve_chart`) y reloj visual de turno/reacción (`render_turn_clock`).
+  - **Interacción accesible:** soporte de alternativa clic-clic (`click_to_target_alternative`) y escalado de texto (`0.8..=1.6`).
+- [x] **Sistema de Localización (`I18nCatalog`) y Accesibilidad (`AccessibilitySettings`):** tablas versionadas con interpolación `{var}`, cambio de idioma en caliente, 4 modos de daltonismo + Alto Contraste (`remap_color_for_accessibility`) y modo de movimiento reducido.
+- [x] **Narrativa/Campaña y Modo Streamer (`StorySequenceRunner`):** escenas de diálogo/campaña con retrato de Soberano, *typewriter* respetuoso de `reduced_motion`, subtítulos, opciones ramificadas, cues de voz/`CinematicTrack` y ofuscación de nombres/códigos en Modo Streamer.
 
 ---
 

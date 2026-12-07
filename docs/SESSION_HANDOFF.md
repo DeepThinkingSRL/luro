@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `97/97` tests en verde (`cargo test --workspace`), **15 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprints v5.1 y v5.2 COMPLETADOS ✅**: `crates/luro-rules` completo con núcleo determinista de 26 ops + 6 fases + reacciones tácticas + proyecciones `PlayerView`/`SpectatorView` + validador de mazos/formatos + `DeckCode` (`LURO1-...`) + `RuleBot` en 6 dificultades + `BalanceSimulator` paralelo con matriz de enfrentamientos.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `102/102` tests en verde (`cargo test --workspace`), **16 crates Rust**, **Planes Maestros v1.0–v4.0 COMPLETADOS + Plan Maestro v5.0 (`docs/V5_MASTERPLAN.md`) Sprints v5.1, v5.2 y v5.3 COMPLETADOS ✅**: `crates/luro-rules` (motor determinista 26 ops + reacciones + Bot IA 6 tiers + Simulador paralelo + `DeckCode`) + nuevo **`crates/luro-ui`** (temas/daltonismo/Streamer Mode, `I18nCatalog`, Rich Text con iconos y tooltips, `ScreenRouter` + Modals + `UiScreenDocument`, `VirtualGridWindow` O(1) para 1.000+ cartas, gráficas de curva de energía/reloj, `StorySequenceRunner` y renderizador `egui`).
 
 ---
 

@@ -1901,6 +1901,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "luro-ui"
+version = "0.2.0-alpha.1"
+dependencies = [
+ "egui",
+ "ron",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "luro-vault"
 version = "0.2.0-alpha.1"
 dependencies = [

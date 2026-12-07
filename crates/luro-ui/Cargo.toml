@@ -1,0 +1,13 @@
+[package]
+name = "luro-ui"
+description = "Commercial in-game UI framework for Luro Engine: ScreenRouter, Modals, Rich Text with inline icons/tooltips, Virtual Scroll for 1000+ cards, i18n, Accessibility/Colorblindness, Streamer Mode, and Campaign Story Runner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+egui.workspace = true
+ron.workspace = true
+serde.workspace = true
+serde_json.workspace = true
