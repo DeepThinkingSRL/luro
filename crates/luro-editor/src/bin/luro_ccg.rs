@@ -1,32 +1,38 @@
-//! Luro Engine Interactive 1v1 CCG Tabletop Client (`luro-ccg`).
+//! Luro Engine — Living 3D Cards Interactive CCG Client (`luro-ccg`).
 //!
-//! 100% generic, data-driven interactive card game runner powered by:
-//! - `luro-rules` (deterministic 6-phase engine, 26 atomic ops, tactical reactions, 6-tier `RuleBot`, replays)
-//! - `luro-ui` (Dark Fantasy Obsidian theme, rich text keyword tooltips, accessibility, turn clock, i18n)
-//! - `luro-stdlib::tabletop` (hand fan arcs, 7-slot board layout, Quadratic Bézier targeting arrow, easing)
-//! - `luro-audio` (procedural combat SFX + `AdaptiveAudioDirector` intensity stems + ambient soundtrack)
-//!
-//! Usage:
-//!   cargo run --bin luro-ccg
-//!   cargo run --bin luro-ccg -- examples/eternum_vertical_slice
+//! Combines a live 3D PBR `wgpu` arena (`WgpuSceneRenderer` + dynamic lights + GPU particles +
+//! 3D creature figures synced with `RuleEngine`) with full-screen Living 3D Cards:
+//! - Procedural dark-fantasy portrait artwork (`CardArtAtlas`, auto-overridden by `assets/cards/<id>.png`)
+//! - Physical Drag & Drop + Click-to-Target with marching glowing Bézier targeting arrows
+//! - Physical combat lunges (`ActiveLunge`), curved `SpellBolt` projectiles, `FlyingCardAnim` (Draw/Summon/EnemyReveal)
+//! - 60–144 FPS physics particle bursts, shockwave rings, hit-flashes, 3D camera trauma & Foil shimmer
+//! - Circular monumental Sovereigns, glowing radial Energy & Reaction Reserve gems, floating auto-fade log & cursor tooltips
 
 use eframe::egui;
-use glam::Vec3;
+use glam::{EulerRot, Quat, Vec3};
 use luro_audio::{
     AdaptiveAudioDirector, AmbientMusicMood, AudioBus, AudioEngine, ProceduralSfxPreset,
 };
+use luro_core::{
+    EntityBlueprint, LightComponent, LightKind, LuroWorld, MeshComponent, Name,
+    ParticleEmitterComponent, SceneDocument, SceneMode, Transform3D,
+};
+use luro_editor::ccg_vfx::{
+    paint_animated_bezier_arrow, paint_foil_shimmer, CardArtAtlas, CcgVfxEngine, FlyingCardAnim,
+};
+use luro_render::{RenderOverlayOptions, ViewportCamera, WgpuSceneRenderer};
 use luro_rules::{
     BotDifficulty, CardCatalog, CardDefinition, CardInstance, CardType, DeckList,
     DeterministicRng, EntityInstanceId, Keyword, MatchOutcome, MatchStatus, PlayerId, PlayerView,
     Rarity, RuleBot, RuleCommand, RuleCommandEnvelope, RuleEngine, RuleEvent, RuleEventKind,
     RuleOp, RulesetConfig, TargetFilter, TargetRef, TriggerKind,
 };
-use luro_stdlib::tabletop::{AnimationSpeedMode, Easing, QuadraticBezier, Tabletop25DLayout};
+use luro_stdlib::tabletop::{AnimationSpeedMode, Tabletop25DLayout};
 use luro_ui::{
-    render_rich_text, render_turn_clock, rgba8_to_egui, AccessibilitySettings, GameUiTheme,
-    I18nCatalog, TurnClockState,
+    render_rich_text, render_turn_clock, AccessibilitySettings, GameUiTheme, I18nCatalog,
+    TurnClockState,
 };
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
@@ -47,22 +53,29 @@ enum TargetingMode {
         def_id: String,
         filter: TargetFilter,
         source_pos: egui::Pos2,
+        is_drag: bool,
+    },
+    DragUntargetedCard {
+        instance_id: EntityInstanceId,
+        def_id: String,
+        cost: u32,
+        rarity: Rarity,
     },
     Attack {
         attacker: TargetRef,
         creatures_only: bool,
         source_pos: egui::Pos2,
+        is_drag: bool,
     },
     ReorganizeHand,
 }
 
-#[derive(Debug, Clone)]
-struct FloatingPopup {
-    text: String,
-    color: egui::Color32,
-    anchor: egui::Pos2,
-    elapsed: f32,
-    duration: f32,
+struct ArenaTarget3D {
+    width: u32,
+    height: u32,
+    _texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    egui_id: egui::TextureId,
 }
 
 struct LuroCcgApp {
@@ -73,6 +86,18 @@ struct LuroCcgApp {
     i18n: I18nCatalog,
     theme: GameUiTheme,
     accessibility: AccessibilitySettings,
+
+    // Live 3D PBR Arena (`wgpu`)
+    renderer: WgpuSceneRenderer,
+    arena_target: Option<ArenaTarget3D>,
+    arena_world: LuroWorld,
+    arena_camera: ViewportCamera,
+    arena_time: f32,
+    live_3d_entities: HashMap<EntityInstanceId, uuid::Uuid>,
+
+    // Living Cards Artwork & 60-144 FPS VFX Engine
+    art: CardArtAtlas,
+    vfx: CcgVfxEngine,
 
     // Setup selections
     screen: AppScreen,
@@ -91,18 +116,15 @@ struct LuroCcgApp {
     cmd_counter: u64,
     mulligan_marks: BTreeSet<EntityInstanceId>,
     targeting: Option<TargetingMode>,
-    hovered_card: Option<CardDefinition>,
-    hovered_instance_stats: Option<(i32, i32, i32)>,
+    hovered_card: Option<(CardDefinition, Option<(i32, i32, i32)>, egui::Pos2)>,
     turn_clock: TurnClockState,
-    combat_log: VecDeque<String>,
-    popups: Vec<FloatingPopup>,
     entity_rects: HashMap<EntityInstanceId, egui::Rect>,
     sovereign_rects: [Option<egui::Rect>; 2],
-    screen_shake: f32,
-    banner_msg: Option<(String, egui::Color32, f32)>,
+    deck_rects: [Option<egui::Rect>; 2],
+    banner_msg: Option<(String, egui::Color32, f32, f32)>,
     last_replay_saved: Option<String>,
 
-    // Audio & frame timing
+    // Audio & timing
     audio: AudioEngine,
     audio_director: AdaptiveAudioDirector,
     last_frame: Instant,
@@ -110,7 +132,32 @@ struct LuroCcgApp {
 
 impl LuroCcgApp {
     fn new(cc: &eframe::CreationContext<'_>, project_dir: PathBuf) -> Self {
-        install_clean_os_fonts(&cc.egui_ctx);
+        install_epic_os_fonts(&cc.egui_ctx);
+
+        let render_state = cc
+            .wgpu_render_state
+            .as_ref()
+            .expect("luro-ccg requires eframe wgpu backend");
+        let renderer = WgpuSceneRenderer::new(
+            &render_state.device,
+            &render_state.queue,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+        );
+
+        let scene_file = project_dir.join("scenes/main.lscene");
+        let arena_world = SceneDocument::load_from_file(&scene_file)
+            .map(|mut doc| {
+                // Remove static sample cards from the arena so LIVE 3D cards occupy the slots dynamically!
+                doc.entities.retain(|e| {
+                    !e.name.starts_with("Card_") && !e.name.starts_with("PlayerHandCard_")
+                });
+                LuroWorld::from_scene(&doc)
+            })
+            .unwrap_or_else(|_| LuroWorld::new("EternumArena", SceneMode::D3));
+
+        let mut arena_camera = ViewportCamera::default();
+        arena_camera.position = Vec3::new(0.0, 11.4, 10.6);
+        arena_camera.target = Vec3::new(0.0, 0.35, 0.25);
 
         let ruleset: RulesetConfig = fs::read_to_string(project_dir.join("rules/ruleset.json"))
             .ok()
@@ -130,13 +177,14 @@ impl LuroCcgApp {
             .unwrap_or_else(I18nCatalog::with_default_ccg_keywords);
 
         let mut audio = AudioEngine::new_with_hardware();
-        audio.set_bus_volume(AudioBus::Music, 0.35);
+        audio.set_bus_volume(AudioBus::Music, 0.32);
         audio.set_bus_volume(AudioBus::Sfx, 0.72);
 
         let selected_bot_deck = if decks.len() > 1 { 1 } else { 0 };
         let seed = current_seed();
 
         Self {
+            art: CardArtAtlas::new(project_dir.clone()),
             project_dir,
             ruleset,
             catalog,
@@ -144,6 +192,13 @@ impl LuroCcgApp {
             i18n,
             theme: GameUiTheme::dark_fantasy_obsidian(),
             accessibility: AccessibilitySettings::default(),
+            renderer,
+            arena_target: None,
+            arena_world,
+            arena_camera,
+            arena_time: 0.0,
+            live_3d_entities: HashMap::new(),
+            vfx: CcgVfxEngine::default(),
             screen: AppScreen::Setup,
             selected_player_deck: 0,
             selected_bot_deck,
@@ -159,24 +214,208 @@ impl LuroCcgApp {
             mulligan_marks: BTreeSet::new(),
             targeting: None,
             hovered_card: None,
-            hovered_instance_stats: None,
             turn_clock: TurnClockState {
                 remaining_seconds: 60.0,
                 total_seconds: 60.0,
                 is_reaction_window: false,
                 is_own_turn: true,
             },
-            combat_log: VecDeque::new(),
-            popups: Vec::new(),
             entity_rects: HashMap::new(),
             sovereign_rects: [None, None],
-            screen_shake: 0.0,
+            deck_rects: [None, None],
             banner_msg: None,
             last_replay_saved: None,
             audio,
             audio_director: AdaptiveAudioDirector::default(),
             last_frame: Instant::now(),
         }
+    }
+
+    fn ensure_arena_target(
+        &mut self,
+        render_state: &eframe::egui_wgpu::RenderState,
+        width: u32,
+        height: u32,
+    ) {
+        let w = width.clamp(128, 3840);
+        let h = height.clamp(128, 2160);
+        if self
+            .arena_target
+            .as_ref()
+            .is_some_and(|t| t.width == w && t.height == h)
+        {
+            return;
+        }
+        let texture = render_state.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("luro_ccg_3d_arena_tex"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.renderer.format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut egui_renderer = render_state.renderer.write();
+        let egui_id = if let Some(old) = &self.arena_target {
+            egui_renderer.update_egui_texture_from_wgpu_texture(
+                &render_state.device,
+                &view,
+                wgpu::FilterMode::Linear,
+                old.egui_id,
+            );
+            old.egui_id
+        } else {
+            egui_renderer.register_native_texture(
+                &render_state.device,
+                &view,
+                wgpu::FilterMode::Linear,
+            )
+        };
+        self.arena_target = Some(ArenaTarget3D {
+            width: w,
+            height: h,
+            _texture: texture,
+            view,
+            egui_id,
+        });
+    }
+
+    fn animate_and_sync_3d_arena(&mut self, dt: f32, ctx: &egui::Context, viewport: egui::Rect) {
+        self.arena_time += dt;
+        let t = self.arena_time;
+
+        // Smooth camera parallax following cursor + 3D trauma shake on combat hits!
+        let (px, py) = ctx
+            .pointer_hover_pos()
+            .map(|p| {
+                let nx = ((p.x - viewport.center().x) / viewport.width().max(1.0)).clamp(-0.5, 0.5);
+                let ny = ((p.y - viewport.center().y) / viewport.height().max(1.0)).clamp(-0.5, 0.5);
+                (nx, ny)
+            })
+            .unwrap_or((0.0, 0.0));
+
+        let trauma = self.vfx.camera_trauma * self.vfx.camera_trauma;
+        let shake_x = if trauma > 0.001 { (t * 62.0).sin() * trauma * 0.55 } else { 0.0 };
+        let shake_y = if trauma > 0.001 { (t * 49.0).cos() * trauma * 0.35 } else { 0.0 };
+
+        let goal_pos = Vec3::new(
+            px * 1.4 + (t * 0.35).sin() * 0.25 + shake_x,
+            11.35 + (t * 0.55).cos() * 0.14 + shake_y,
+            10.55 + py * 0.7,
+        );
+        let smooth = (dt * 4.5).min(1.0);
+        self.arena_camera.position = self.arena_camera.position.lerp(goal_pos, smooth);
+        self.arena_camera.target = Vec3::new(px * 0.35 + shake_x * 0.3, 0.35, 0.25);
+
+        // Spin & levitate the central Eternum Arcane Rift Crystal & Sovereign Altars in real 3D!
+        for (_ent, (name, tr)) in self.arena_world.ecs.query_mut::<(&Name, &mut Transform3D)>() {
+            if name.0 == "EternumRiftCrystal" {
+                tr.position.y = 1.15 + (t * 2.1).sin() * 0.18;
+                tr.rotation = Quat::from_euler(EulerRot::YXZ, t * 1.25, 0.15, 0.0);
+            } else if name.0.starts_with("SovereignAltar_") {
+                tr.position.y = 1.05 + (t * 1.8).cos() * 0.10;
+                tr.rotation = Quat::from_euler(EulerRot::YXZ, -t * 0.8, 0.0, 0.0);
+            }
+        }
+
+        // Sync LIVE 3D Creature Figures on the 3D obsidian board slots with `RuleEngine`!
+        let mut active_ids: BTreeSet<EntityInstanceId> = BTreeSet::new();
+        if let Some(eng) = &self.engine {
+            for (side_idx, player) in eng.state.players.iter().enumerate() {
+                let is_enemy = side_idx == BOT_PLAYER as usize;
+                let slots =
+                    Tabletop25DLayout::compute_board_slots(player.board.len(), 7, None, is_enemy);
+                for (slot_i, inst) in player.board.iter().enumerate() {
+                    active_ids.insert(inst.instance_id);
+                    let x = slots.get(slot_i).map(|s| s.position.x * 1.15).unwrap_or(0.0);
+                    let z = if is_enemy { -1.75 } else { 1.75 };
+                    let bob = ((t * 2.6) + (inst.instance_id as f32)).sin() * 0.06;
+                    let def = self.catalog.get_card(&inst.def_id).ok();
+                    let is_legendary = def.is_some_and(|d| d.rarity == Rarity::Legendary);
+
+                    if let Some(&world_uuid) = self.live_3d_entities.get(&inst.instance_id) {
+                        if let Some(ent) = self.arena_world.entity_by_uuid(world_uuid) {
+                            if let Ok(mut tr) = self.arena_world.ecs.get::<&mut Transform3D>(ent) {
+                                tr.position = tr.position.lerp(
+                                    Vec3::new(x, 0.85 + bob, z),
+                                    (dt * 10.0).min(1.0),
+                                );
+                                tr.rotation = Quat::from_euler(
+                                    EulerRot::YXZ,
+                                    if is_enemy { std::f32::consts::PI } else { 0.0 }
+                                        + (t * 0.9 + inst.instance_id as f32).sin() * 0.14,
+                                    0.0,
+                                    0.0,
+                                );
+                            }
+                        }
+                    } else {
+                        // Spawn a glowing 3D Living Figurine onto the 3D obsidian slot!
+                        let mut bp = EntityBlueprint::new(format!("Live3D_{}", inst.instance_id));
+                        bp.transform = Transform3D::from_xyz(x, 0.85, z);
+                        bp.transform.scale = if is_legendary {
+                            Vec3::new(0.62, 1.15, 0.62)
+                        } else {
+                            Vec3::new(0.46, 0.82, 0.46)
+                        };
+                        let base_col = if inst.has_shield() {
+                            [0.32, 0.82, 1.0, 1.0]
+                        } else if !is_enemy {
+                            [0.98, 0.82, 0.30, 1.0]
+                        } else {
+                            [0.92, 0.18, 0.24, 1.0]
+                        };
+                        let mut mesh = MeshComponent::primitive(
+                            if is_legendary {
+                                "builtin://crystal"
+                            } else {
+                                "builtin://tower"
+                            },
+                            base_col,
+                        );
+                        mesh.metallic = 0.82;
+                        mesh.roughness = 0.18;
+                        bp.mesh = Some(mesh);
+                        if is_legendary || inst.has_shield() {
+                            bp.particle_emitter = Some(if !is_enemy {
+                                ParticleEmitterComponent::sparks()
+                            } else {
+                                ParticleEmitterComponent::fire()
+                            });
+                            bp.light = Some(LightComponent {
+                                kind: LightKind::Point,
+                                color: [base_col[0], base_col[1], base_col[2]],
+                                intensity: 2.6,
+                                shadows: false,
+                            });
+                        }
+                        bp.tag = Some("Live3DCreature".into());
+                        let spawned_uuid = bp.uuid;
+                        let _ = self.arena_world.spawn_blueprint(&bp);
+                        self.live_3d_entities.insert(inst.instance_id, spawned_uuid);
+                    }
+                }
+            }
+        }
+
+        // Despawn 3D figures whose creatures died or left the board
+        let stale: Vec<(EntityInstanceId, uuid::Uuid)> = self
+            .live_3d_entities
+            .iter()
+            .filter(|(eid, _)| !active_ids.contains(eid))
+            .map(|(&eid, &u)| (eid, u))
+            .collect();
+        for (eid, u) in stale {
+            let _ = self.arena_world.despawn_by_uuid(u);
+            self.live_3d_entities.remove(&eid);
+        }
+        self.arena_world.propagate_transforms();
     }
 
     fn start_new_match(&mut self) {
@@ -201,12 +440,11 @@ impl LuroCcgApp {
                 self.engine = Some(eng);
                 self.bot = RuleBot::new(self.bot_difficulty);
                 self.bot_rng = DeterministicRng::from_seed(seed ^ 0xA5A5_5555);
-                self.bot_think_timer = 0.45;
+                self.bot_think_timer = 0.55;
                 self.cmd_counter = 0;
                 self.mulligan_marks.clear();
                 self.targeting = None;
-                self.combat_log.clear();
-                self.popups.clear();
+                self.vfx = CcgVfxEngine::default();
                 self.last_replay_saved = None;
                 self.turn_clock = TurnClockState {
                     remaining_seconds: self.ruleset.turn_clock_seconds as f32,
@@ -214,14 +452,14 @@ impl LuroCcgApp {
                     is_reaction_window: false,
                     is_own_turn: true,
                 };
-                self.push_log(format!(
-                    "Duelo iniciado: {} vs {} (Bot {:?})",
-                    p_deck.name, b_deck.name, self.bot_difficulty
-                ));
+                self.vfx.push_floating_log(
+                    format!("{} vs {}", p_deck.name, b_deck.name),
+                    false,
+                );
                 self.show_banner(
-                    "FASE DE MULLIGAN — Elige cartas a reemplazar",
+                    "MULLIGAN — Elige tus cartas iniciales",
                     egui::Color32::from_rgb(245, 200, 82),
-                    2.4,
+                    2.2,
                 );
                 self.play_sfx(ProceduralSfxPreset::UiClick);
                 if self.sound_enabled && !self.music_started {
@@ -232,7 +470,7 @@ impl LuroCcgApp {
             }
             Err(e) => {
                 self.show_banner(
-                    &format!("Error al iniciar duelo: {e}"),
+                    &format!("Error: {e}"),
                     egui::Color32::from_rgb(248, 113, 113),
                     3.0,
                 );
@@ -246,43 +484,32 @@ impl LuroCcgApp {
         }
     }
 
-    fn push_log(&mut self, line: impl Into<String>) {
-        self.combat_log.push_front(line.into());
-        while self.combat_log.len() > 60 {
-            self.combat_log.pop_back();
-        }
-    }
-
     fn show_banner(&mut self, msg: &str, color: egui::Color32, secs: f32) {
-        self.banner_msg = Some((msg.to_string(), color, secs));
+        self.banner_msg = Some((msg.to_string(), color, secs, secs));
     }
 
-    fn spawn_popup_at_target(&mut self, target: TargetRef, text: String, color: egui::Color32) {
-        let pos = match target {
+    fn target_pos(&self, target: TargetRef) -> egui::Pos2 {
+        match target {
             TargetRef::Sovereign(pid) => self
                 .sovereign_rects
                 .get(pid as usize)
                 .and_then(|r| *r)
                 .map(|r| r.center())
-                .unwrap_or(egui::pos2(680.0, if pid == 0 { 620.0 } else { 110.0 })),
+                .unwrap_or(egui::pos2(720.0, if pid == 0 { 640.0 } else { 115.0 })),
             TargetRef::Entity(eid) => self
                 .entity_rects
                 .get(&eid)
                 .map(|r| r.center())
-                .unwrap_or(egui::pos2(680.0, 360.0)),
-        };
-        let dur = match self.anim_speed {
-            AnimationSpeedMode::Full => 1.35,
-            AnimationSpeedMode::Fast => 0.85,
-            AnimationSpeedMode::ReducedMotion | AnimationSpeedMode::Competitive => 0.65,
-        };
-        self.popups.push(FloatingPopup {
-            text,
-            color,
-            anchor: pos,
-            elapsed: 0.0,
-            duration: dur,
-        });
+                .unwrap_or(egui::pos2(720.0, 380.0)),
+        }
+    }
+
+    fn speed_mult(&self) -> f32 {
+        match self.anim_speed {
+            AnimationSpeedMode::Full => 1.0,
+            AnimationSpeedMode::Fast => 1.75,
+            AnimationSpeedMode::ReducedMotion | AnimationSpeedMode::Competitive => 2.4,
+        }
     }
 
     fn submit_command(&mut self, actor: PlayerId, command: RuleCommand) -> bool {
@@ -311,9 +538,9 @@ impl LuroCcgApp {
             Err(err) => {
                 if actor == HUMAN_PLAYER {
                     self.show_banner(
-                        &format!("Acción ilegal: {err}"),
+                        &format!("{err}"),
                         egui::Color32::from_rgb(248, 113, 113),
-                        2.0,
+                        1.8,
                     );
                     self.play_sfx(ProceduralSfxPreset::UiClick);
                 }
@@ -323,6 +550,7 @@ impl LuroCcgApp {
     }
 
     fn process_rule_events(&mut self, events: &[RuleEvent]) {
+        let mult = self.speed_mult();
         for ev in events {
             match &ev.kind {
                 RuleEventKind::TurnStarted {
@@ -331,29 +559,48 @@ impl LuroCcgApp {
                     current_energy,
                     ..
                 } => {
-                    let who = if *player == HUMAN_PLAYER {
-                        "TU TURNO"
-                    } else {
-                        "TURNO RIVAL"
-                    };
-                    let col = if *player == HUMAN_PLAYER {
-                        egui::Color32::from_rgb(245, 200, 82)
-                    } else {
-                        egui::Color32::from_rgb(248, 113, 113)
-                    };
+                    let is_mine = *player == HUMAN_PLAYER;
                     self.turn_clock = TurnClockState {
                         remaining_seconds: self.ruleset.turn_clock_seconds as f32,
                         total_seconds: self.ruleset.turn_clock_seconds as f32,
                         is_reaction_window: false,
-                        is_own_turn: *player == HUMAN_PLAYER,
+                        is_own_turn: is_mine,
                     };
                     self.show_banner(
-                        &format!("{who} — Turno {turn_number} ({current_energy} Energía)"),
-                        col,
-                        1.5,
+                        &format!(
+                            "{} — TURNO {turn_number} ({current_energy}⚡)",
+                            if is_mine { "TU TURNO" } else { "TURNO DEL RIVAL" }
+                        ),
+                        if is_mine {
+                            egui::Color32::from_rgb(255, 214, 92)
+                        } else {
+                            egui::Color32::from_rgb(248, 113, 113)
+                        },
+                        1.45,
                     );
-                    self.push_log(format!("Turno {turn_number}: {who} ({current_energy} energía)"));
                     self.play_sfx(ProceduralSfxPreset::CoinPickup);
+                }
+                RuleEventKind::CardDrawn { player, .. } => {
+                    let deck_p = self
+                        .deck_rects
+                        .get(*player as usize)
+                        .and_then(|r| *r)
+                        .map(|r| r.center())
+                        .unwrap_or(egui::pos2(1320.0, if *player == 0 { 720.0 } else { 140.0 }));
+                    let hand_p = egui::pos2(720.0, if *player == 0 { 780.0 } else { 40.0 });
+                    self.vfx.spawn_flying_card(FlyingCardAnim {
+                        title: String::new(),
+                        cost: 0,
+                        rarity: Rarity::Common,
+                        is_card_back: true,
+                        start: deck_p,
+                        end: hand_p,
+                        elapsed: 0.0,
+                        duration: 0.42 / mult,
+                        hold_center: false,
+                        burst_color: None,
+                        burst_done: true,
+                    });
                 }
                 RuleEventKind::CardPlayed {
                     player,
@@ -361,9 +608,32 @@ impl LuroCcgApp {
                     energy_spent,
                     ..
                 } => {
-                    let who = if *player == HUMAN_PLAYER { "Tú" } else { "Rival" };
+                    let is_enemy = *player == BOT_PLAYER;
                     let name = pretty_card_name(def_id);
-                    self.push_log(format!("{who} jugó {name} ({energy_spent} energía)"));
+                    let def = self.catalog.get_card(def_id).ok();
+                    let rarity = def.map(|d| d.rarity).unwrap_or(Rarity::Common);
+                    let start = egui::pos2(720.0, if is_enemy { 50.0 } else { 760.0 });
+                    let end = egui::pos2(720.0, if is_enemy { 285.0 } else { 495.0 });
+                    let burst_col = if is_enemy {
+                        egui::Color32::from_rgb(248, 86, 98)
+                    } else {
+                        egui::Color32::from_rgb(255, 212, 82)
+                    };
+                    self.vfx.spawn_flying_card(FlyingCardAnim {
+                        title: name.clone(),
+                        cost: *energy_spent,
+                        rarity,
+                        is_card_back: false,
+                        start,
+                        end,
+                        elapsed: 0.0,
+                        duration: (if is_enemy { 0.88 } else { 0.45 }) / mult,
+                        hold_center: is_enemy,
+                        burst_color: Some(burst_col),
+                        burst_done: false,
+                    });
+                    self.vfx
+                        .push_floating_log(format!("{name} ({energy_spent}⚡)"), is_enemy);
                     self.play_sfx(ProceduralSfxPreset::Jump);
                 }
                 RuleEventKind::CreatureSummoned {
@@ -372,15 +642,28 @@ impl LuroCcgApp {
                     def_id,
                     ..
                 } => {
-                    let name = pretty_card_name(def_id);
+                    let pos = self.target_pos(TargetRef::Entity(*instance_id));
                     let col = if *player == HUMAN_PLAYER {
-                        egui::Color32::from_rgb(250, 204, 21)
+                        egui::Color32::from_rgb(255, 212, 82)
                     } else {
-                        egui::Color32::from_rgb(248, 113, 113)
+                        egui::Color32::from_rgb(239, 68, 68)
                     };
-                    self.spawn_popup_at_target(TargetRef::Entity(*instance_id), name, col);
+                    self.vfx.spawn_shockwave(pos, 78.0, col);
+                    self.vfx.spawn_burst(pos, col, 26, 0.9);
+                    self.vfx
+                        .spawn_popup(pos, pretty_card_name(def_id), col, false);
                 }
-                RuleEventKind::AttackDeclared { .. } => {
+                RuleEventKind::AttackDeclared { attacker, target } => {
+                    let a_pos = self.target_pos(*attacker);
+                    let t_pos = self.target_pos(*target);
+                    self.vfx.trigger_lunge(
+                        *attacker,
+                        *target,
+                        a_pos,
+                        t_pos,
+                        egui::Color32::from_rgb(255, 92, 62),
+                        mult,
+                    );
                     self.play_sfx(ProceduralSfxPreset::SwordSlash);
                 }
                 RuleEventKind::ReactionWindowOpened { responder, trigger } => {
@@ -393,7 +676,7 @@ impl LuroCcgApp {
                         };
                         self.show_banner(
                             &format!("¡VENTANA DE REACCIÓN! ({trigger:?})"),
-                            egui::Color32::from_rgb(56, 189, 248),
+                            egui::Color32::from_rgb(168, 85, 247),
                             2.2,
                         );
                         self.play_sfx(ProceduralSfxPreset::ShieldParry);
@@ -402,45 +685,64 @@ impl LuroCcgApp {
                 RuleEventKind::ReactionPlayed {
                     responder, def_id, ..
                 } => {
-                    let who = if *responder == HUMAN_PLAYER {
-                        "Tú"
-                    } else {
-                        "Rival"
-                    };
                     let name = pretty_card_name(def_id);
-                    self.push_log(format!("¡REACCIÓN! {who} activó {name}"));
+                    let pos = self.target_pos(TargetRef::Sovereign(*responder));
+                    self.vfx
+                        .spawn_shockwave(pos, 110.0, egui::Color32::from_rgb(168, 85, 247));
+                    self.vfx
+                        .spawn_burst(pos, egui::Color32::from_rgb(192, 132, 252), 34, 1.15);
                     self.show_banner(
                         &format!("¡REACCIÓN: {name}!"),
-                        egui::Color32::from_rgb(168, 85, 247),
-                        1.6,
+                        egui::Color32::from_rgb(192, 132, 252),
+                        1.5,
+                    );
+                    self.vfx.push_floating_log(
+                        format!("Reacción: {name}"),
+                        *responder == BOT_PLAYER,
                     );
                     self.play_sfx(ProceduralSfxPreset::ShieldParry);
                 }
                 RuleEventKind::DamagePrevented { target, amount, .. } => {
-                    self.spawn_popup_at_target(
-                        *target,
-                        format!("ESCUDO -{amount}"),
-                        egui::Color32::from_rgb(56, 189, 248),
-                    );
+                    let pos = self.target_pos(*target);
+                    let cyan = egui::Color32::from_rgb(56, 189, 248);
+                    self.vfx.spawn_shockwave(pos, 72.0, cyan);
+                    self.vfx.spawn_burst(pos, cyan, 26, 1.0);
+                    self.vfx
+                        .spawn_popup(pos, format!("ESCUDO -{amount}"), cyan, true);
                     self.play_sfx(ProceduralSfxPreset::ShieldParry);
                 }
                 RuleEventKind::DamageDealt {
+                    source,
                     target,
                     effective_amount,
                     ..
                 } => {
                     if *effective_amount > 0 {
-                        self.spawn_popup_at_target(
-                            *target,
-                            format!("-{effective_amount}"),
-                            egui::Color32::from_rgb(248, 113, 113),
-                        );
-                        if !self.accessibility.reduced_motion
-                            && self.anim_speed != AnimationSpeedMode::ReducedMotion
-                        {
-                            self.screen_shake =
-                                (self.screen_shake + (*effective_amount as f32 * 1.4)).min(10.0);
+                        let t_pos = self.target_pos(*target);
+                        // If damage came from a spell/sovereign (no active melee lunge), fire a glowing SpellBolt!
+                        if let Some(src) = source {
+                            if !self.vfx.lunges.iter().any(|l| l.attacker == *src) {
+                                let s_pos = self.target_pos(*src);
+                                self.vfx.spawn_spell_bolt(
+                                    s_pos,
+                                    t_pos,
+                                    egui::Color32::from_rgb(255, 130, 50),
+                                );
+                            }
                         }
+                        self.vfx.trigger_hit_flash(*target, (*effective_amount as f32 * 0.14).min(0.8));
+                        self.vfx.spawn_burst(
+                            t_pos,
+                            egui::Color32::from_rgb(248, 62, 62),
+                            18 + (*effective_amount as usize).min(12) * 2,
+                            1.0,
+                        );
+                        self.vfx.spawn_popup(
+                            t_pos,
+                            format!("-{effective_amount}"),
+                            egui::Color32::from_rgb(255, 82, 82),
+                            true,
+                        );
                         if matches!(target, TargetRef::Sovereign(HUMAN_PLAYER)) {
                             self.play_sfx(ProceduralSfxPreset::PlayerHurt);
                         } else {
@@ -450,52 +752,62 @@ impl LuroCcgApp {
                 }
                 RuleEventKind::Healed { target, amount } => {
                     if *amount > 0 {
-                        self.spawn_popup_at_target(
-                            *target,
-                            format!("+{amount} HP"),
-                            egui::Color32::from_rgb(52, 211, 153),
-                        );
+                        let pos = self.target_pos(*target);
+                        let green = egui::Color32::from_rgb(52, 211, 153);
+                        self.vfx.spawn_shockwave(pos, 68.0, green);
+                        self.vfx.spawn_burst(pos, green, 20, 0.75);
+                        self.vfx.spawn_popup(pos, format!("+{amount} HP"), green, true);
                     }
                 }
                 RuleEventKind::DeathPrevented {
                     entity_id,
                     remaining_health,
                 } => {
-                    self.spawn_popup_at_target(
-                        TargetRef::Entity(*entity_id),
+                    let pos = self.target_pos(TargetRef::Entity(*entity_id));
+                    let gold = egui::Color32::from_rgb(255, 224, 92);
+                    self.vfx.spawn_shockwave(pos, 105.0, gold);
+                    self.vfx.spawn_burst(pos, gold, 36, 1.2);
+                    self.vfx.spawn_popup(
+                        pos,
                         format!("INMORTAL ({remaining_health} HP)"),
-                        egui::Color32::from_rgb(250, 204, 21),
+                        gold,
+                        true,
                     );
-                    self.push_log("¡Muerte evitada! La unidad sobrevive.");
                 }
                 RuleEventKind::CreatureDied {
                     owner,
                     entity_id,
                     def_id,
                 } => {
-                    let who = if *owner == HUMAN_PLAYER {
-                        "Aliado"
-                    } else {
-                        "Enemigo"
-                    };
-                    self.push_log(format!("{who} derrotado: {}", pretty_card_name(def_id)));
-                    self.spawn_popup_at_target(
-                        TargetRef::Entity(*entity_id),
-                        "KO".into(),
-                        egui::Color32::from_rgb(220, 38, 38),
+                    let pos = self.target_pos(TargetRef::Entity(*entity_id));
+                    self.vfx
+                        .spawn_burst(pos, egui::Color32::from_rgb(220, 38, 38), 28, 1.15);
+                    self.vfx.push_floating_log(
+                        format!("KO: {}", pretty_card_name(def_id)),
+                        *owner == BOT_PLAYER,
                     );
                     self.play_sfx(ProceduralSfxPreset::CrateBreak);
                 }
-                RuleEventKind::SovereignPowerUsed {
-                    player,
-                    sovereign_id,
-                } => {
-                    let who = if *player == HUMAN_PLAYER { "Tú" } else { "Rival" };
-                    self.push_log(format!("{who} activó Poder de Soberano ({sovereign_id})"));
+                RuleEventKind::SovereignPowerUsed { player, .. } => {
+                    let s_pos = self.target_pos(TargetRef::Sovereign(*player));
+                    let other = if *player == HUMAN_PLAYER { BOT_PLAYER } else { HUMAN_PLAYER };
+                    let col = if *player == HUMAN_PLAYER {
+                        egui::Color32::from_rgb(255, 215, 90)
+                    } else {
+                        egui::Color32::from_rgb(248, 68, 86)
+                    };
+                    self.vfx.spawn_spell_bolt(
+                        s_pos,
+                        self.target_pos(TargetRef::Sovereign(other)),
+                        col,
+                    );
+                    self.vfx.push_floating_log(
+                        "Poder de Soberano",
+                        *player == BOT_PLAYER,
+                    );
                     self.play_sfx(ProceduralSfxPreset::LaserHit);
                 }
-                RuleEventKind::MatchEnded { outcome } => {
-                    self.push_log(format!("Fin del duelo: {outcome:?}"));
+                RuleEventKind::MatchEnded { .. } => {
                     self.play_sfx(ProceduralSfxPreset::VictoryFanfare);
                 }
                 _ => {}
@@ -503,26 +815,25 @@ impl LuroCcgApp {
         }
     }
 
-    fn tick_bot_and_timers(&mut self, dt: f32) {
-        if self.screen_shake > 0.0 {
-            self.screen_shake = (self.screen_shake - dt * 28.0).max(0.0);
-        }
-        if let Some((_, _, ref mut rem)) = self.banner_msg {
+    fn tick_bot_and_timers(&mut self, dt: f32, viewport: egui::Rect) {
+        self.vfx.tick(
+            dt,
+            viewport,
+            self.accessibility.reduced_motion
+                || self.anim_speed == AnimationSpeedMode::ReducedMotion,
+        );
+
+        if let Some((_, _, ref mut rem, _)) = self.banner_msg {
             *rem -= dt;
             if *rem <= 0.0 {
                 self.banner_msg = None;
             }
         }
-        for p in &mut self.popups {
-            p.elapsed += dt;
-        }
-        self.popups.retain(|p| p.elapsed < p.duration);
 
         let Some(eng) = &self.engine else {
             return;
         };
 
-        // Update Adaptive Audio intensity based on lowest Sovereign HP ratio & turn
         let min_hp_ratio = eng
             .state
             .players
@@ -535,13 +846,10 @@ impl LuroCcgApp {
         if matches!(eng.state.status, MatchStatus::Finished(_)) {
             return;
         }
-
-        // Advance visual turn clock (pause during Mulligan)
         if eng.state.status == MatchStatus::InProgress {
             self.turn_clock.remaining_seconds = (self.turn_clock.remaining_seconds - dt).max(0.0);
         }
 
-        // Determine if Bot needs to act right now
         let bot_must_act = if eng.state.status == MatchStatus::Mulligan {
             eng.state.players[HUMAN_PLAYER as usize].mulligan_done
                 && !eng.state.players[BOT_PLAYER as usize].mulligan_done
@@ -551,10 +859,14 @@ impl LuroCcgApp {
             eng.state.active_player == BOT_PLAYER
         };
 
-        if bot_must_act {
+        // Wait cleanly while big bot lunge/reveal animations play so each move is cinematic and legible!
+        let anim_busy = !self.vfx.lunges.is_empty()
+            || self.vfx.flying_cards.iter().any(|f| f.hold_center);
+
+        if bot_must_act && !anim_busy {
             let step_delay = match self.anim_speed {
-                AnimationSpeedMode::Full => 0.58,
-                AnimationSpeedMode::Fast => 0.28,
+                AnimationSpeedMode::Full => 0.68,
+                AnimationSpeedMode::Fast => 0.30,
                 AnimationSpeedMode::ReducedMotion | AnimationSpeedMode::Competitive => 0.16,
             };
             self.bot_think_timer -= dt;
@@ -568,7 +880,6 @@ impl LuroCcgApp {
                     &mut self.bot_rng,
                 );
                 if !self.submit_command(BOT_PLAYER, cmd) {
-                    // Clean fallback if bot selected an edge action
                     let fallback = {
                         let e = self.engine.as_ref().unwrap();
                         if e.state.reaction_window.is_some() {
@@ -594,96 +905,126 @@ impl LuroCcgApp {
         let out_dir = self.project_dir.join("replays");
         let _ = fs::create_dir_all(&out_dir);
         let file = out_dir.join(format!("{}.json", eng.replay.match_id));
-        match serde_json::to_string_pretty(&eng.replay) {
-            Ok(text) => match fs::write(&file, text) {
-                Ok(()) => {
-                    let s = file.to_string_lossy().to_string();
-                    self.last_replay_saved = Some(s.clone());
-                    self.show_banner(
-                        &format!("Replay guardado: {}", file.file_name().unwrap_or_default().to_string_lossy()),
-                        egui::Color32::from_rgb(52, 211, 153),
-                        2.5,
-                    );
-                }
-                Err(e) => {
-                    self.show_banner(&format!("Error al guardar replay: {e}"), egui::Color32::RED, 2.5);
-                }
-            },
-            Err(e) => {
-                self.show_banner(&format!("Error serializando replay: {e}"), egui::Color32::RED, 2.5);
+        if let Ok(text) = serde_json::to_string_pretty(&eng.replay) {
+            if fs::write(&file, text).is_ok() {
+                self.last_replay_saved = Some(file.to_string_lossy().to_string());
+                self.show_banner(
+                    "Replay determinista guardado en replays/",
+                    egui::Color32::from_rgb(52, 211, 153),
+                    2.2,
+                );
             }
         }
     }
 }
 
 impl eframe::App for LuroCcgApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let now = Instant::now();
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.05);
         self.last_frame = now;
 
-        self.tick_bot_and_timers(dt);
+        let viewport = ctx.screen_rect();
+        self.tick_bot_and_timers(dt, viewport);
+        self.animate_and_sync_3d_arena(dt, ctx, viewport);
 
-        // ESC or Right-Click cancels active targeting cleanly
+        // Render LIVE 3D PBR Eternum Arena onto full-screen texture!
+        let mut arena_tex_id: Option<egui::TextureId> = None;
+        if let Some(rs) = frame.wgpu_render_state() {
+            let ppp = ctx.pixels_per_point();
+            let pw = (viewport.width() * ppp).round() as u32;
+            let ph = (viewport.height() * ppp).round() as u32;
+            self.ensure_arena_target(rs, pw, ph);
+            if let Some(target) = &self.arena_target {
+                self.arena_camera.aspect_ratio =
+                    (target.width as f32 / target.height.max(1) as f32).max(0.5);
+                let _ = self.renderer.render_to_view(
+                    &rs.device,
+                    &rs.queue,
+                    &target.view,
+                    target.width,
+                    target.height,
+                    &self.arena_world,
+                    &self.arena_camera,
+                    RenderOverlayOptions::default(),
+                );
+                arena_tex_id = Some(target.egui_id);
+            }
+        }
+
         if self.targeting.is_some()
             && ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.pointer.secondary_clicked())
         {
             self.targeting = None;
         }
 
-        let cb = self.accessibility.colorblind_mode;
-        let bg = rgba8_to_egui(self.theme.bg_primary, cb);
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(bg))
-            .show(ctx, |ui| match self.screen {
-                AppScreen::Setup => self.ui_setup_screen(ui),
-                AppScreen::Match => self.ui_match_screen(ui, ctx),
+            .frame(egui::Frame::none().fill(egui::Color32::from_rgb(6, 8, 14)))
+            .show(ctx, |ui| {
+                let full_rect = ui.max_rect();
+                // 1. Paint live 3D PBR arena texture filling 100% of the screen + atmospheric vignette!
+                if let Some(tex_id) = arena_tex_id {
+                    ui.painter().image(
+                        tex_id,
+                        full_rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                    // Subtle dark cinematic contrast wash so Living Cards pop vividly
+                    ui.painter().rect_filled(
+                        full_rect,
+                        0.0,
+                        egui::Color32::from_rgba_unmultiplied(6, 9, 18, 92),
+                    );
+                }
+
+                match self.screen {
+                    AppScreen::Setup => self.ui_setup_screen(ui, full_rect),
+                    AppScreen::Match => self.ui_match_screen(ui, ctx, full_rect),
+                }
             });
+
+        // Paint global 60-144 FPS VFX layer (particles, shockwaves, spell bolts, flying cards, floating log, popups)
+        self.vfx.paint_overlays(ctx, viewport);
 
         ctx.request_repaint();
     }
 }
 
 impl LuroCcgApp {
-    fn ui_setup_screen(&mut self, ui: &mut egui::Ui) {
-        let cb = self.accessibility.colorblind_mode;
-        let gold = rgba8_to_egui(self.theme.accent_primary, cb);
-        let panel_bg = rgba8_to_egui(self.theme.bg_panel, cb);
+    fn ui_setup_screen(&mut self, ui: &mut egui::Ui, full_rect: egui::Rect) {
+        let gold = egui::Color32::from_rgb(235, 192, 84);
+        let float_y = (self.arena_time * 1.8).sin() * 6.0;
 
         ui.vertical_centered(|ui| {
-            ui.add_space(46.0);
+            ui.add_space((full_rect.height() * 0.10 + float_y).max(28.0));
             ui.label(
-                egui::RichText::new("ETERNUM: THE WAR OF REALMS")
-                    .size(34.0)
+                egui::RichText::new("ETERNUM")
+                    .size(54.0)
                     .strong()
                     .color(gold),
             );
             ui.label(
-                egui::RichText::new(format!(
-                    "Luro Engine CCG Player  |  {} cartas declarativas  |  {} Soberanos  |  {} mazos cargados",
-                    self.catalog.cards.len(),
-                    self.catalog.sovereigns.len(),
-                    self.decks.len()
-                ))
-                .size(14.0)
-                .color(egui::Color32::from_rgb(160, 180, 210)),
+                egui::RichText::new("THE WAR OF REALMS  ·  LIVING 3D CARDS ENGINE")
+                    .size(14.5)
+                    .color(egui::Color32::from_rgb(215, 222, 240)),
             );
-            ui.add_space(28.0);
+            ui.add_space(26.0);
 
             egui::Frame::none()
-                .fill(panel_bg)
-                .rounding(14.0)
-                .stroke(egui::Stroke::new(1.5_f32, gold))
+                .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 228))
+                .rounding(18.0)
+                .stroke(egui::Stroke::new(2.2_f32, gold))
                 .inner_margin(egui::Margin::same(28.0))
                 .show(ui, |ui| {
-                    ui.set_width(580.0);
-                    egui::Grid::new("setup_grid")
+                    ui.set_width(560.0);
+                    egui::Grid::new("setup_grid_v2")
                         .num_columns(2)
                         .spacing([20.0, 14.0])
                         .show(ui, |ui| {
-                            ui.label(egui::RichText::new("Tu Mazo / Facción:").strong().size(15.0));
-                            egui::ComboBox::from_id_salt("player_deck_combo")
-                                .width(340.0)
+                            ui.label(egui::RichText::new("Tu Soberano y Mazo:").strong().size(15.0));
+                            egui::ComboBox::from_id_salt("p_deck_v2")
+                                .width(320.0)
                                 .selected_text(
                                     self.decks
                                         .get(self.selected_player_deck)
@@ -691,19 +1032,15 @@ impl LuroCcgApp {
                                         .unwrap_or("Sin mazos"),
                                 )
                                 .show_ui(ui, |ui| {
-                                    for (idx, d) in self.decks.iter().enumerate() {
-                                        ui.selectable_value(
-                                            &mut self.selected_player_deck,
-                                            idx,
-                                            format!("{} ({} cartas)", d.name, d.cards.len()),
-                                        );
+                                    for (i, d) in self.decks.iter().enumerate() {
+                                        ui.selectable_value(&mut self.selected_player_deck, i, &d.name);
                                     }
                                 });
                             ui.end_row();
 
                             ui.label(egui::RichText::new("Mazo del Bot Rival:").strong().size(15.0));
-                            egui::ComboBox::from_id_salt("bot_deck_combo")
-                                .width(340.0)
+                            egui::ComboBox::from_id_salt("b_deck_v2")
+                                .width(320.0)
                                 .selected_text(
                                     self.decks
                                         .get(self.selected_bot_deck)
@@ -711,19 +1048,15 @@ impl LuroCcgApp {
                                         .unwrap_or("Sin mazos"),
                                 )
                                 .show_ui(ui, |ui| {
-                                    for (idx, d) in self.decks.iter().enumerate() {
-                                        ui.selectable_value(
-                                            &mut self.selected_bot_deck,
-                                            idx,
-                                            format!("{} ({} cartas)", d.name, d.cards.len()),
-                                        );
+                                    for (i, d) in self.decks.iter().enumerate() {
+                                        ui.selectable_value(&mut self.selected_bot_deck, i, &d.name);
                                     }
                                 });
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Dificultad del Bot IA:").strong().size(15.0));
-                            egui::ComboBox::from_id_salt("bot_diff_setup")
-                                .width(340.0)
+                            ui.label(egui::RichText::new("Nivel Bot IA:").strong().size(15.0));
+                            egui::ComboBox::from_id_salt("b_diff_v2")
+                                .width(320.0)
                                 .selected_text(format!("{:?}", self.bot_difficulty))
                                 .show_ui(ui, |ui| {
                                     for diff in [
@@ -734,36 +1067,20 @@ impl LuroCcgApp {
                                         BotDifficulty::Expert,
                                         BotDifficulty::Legendary,
                                     ] {
-                                        ui.selectable_value(
-                                            &mut self.bot_difficulty,
-                                            diff,
-                                            format!("{diff:?}"),
-                                        );
+                                        ui.selectable_value(&mut self.bot_difficulty, diff, format!("{diff:?}"));
                                     }
                                 });
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Velocidad Animaciones:").strong().size(15.0));
+                            ui.label(egui::RichText::new("Ritmo de Animaciones:").strong().size(15.0));
                             ui.horizontal(|ui| {
-                                ui.selectable_value(
-                                    &mut self.anim_speed,
-                                    AnimationSpeedMode::Full,
-                                    "Completa",
-                                );
-                                ui.selectable_value(
-                                    &mut self.anim_speed,
-                                    AnimationSpeedMode::Fast,
-                                    "Rápida",
-                                );
-                                ui.selectable_value(
-                                    &mut self.anim_speed,
-                                    AnimationSpeedMode::ReducedMotion,
-                                    "Mov. Reducido",
-                                );
+                                ui.selectable_value(&mut self.anim_speed, AnimationSpeedMode::Full, "Épica");
+                                ui.selectable_value(&mut self.anim_speed, AnimationSpeedMode::Fast, "Rápida");
+                                ui.selectable_value(&mut self.anim_speed, AnimationSpeedMode::ReducedMotion, "Reducida");
                             });
                             ui.end_row();
 
-                            ui.label(egui::RichText::new("Audio y Música:").strong().size(15.0));
+                            ui.label(egui::RichText::new("Sonido:").strong().size(15.0));
                             ui.checkbox(&mut self.sound_enabled, "SFX de combate + Música adaptativa");
                             ui.end_row();
                         });
@@ -771,32 +1088,23 @@ impl LuroCcgApp {
                     ui.add_space(22.0);
                     ui.vertical_centered(|ui| {
                         let btn = egui::Button::new(
-                            egui::RichText::new("INICIAR DUELO 1v1")
+                            egui::RichText::new("ENTRAR A LA ARENA 3D")
                                 .size(20.0)
                                 .strong()
-                                .color(egui::Color32::from_rgb(16, 18, 28)),
+                                .color(egui::Color32::from_rgb(12, 14, 22)),
                         )
                         .fill(gold)
-                        .min_size(egui::vec2(280.0, 48.0))
-                        .rounding(10.0);
+                        .min_size(egui::vec2(300.0, 50.0))
+                        .rounding(25.0);
                         if ui.add(btn).clicked() {
                             self.start_new_match();
                         }
                     });
                 });
-
-            ui.add_space(18.0);
-            ui.label(
-                egui::RichText::new(
-                    "Controles: Clic en carta de tu mano para jugar · Clic en criatura iluminada y luego en objetivo para atacar · Clic derecho o ESC cancela objetivo",
-                )
-                .size(13.0)
-                .color(egui::Color32::from_rgb(148, 163, 184)),
-            );
         });
     }
 
-    fn ui_match_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn ui_match_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, full_rect: egui::Rect) {
         let Some(view) = self
             .engine
             .as_ref()
@@ -806,55 +1114,145 @@ impl LuroCcgApp {
             return;
         };
 
+        let time_s = ctx.input(|i| i.time);
+        let pointer_pos = ctx.pointer_hover_pos();
+        let primary_released = ctx.input(|i| i.pointer.primary_released());
+
         self.hovered_card = None;
-        self.hovered_instance_stats = None;
-
-        // Right Side Panel: Card Inspector + Combat Log + Quick Controls
-        egui::SidePanel::right("ccg_right_panel")
-            .exact_width(285.0)
-            .frame(
-                egui::Frame::none()
-                    .fill(egui::Color32::from_rgb(14, 17, 26))
-                    .inner_margin(egui::Margin::same(12.0)),
-            )
-            .show_inside(ui, |ui| {
-                self.ui_side_inspector_and_log(ui, &view);
-            });
-
-        // Main Tabletop Canvas
-        let shake_offset = if self.screen_shake > 0.1 {
-            let t = ctx.input(|i| i.time) as f32 * 55.0;
-            egui::vec2(t.sin() * self.screen_shake, t.cos() * self.screen_shake * 0.6)
-        } else {
-            egui::Vec2::ZERO
-        };
-
-        let avail = ui.available_rect_before_wrap();
-        let canvas_rect = avail.translate(shake_offset);
-        self.paint_tabletop_background(ui, canvas_rect);
-
-        // Top Bar: Enemy Sovereign + Enemy Hand Backs + Turn Clock
         let mut pending_cmd: Option<RuleCommand> = None;
         let mut new_targeting: Option<TargetingMode> = None;
 
-        ui.vertical(|ui| {
-            // 1. ENEMY SOVEREIGN & HAND AREA
-            self.ui_enemy_zone(ui, &view, &mut pending_cmd);
-            ui.add_space(6.0);
+        // 1. CORNER FLOATING HUDs (Full-screen Mythic-Cards/Hearthstone Layout — ZERO side panel!)
+        self.ui_corner_huds(ctx, &view, full_rect, &mut pending_cmd, &mut new_targeting);
 
-            // 2. DUAL 7-SLOT BATTLEFIELD
-            let board_height = (ui.available_height() - 235.0).max(240.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), board_height),
-                egui::Layout::top_down(egui::Align::Center),
-                |ui| {
-                    self.ui_battlefield(ui, &view, &mut pending_cmd, &mut new_targeting);
-                },
+        // 2. SYMMETRIC CENTER BATTLE COLUMN (Enemy Hand -> Enemy Sovereign -> Enemy Board -> Rift/Reaction -> Player Board -> Player Sovereign -> Fanned Hand)
+        ui.vertical_centered(|ui| {
+            // Enemy card backs peeking at very top
+            self.ui_enemy_hand_backs(ui, &view);
+
+            // Enemy Monumental Circular Sovereign
+            self.ui_sovereign_medallion(
+                ui,
+                ctx,
+                &view,
+                BOT_PLAYER,
+                time_s,
+                &mut pending_cmd,
+                &mut new_targeting,
             );
 
-            // 3. PLAYER SOVEREIGN CONTROLS + FANNED HAND
-            self.ui_player_zone(ui, &view, &mut pending_cmd, &mut new_targeting);
+            ui.add_space(6.0);
+
+            // Enemy 7-slot Living Medallion Board
+            self.ui_board_row(
+                ui,
+                ctx,
+                &view,
+                BOT_PLAYER,
+                time_s,
+                &mut pending_cmd,
+                &mut new_targeting,
+            );
+
+            // Center Rift Divider / Tactical Reaction Banner
+            self.ui_center_rift_and_reaction(ui, &view, &mut pending_cmd);
+
+            // Player 7-slot Living Medallion Board
+            self.ui_board_row(
+                ui,
+                ctx,
+                &view,
+                HUMAN_PLAYER,
+                time_s,
+                &mut pending_cmd,
+                &mut new_targeting,
+            );
+
+            ui.add_space(6.0);
+
+            // Player Monumental Circular Sovereign (with Weapon Slot + Circular Sovereign Power!)
+            self.ui_sovereign_medallion(
+                ui,
+                ctx,
+                &view,
+                HUMAN_PLAYER,
+                time_s,
+                &mut pending_cmd,
+                &mut new_targeting,
+            );
+
+            // Bottom Fanned Living 3D Hand (with Drag & Drop + Hover Zoom + Foil Shimmer!)
+            self.ui_player_living_hand(
+                ui,
+                ctx,
+                &view,
+                time_s,
+                &mut pending_cmd,
+                &mut new_targeting,
+            );
         });
+
+        // 3. HANDLE PHYSICAL DRAG & DROP RELEASE!
+        if primary_released {
+            if let Some(mode) = self.targeting.clone() {
+                match mode {
+                    TargetingMode::DragUntargetedCard { instance_id, .. } => {
+                        // Drop anywhere above the bottom hand strip to play the card!
+                        if pointer_pos.is_some_and(|p| p.y < full_rect.max.y - 165.0) {
+                            let auto_target = self
+                                .engine
+                                .as_ref()
+                                .and_then(|e| {
+                                    e.state.players[HUMAN_PLAYER as usize]
+                                        .hand
+                                        .iter()
+                                        .find(|c| c.instance_id == instance_id)
+                                        .and_then(|c| self.catalog.get_card(&c.def_id).ok())
+                                        .map(|d| d.play_target)
+                                })
+                                .and_then(|f| match f {
+                                    TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(HUMAN_PLAYER)),
+                                    TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(BOT_PLAYER)),
+                                    _ => None,
+                                });
+                            pending_cmd = Some(RuleCommand::PlayCard {
+                                card_instance_id: instance_id,
+                                board_position: None,
+                                target: auto_target,
+                                choose_option: None,
+                            });
+                        }
+                        self.targeting = None;
+                    }
+                    TargetingMode::Attack { is_drag: true, .. }
+                    | TargetingMode::PlayCard { is_drag: true, .. } => {
+                        if let Some(p) = pointer_pos {
+                            if let Some(hit_target) = self.hit_test_legal_target(&view, p) {
+                                pending_cmd = self.resolve_targeting_click(hit_target);
+                            } else {
+                                // Keep targeting active if they clicked without dragging far; cancel if dragged onto empty space
+                                let src = match &mode {
+                                    TargetingMode::Attack { source_pos, .. }
+                                    | TargetingMode::PlayCard { source_pos, .. } => *source_pos,
+                                    _ => p,
+                                };
+                                if p.distance(src) > 35.0 {
+                                    self.targeting = None;
+                                } else {
+                                    // Convert quick click into accessible click-to-target mode!
+                                    match &mut self.targeting {
+                                        Some(TargetingMode::Attack { is_drag, .. }) => *is_drag = false,
+                                        Some(TargetingMode::PlayCard { is_drag, .. }) => *is_drag = false,
+                                        _ => {}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
 
         if let Some(t) = new_targeting {
             self.targeting = Some(t);
@@ -863,81 +1261,121 @@ impl LuroCcgApp {
             self.submit_command(HUMAN_PLAYER, cmd);
         }
 
-        // 4. QUADRATIC BÉZIER TARGETING ARROW OVERLAY (`luro-stdlib::tabletop::QuadraticBezier`)
-        if let Some(mode) = &self.targeting {
-            let (src, hint) = match mode {
+        // 4. PAINT DRAGGED CARD OR MARCHING BÉZIER TARGETING ARROW!
+        if let (Some(mode), Some(cursor)) = (&self.targeting, pointer_pos) {
+            match mode {
+                TargetingMode::DragUntargetedCard {
+                    def_id,
+                    cost,
+                    rarity,
+                    ..
+                } => {
+                    let fg = ctx.layer_painter(egui::LayerId::new(
+                        egui::Order::Tooltip,
+                        egui::Id::new("dragged_living_card"),
+                    ));
+                    let rect = egui::Rect::from_center_size(cursor, egui::vec2(124.0, 172.0));
+                    fg.rect_filled(
+                        rect.translate(egui::vec2(8.0, 14.0)),
+                        12.0,
+                        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 140),
+                    );
+                    let border = rarity_color(*rarity);
+                    fg.rect_filled(rect, 11.0, egui::Color32::from_rgb(22, 24, 38));
+                    fg.rect_stroke(rect, 11.0, egui::Stroke::new(3.0_f32, border));
+                    paint_foil_shimmer(&fg, rect, *rarity, time_s, 0.5);
+                    fg.text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        format!("[{cost}⚡]\n{}", pretty_card_name(def_id)),
+                        egui::FontId::proportional(14.0),
+                        egui::Color32::WHITE,
+                    );
+                }
+                TargetingMode::Attack { source_pos, .. } => {
+                    paint_animated_bezier_arrow(
+                        ctx,
+                        *source_pos,
+                        cursor,
+                        egui::Color32::from_rgb(255, 68, 68),
+                        time_s,
+                    );
+                }
                 TargetingMode::PlayCard {
                     def_id, source_pos, ..
-                } => (
-                    Some(*source_pos),
-                    format!(
-                        "Selecciona objetivo para {} (Clic derecho / ESC cancela)",
-                        pretty_card_name(def_id)
-                    ),
-                ),
-                TargetingMode::Attack { source_pos, .. } => (
-                    Some(*source_pos),
-                    "Selecciona objetivo enemigo para atacar (Clic derecho / ESC cancela)".into(),
-                ),
-                TargetingMode::ReorganizeHand => (
-                    None,
-                    "Haz clic en una carta de tu mano para devolverla al fondo del mazo y robar 1".into(),
-                ),
-            };
-            let fg = ctx.layer_painter(egui::LayerId::new(
-                egui::Order::Foreground,
-                egui::Id::new("ccg_targeting_hint"),
-            ));
-            let pill = egui::Rect::from_center_size(
-                egui::pos2(avail.center().x, avail.max.y - 22.0),
-                egui::vec2(520.0, 26.0),
-            );
-            fg.rect_filled(pill, 6.0, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 230));
-            fg.rect_stroke(pill, 6.0, egui::Stroke::new(1.2_f32, egui::Color32::from_rgb(56, 189, 248)));
-            fg.text(
-                pill.center(),
-                egui::Align2::CENTER_CENTER,
-                hint,
-                egui::FontId::proportional(12.5),
-                egui::Color32::from_rgb(186, 230, 253),
-            );
-            if let (Some(src), Some(cursor)) = (src, ctx.pointer_hover_pos()) {
-                let arrow_col = match mode {
-                    TargetingMode::Attack { .. } => egui::Color32::from_rgb(248, 113, 113),
-                    TargetingMode::PlayCard { .. } => egui::Color32::from_rgb(56, 189, 248),
-                    TargetingMode::ReorganizeHand => egui::Color32::GOLD,
-                };
-                paint_bezier_targeting_arrow(ctx, src, cursor, arrow_col);
+                } => {
+                    paint_animated_bezier_arrow(
+                        ctx,
+                        *source_pos,
+                        cursor,
+                        egui::Color32::from_rgb(56, 189, 248),
+                        time_s,
+                    );
+                    let fg = ctx.layer_painter(egui::LayerId::new(
+                        egui::Order::Tooltip,
+                        egui::Id::new("cast_target_label"),
+                    ));
+                    fg.text(
+                        cursor + egui::vec2(0.0, -28.0),
+                        egui::Align2::CENTER_CENTER,
+                        pretty_card_name(def_id),
+                        egui::FontId::proportional(14.0),
+                        egui::Color32::from_rgb(125, 211, 252),
+                    );
+                }
+                TargetingMode::ReorganizeHand => {}
             }
         }
 
-        // 5. FLOATING DAMAGE / HEAL / SHIELD POPUPS
-        paint_floating_popups(ctx, &self.popups);
+        // 5. FLOATING CURSOR TOOLTIP (Mythic-Cards Style!)
+        if self.targeting.is_none() {
+            if let Some((ref def, stats, anchor)) = self.hovered_card.clone() {
+                self.ui_floating_cursor_tooltip(ctx, def, stats, anchor, full_rect);
+            }
+        }
 
-        // 6. CENTER BANNER NOTIFICATION
-        if let Some((ref text, col, _)) = self.banner_msg {
+        // 6. DRAMATIC ELASTIC TURN / REACTION BANNER
+        if let Some((ref text, col, rem, total)) = self.banner_msg {
+            let progress = 1.0 - (rem / total.max(0.01)).clamp(0.0, 1.0);
+            let scale = if progress < 0.15 {
+                0.6 + 0.5 * (progress / 0.15)
+            } else {
+                1.05 - progress * 0.08
+            };
+            let alpha = if progress > 0.78 {
+                ((1.0 - (progress - 0.78) / 0.22) * 255.0) as u8
+            } else {
+                255
+            };
             let fg = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
-                egui::Id::new("ccg_banner"),
+                egui::Id::new("epic_banner"),
             ));
-            let center = egui::pos2(avail.center().x, avail.min.y + 78.0);
-            let box_r = egui::Rect::from_center_size(center, egui::vec2(480.0, 38.0));
+            let c = egui::pos2(full_rect.center().x, full_rect.center().y - 10.0);
+            let box_r = egui::Rect::from_center_size(c, egui::vec2(520.0 * scale, 52.0 * scale));
             fg.rect_filled(
                 box_r,
-                10.0,
-                egui::Color32::from_rgba_unmultiplied(12, 16, 28, 225),
+                14.0,
+                egui::Color32::from_rgba_unmultiplied(8, 12, 22, (alpha as f32 * 0.85) as u8),
             );
-            fg.rect_stroke(box_r, 10.0, egui::Stroke::new(1.6_f32, col));
+            fg.rect_stroke(
+                box_r,
+                14.0,
+                egui::Stroke::new(
+                    2.2_f32,
+                    egui::Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), alpha),
+                ),
+            );
             fg.text(
-                box_r.center(),
+                c,
                 egui::Align2::CENTER_CENTER,
                 text,
-                egui::FontId::proportional(15.0),
-                col,
+                egui::FontId::proportional(20.0 * scale),
+                egui::Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), alpha),
             );
         }
 
-        // 7. MULLIGAN MODAL OVERLAY
+        // 7. MULLIGAN & VICTORY OVERLAYS
         if view.status == MatchStatus::Mulligan {
             let my_done = self
                 .engine
@@ -945,462 +1383,632 @@ impl LuroCcgApp {
                 .map(|e| e.state.players[HUMAN_PLAYER as usize].mulligan_done)
                 .unwrap_or(false);
             if !my_done {
-                self.ui_mulligan_overlay(ctx, &view);
+                self.ui_mulligan_overlay(ctx, &view, time_s);
             }
         }
-
-        // 8. VICTORY / DEFEAT OVERLAY
         if let MatchStatus::Finished(outcome) = &view.status {
             self.ui_match_finished_overlay(ctx, outcome);
         }
     }
 
-    fn paint_tabletop_background(&self, ui: &egui::Ui, rect: egui::Rect) {
-        let p = ui.painter_at(rect);
-        // Deep Obsidian table surface
-        p.rect_filled(rect, 0.0, egui::Color32::from_rgb(13, 15, 24));
-        // Subtle Legion crimson tint (top half) & Celestial gold tint (bottom half)
-        let top_half = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.center().y));
-        let bot_half = egui::Rect::from_min_max(egui::pos2(rect.min.x, rect.center().y), rect.max);
-        p.rect_filled(
-            top_half,
-            0.0,
-            egui::Color32::from_rgba_unmultiplied(95, 16, 26, 26),
-        );
-        p.rect_filled(
-            bot_half,
-            0.0,
-            egui::Color32::from_rgba_unmultiplied(110, 86, 24, 24),
-        );
-        // Glowing Arcane Rift Center Divider
-        let mid_y = rect.center().y - 12.0;
-        p.line_segment(
-            [egui::pos2(rect.min.x + 28.0, mid_y), egui::pos2(rect.max.x - 28.0, mid_y)],
-            egui::Stroke::new(2.0_f32, egui::Color32::from_rgba_unmultiplied(56, 189, 248, 120)),
-        );
-        p.circle_filled(
-            egui::pos2(rect.center().x, mid_y),
-            7.0,
-            egui::Color32::from_rgba_unmultiplied(56, 189, 248, 180),
-        );
-    }
-
-    fn ui_enemy_zone(
+    fn ui_corner_huds(
         &mut self,
-        ui: &mut egui::Ui,
+        ctx: &egui::Context,
         view: &PlayerView,
+        full_rect: egui::Rect,
         pending_cmd: &mut Option<RuleCommand>,
+        new_targeting: &mut Option<TargetingMode>,
     ) {
+        let me = &view.players[HUMAN_PLAYER as usize];
         let enemy = &view.players[BOT_PLAYER as usize];
-        let is_legal_target = self.is_target_legal(view, TargetRef::Sovereign(BOT_PLAYER));
+        let my_turn = view.status == MatchStatus::InProgress
+            && view.active_player == HUMAN_PLAYER
+            && view.reaction_prompt.is_none();
 
-        ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            // Enemy Sovereign Card/Plate (Clickable Target!)
-            let plate_size = egui::vec2(330.0, 68.0);
-            let (rect, resp) = ui.allocate_exact_size(plate_size, egui::Sense::click());
-            self.sovereign_rects[BOT_PLAYER as usize] = Some(rect);
-            let p = ui.painter_at(rect);
-
-            let stroke_col = if is_legal_target {
-                egui::Color32::from_rgb(248, 113, 113)
-            } else {
-                egui::Color32::from_rgb(130, 42, 54)
-            };
-            p.rect_filled(rect, 10.0, egui::Color32::from_rgb(30, 18, 26));
-            p.rect_stroke(
-                rect,
-                10.0,
-                egui::Stroke::new(if is_legal_target { 3.0_f32 } else { 1.5_f32 }, stroke_col),
-            );
-            p.text(
-                rect.min + egui::vec2(14.0, 20.0),
-                egui::Align2::LEFT_CENTER,
-                format!("RIVAL: {}", pretty_sovereign_name(&enemy.sovereign_id)),
-                egui::FontId::proportional(14.5),
-                egui::Color32::from_rgb(248, 224, 224),
-            );
-            p.text(
-                rect.min + egui::vec2(14.0, 46.0),
-                egui::Align2::LEFT_CENTER,
-                format!(
-                    "Energía {}/{}  ·  Reserva {}  ·  Mazo {}  ·  Mano {}",
+        // TOP-LEFT: Menu / Concede + Enemy Mana Gems
+        egui::Area::new(egui::Id::new("hud_top_left"))
+            .fixed_pos(full_rect.min + egui::vec2(16.0, 14.0))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    if ui.button("Menú").clicked() {
+                        self.screen = AppScreen::Setup;
+                    }
+                    if ui.button("Rendirse").clicked()
+                        && !matches!(view.status, MatchStatus::Finished(_))
+                    {
+                        *pending_cmd = Some(RuleCommand::Concede);
+                    }
+                    if ui
+                        .button(if self.sound_enabled { "Audio: ON" } else { "Audio: OFF" })
+                        .clicked()
+                    {
+                        self.sound_enabled = !self.sound_enabled;
+                    }
+                });
+                ui.add_space(6.0);
+                paint_mana_panel(
+                    ui,
+                    "RIVAL",
                     enemy.current_energy,
                     enemy.natural_energy,
                     enemy.reaction_reserve,
-                    enemy.deck_count,
-                    enemy.hand_count
-                ),
-                egui::FontId::proportional(12.0),
-                egui::Color32::from_rgb(185, 195, 215),
-            );
-            // Enemy HP Orb
-            let hp_c = egui::pos2(rect.max.x - 32.0, rect.center().y);
-            p.circle_filled(hp_c, 22.0, egui::Color32::from_rgb(185, 28, 28));
-            p.circle_stroke(hp_c, 22.0, egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
-            p.text(
-                hp_c,
-                egui::Align2::CENTER_CENTER,
-                format!("{}", enemy.health),
-                egui::FontId::proportional(18.0),
-                egui::Color32::WHITE,
-            );
-            if enemy.armor > 0 {
-                let arm_c = egui::pos2(rect.max.x - 68.0, rect.center().y);
-                p.circle_filled(arm_c, 14.0, egui::Color32::from_rgb(100, 116, 139));
-                p.text(
-                    arm_c,
+                    true,
+                );
+            });
+
+        // TOP-RIGHT: Turn Clock + Enemy 3D Deck Box
+        egui::Area::new(egui::Id::new("hud_top_right"))
+            .anchor(egui::Align2::RIGHT_TOP, egui::vec2(-16.0, 14.0))
+            .show(ctx, |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                    render_turn_clock(ui, &self.turn_clock, &self.theme, &self.accessibility);
+                    ui.add_space(6.0);
+                    let r = paint_3d_deck_box(ui, enemy.deck_count, true);
+                    self.deck_rects[BOT_PLAYER as usize] = Some(r);
+                });
+            });
+
+        // BOTTOM-LEFT: Turn Badge + Player Glowing Radial Mana Gems + Reaction Reserve + Tactical Buttons
+        egui::Area::new(egui::Id::new("hud_bottom_left"))
+            .anchor(egui::Align2::LEFT_BOTTOM, egui::vec2(16.0, -16.0))
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new(format!("TURNO {}", view.turn_number))
+                        .strong()
+                        .size(15.0)
+                        .color(egui::Color32::from_rgb(245, 200, 82)),
+                );
+                paint_mana_panel(
+                    ui,
+                    "ENERGÍA",
+                    me.current_energy,
+                    me.natural_energy,
+                    me.reaction_reserve,
+                    false,
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if view.own_has_initiative_token && my_turn {
+                        if ui
+                            .button(egui::RichText::new("+1⚡ Iniciativa").color(egui::Color32::GOLD))
+                            .clicked()
+                        {
+                            *pending_cmd = Some(RuleCommand::UseInitiativeToken);
+                        }
+                    }
+                    if view.own_can_reorganize
+                        && my_turn
+                        && me.current_energy >= self.ruleset.reorganize_energy_cost
+                    {
+                        if ui.button("Reorganizar (1⚡)").clicked() {
+                            *new_targeting = Some(TargetingMode::ReorganizeHand);
+                        }
+                    }
+                });
+            });
+
+        // CENTER-RIGHT: Monumental END TURN Button + Player 3D Deck Box + Save Replay
+        egui::Area::new(egui::Id::new("hud_right_end_turn"))
+            .anchor(egui::Align2::RIGHT_CENTER, egui::vec2(-20.0, 20.0))
+            .show(ctx, |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                    let bank = me.current_energy.min(self.ruleset.max_reaction_reserve);
+                    let (label, fill) = if my_turn {
+                        (
+                            format!("FIN DE TURNO\n(+{bank} Reserva)"),
+                            egui::Color32::from_rgb(26, 138, 72),
+                        )
+                    } else if view.reaction_prompt.is_some() {
+                        (
+                            "REACCIÓN\nACTIVA".into(),
+                            egui::Color32::from_rgb(126, 34, 206),
+                        )
+                    } else {
+                        ("TURNO RIVAL...".into(), egui::Color32::from_rgb(55, 58, 72))
+                    };
+                    let btn = egui::Button::new(
+                        egui::RichText::new(label)
+                            .strong()
+                            .size(15.0)
+                            .color(egui::Color32::WHITE),
+                    )
+                    .fill(fill)
+                    .stroke(egui::Stroke::new(
+                        2.5_f32,
+                        egui::Color32::from_rgb(223, 185, 92),
+                    ))
+                    .min_size(egui::vec2(148.0, 56.0))
+                    .rounding(16.0);
+                    if ui.add_enabled(my_turn, btn).clicked() {
+                        *pending_cmd = Some(RuleCommand::EndTurn);
+                    }
+                });
+            });
+
+        egui::Area::new(egui::Id::new("hud_bottom_right"))
+            .anchor(egui::Align2::RIGHT_BOTTOM, egui::vec2(-18.0, -16.0))
+            .show(ctx, |ui| {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| {
+                    let r = paint_3d_deck_box(ui, me.deck_count, false);
+                    self.deck_rects[HUMAN_PLAYER as usize] = Some(r);
+                    ui.add_space(6.0);
+                    if ui.small_button("Guardar Replay").clicked() {
+                        self.save_active_replay();
+                    }
+                });
+            });
+    }
+
+    fn ui_enemy_hand_backs(&self, ui: &mut egui::Ui, view: &PlayerView) {
+        let count = view.players[BOT_PLAYER as usize].hand_count.min(10);
+        ui.horizontal(|ui| {
+            let w = 44.0;
+            let total = count as f32 * (w - 8.0);
+            ui.add_space(((ui.available_width() - total) * 0.5).max(8.0));
+            for _ in 0..count {
+                let (r, _) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::hover());
+                let p = ui.painter_at(r);
+                p.rect_filled(r, 5.0, egui::Color32::from_rgb(48, 22, 48));
+                p.rect_stroke(
+                    r,
+                    5.0,
+                    egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(212, 168, 67)),
+                );
+            }
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ui_sovereign_medallion(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        view: &PlayerView,
+        pid: PlayerId,
+        time_s: f64,
+        pending_cmd: &mut Option<RuleCommand>,
+        new_targeting: &mut Option<TargetingMode>,
+    ) {
+        let proj = &view.players[pid as usize];
+        let is_human = pid == HUMAN_PLAYER;
+        let is_legal_target = self.is_target_legal(view, TargetRef::Sovereign(pid));
+        let my_turn = view.status == MatchStatus::InProgress
+            && view.active_player == HUMAN_PLAYER
+            && view.reaction_prompt.is_none();
+
+        let (lunge_off, lunge_scale) = self.vfx.lunge_transform_for(TargetRef::Sovereign(pid));
+        let flash = self.vfx.hit_flash_for(TargetRef::Sovereign(pid));
+        let shake_x = if flash > 0.05 {
+            ((time_s * 70.0).sin() as f32) * flash * 9.0
+        } else {
+            0.0
+        };
+
+        let faction = self
+            .catalog
+            .get_sovereign(&proj.sovereign_id)
+            .map(|s| s.faction.clone())
+            .unwrap_or_default();
+        let sov_tex_id = self.art.sovereign_texture(ctx, &proj.sovereign_id, &faction).id();
+
+        let diameter = if is_human { 108.0 } else { 104.0 };
+        let total_w = diameter + 150.0;
+        ui.horizontal(|ui| {
+            ui.add_space(((ui.available_width() - total_w) * 0.5).max(8.0));
+
+            // Left slot: Weapon Emblem if equipped
+            let (weap_rect, _) =
+                ui.allocate_exact_size(egui::vec2(62.0, diameter), egui::Sense::hover());
+            if let Some(w) = &proj.weapon {
+                let wc = weap_rect.center();
+                let wp = ui.painter();
+                wp.circle_filled(wc, 24.0, egui::Color32::from_rgb(66, 48, 30));
+                wp.circle_stroke(wc, 24.0, egui::Stroke::new(2.5_f32, egui::Color32::from_rgb(223, 185, 92)));
+                wp.text(
+                    wc,
                     egui::Align2::CENTER_CENTER,
-                    format!("{}", enemy.armor),
-                    egui::FontId::proportional(12.0),
+                    format!("{}/{}", w.attack, w.durability),
+                    egui::FontId::proportional(14.0),
                     egui::Color32::WHITE,
                 );
             }
 
+            // Center Monumental Circular Sovereign Portrait
+            let (base_rect, resp) =
+                ui.allocate_exact_size(egui::vec2(diameter, diameter), egui::Sense::click_and_drag());
+            let rect = egui::Rect::from_center_size(
+                base_rect.center() + lunge_off + egui::vec2(shake_x, 0.0),
+                base_rect.size() * lunge_scale,
+            );
+            self.sovereign_rects[pid as usize] = Some(rect);
+
+            let p = ui.painter();
+            let rad = rect.width() * 0.5;
+            // Drop shadow
+            p.circle_filled(
+                rect.center() + egui::vec2(0.0, 6.0),
+                rad + 3.0,
+                egui::Color32::from_rgba_unmultiplied(0, 0, 0, 150),
+            );
+            // Pulsing targetable or armed glow
+            if is_legal_target {
+                let pulse = 5.0 + ((time_s * 7.0).sin() as f32) * 3.0;
+                p.circle_stroke(
+                    rect.center(),
+                    rad + pulse,
+                    egui::Stroke::new(3.5_f32, egui::Color32::from_rgb(255, 72, 72)),
+                );
+            } else if is_human && my_turn && proj.weapon.is_some() {
+                p.circle_stroke(
+                    rect.center(),
+                    rad + 4.0,
+                    egui::Stroke::new(2.5_f32, egui::Color32::from_rgb(52, 211, 153)),
+                );
+            }
+
+            // Painted Sovereign Portrait Texture
+            p.image(
+                sov_tex_id,
+                rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+            if flash > 0.05 {
+                p.circle_filled(
+                    rect.center(),
+                    rad,
+                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, (flash * 190.0) as u8),
+                );
+            }
+
+            // Ornate metallic double rim
+            let rim = if is_human {
+                egui::Color32::from_rgb(235, 192, 84)
+            } else {
+                egui::Color32::from_rgb(205, 58, 72)
+            };
+            p.circle_stroke(rect.center(), rad, egui::Stroke::new(4.0_f32, rim));
+            p.circle_stroke(
+                rect.center(),
+                rad - 3.5,
+                egui::Stroke::new(1.2_f32, egui::Color32::from_rgb(255, 240, 185)),
+            );
+
+            // Name nameplate pill
+            let name_r = egui::Rect::from_center_size(
+                egui::pos2(rect.center().x, rect.max.y - 11.0),
+                egui::vec2(104.0, 19.0),
+            );
+            p.rect_filled(name_r, 8.0, egui::Color32::from_rgba_unmultiplied(8, 10, 18, 225));
+            p.rect_stroke(name_r, 8.0, egui::Stroke::new(1.0_f32, rim));
+            p.text(
+                name_r.center(),
+                egui::Align2::CENTER_CENTER,
+                short_sovereign_name(&proj.sovereign_id),
+                egui::FontId::proportional(11.5),
+                egui::Color32::WHITE,
+            );
+
+            // Crimson HP Orb (bottom-right protruding)
+            let hp_c = egui::pos2(rect.max.x - 6.0, rect.max.y - 10.0);
+            paint_metallic_orb(
+                p,
+                hp_c,
+                20.0,
+                egui::Color32::from_rgb(205, 24, 32),
+                egui::Color32::from_rgb(235, 192, 84),
+                &format!("{}", proj.health),
+                17.0,
+            );
+            // Silver-blue Armor Shield if > 0
+            if proj.armor > 0 {
+                paint_metallic_orb(
+                    p,
+                    hp_c + egui::vec2(26.0, -14.0),
+                    15.0,
+                    egui::Color32::from_rgb(56, 128, 220),
+                    egui::Color32::from_rgb(215, 228, 245),
+                    &format!("{}", proj.armor),
+                    13.0,
+                );
+            }
+
             if resp.clicked() && is_legal_target {
-                *pending_cmd = self.resolve_targeting_click(TargetRef::Sovereign(BOT_PLAYER));
+                *pending_cmd = self.resolve_targeting_click(TargetRef::Sovereign(pid));
+            } else if is_human
+                && my_turn
+                && proj.weapon.is_some()
+                && (resp.drag_started() || resp.clicked())
+            {
+                *new_targeting = Some(TargetingMode::Attack {
+                    attacker: TargetRef::Sovereign(HUMAN_PLAYER),
+                    creatures_only: false,
+                    source_pos: rect.center(),
+                    is_drag: resp.drag_started(),
+                });
             }
 
-            ui.add_space(16.0);
-            // Enemy card backs
-            let backs = enemy.hand_count.min(10);
-            for _ in 0..backs {
-                let (r, _) = ui.allocate_exact_size(egui::vec2(30.0, 44.0), egui::Sense::hover());
-                let bp = ui.painter_at(r);
-                bp.rect_filled(r, 4.0, egui::Color32::from_rgb(55, 24, 38));
-                bp.rect_stroke(
-                    r,
-                    4.0,
-                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(180, 120, 60)),
-                );
+            // Right slot: Circular Sovereign Power Button (Player only!)
+            let (pow_slot, _) =
+                ui.allocate_exact_size(egui::vec2(72.0, diameter), egui::Sense::hover());
+            if is_human {
+                if let Some(sov) = self.catalog.get_sovereign(&proj.sovereign_id).cloned() {
+                    let can_pow = my_turn
+                        && view.own_sovereign_power_available
+                        && proj.current_energy >= sov.power_cost;
+                    let pc = pow_slot.center() + egui::vec2(10.0, 0.0);
+                    let pr = egui::Rect::from_center_size(pc, egui::vec2(56.0, 56.0));
+                    let presp = ui.interact(pr, egui::Id::new("sov_power_orb"), egui::Sense::click());
+                    let pp = ui.painter();
+                    if can_pow {
+                        let glow_r = 29.0 + ((time_s * 4.5).sin() as f32) * 3.0;
+                        pp.circle_stroke(
+                            pc,
+                            glow_r,
+                            egui::Stroke::new(3.0_f32, egui::Color32::from_rgb(255, 212, 82)),
+                        );
+                    }
+                    pp.circle_filled(
+                        pc,
+                        25.0,
+                        if can_pow {
+                            egui::Color32::from_rgb(138, 86, 18)
+                        } else {
+                            egui::Color32::from_rgb(36, 38, 48)
+                        },
+                    );
+                    pp.circle_stroke(
+                        pc,
+                        25.0,
+                        egui::Stroke::new(
+                            2.4_f32,
+                            if can_pow {
+                                egui::Color32::from_rgb(255, 224, 120)
+                            } else {
+                                egui::Color32::from_rgb(90, 96, 110)
+                            },
+                        ),
+                    );
+                    pp.text(
+                        pc,
+                        egui::Align2::CENTER_CENTER,
+                        "PODER",
+                        egui::FontId::proportional(10.5),
+                        egui::Color32::WHITE,
+                    );
+                    paint_metallic_orb(
+                        pp,
+                        pc + egui::vec2(17.0, -17.0),
+                        11.5,
+                        egui::Color32::from_rgb(37, 99, 235),
+                        egui::Color32::WHITE,
+                        &format!("{}", sov.power_cost),
+                        11.0,
+                    );
+                    if presp.hovered() {
+                        let fg = ctx.layer_painter(egui::LayerId::new(
+                            egui::Order::Tooltip,
+                            egui::Id::new("sov_pow_tip"),
+                        ));
+                        let tr = egui::Rect::from_min_size(
+                            pc + egui::vec2(34.0, -18.0),
+                            egui::vec2(210.0, 42.0),
+                        );
+                        fg.rect_filled(tr, 8.0, egui::Color32::from_rgba_unmultiplied(10, 14, 24, 240));
+                        fg.rect_stroke(tr, 8.0, egui::Stroke::new(1.2_f32, egui::Color32::GOLD));
+                        fg.text(
+                            tr.center(),
+                            egui::Align2::CENTER_CENTER,
+                            format!("Poder ({}⚡): {}", sov.power_cost, describe_rule_op(&sov.power_op)),
+                            egui::FontId::proportional(11.5),
+                            egui::Color32::WHITE,
+                        );
+                    }
+                    if presp.clicked() && can_pow {
+                        let auto_t = match sov.power_target {
+                            TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(HUMAN_PLAYER)),
+                            TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(BOT_PLAYER)),
+                            _ => None,
+                        };
+                        *pending_cmd = Some(RuleCommand::UseSovereignPower {
+                            target: auto_t,
+                            choose_option: None,
+                        });
+                    }
+                }
             }
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(12.0);
-                render_turn_clock(ui, &self.turn_clock, &self.theme, &self.accessibility);
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(format!("Turno {}", view.turn_number))
-                        .strong()
-                        .color(egui::Color32::from_rgb(245, 200, 82)),
-                );
-            });
         });
     }
 
-    fn ui_battlefield(
+    #[allow(clippy::too_many_arguments)]
+    fn ui_board_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        view: &PlayerView,
+        owner: PlayerId,
+        time_s: f64,
+        pending_cmd: &mut Option<RuleCommand>,
+        new_targeting: &mut Option<TargetingMode>,
+    ) {
+        let board = &view.players[owner as usize].board;
+        let is_friendly = owner == HUMAN_PLAYER;
+        let card_w = 114.0;
+        let card_h = 148.0;
+        let gap = 14.0;
+
+        ui.allocate_ui_with_layout(
+            egui::vec2(ui.available_width(), card_h + 12.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                if board.is_empty() {
+                    let msg = if is_friendly {
+                        "— ARRASTRA CRIATURAS AQUÍ PARA INVOCAR —"
+                    } else {
+                        "— CAMPO ENEMIGO —"
+                    };
+                    let pill_w = 340.0;
+                    ui.add_space(((ui.available_width() - pill_w) * 0.5).max(8.0));
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(pill_w, 30.0), egui::Sense::hover());
+                    let p = ui.painter();
+                    p.rect_filled(r, 15.0, egui::Color32::from_rgba_unmultiplied(6, 10, 18, 120));
+                    p.rect_stroke(
+                        r,
+                        15.0,
+                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(223, 185, 92, 65)),
+                    );
+                    p.text(
+                        r.center(),
+                        egui::Align2::CENTER_CENTER,
+                        msg,
+                        egui::FontId::proportional(11.5),
+                        egui::Color32::from_rgba_unmultiplied(225, 215, 185, 160),
+                    );
+                    return;
+                }
+
+                let total_w =
+                    board.len() as f32 * card_w + (board.len().saturating_sub(1) as f32) * gap;
+                ui.add_space(((ui.available_width() - total_w) * 0.5).max(12.0));
+
+                for inst in board {
+                    let Ok(def) = self.catalog.get_card(&inst.def_id).cloned() else {
+                        continue;
+                    };
+                    let can_atk = is_friendly && self.can_creature_attack(view, inst);
+                    let is_target = self.is_target_legal(view, TargetRef::Entity(inst.instance_id));
+
+                    let (base_rect, resp) = ui.allocate_exact_size(
+                        egui::vec2(card_w, card_h),
+                        egui::Sense::click_and_drag(),
+                    );
+                    self.entity_rects.insert(inst.instance_id, base_rect);
+
+                    // Living 3D bob + lunge physics + impact shake + hover elevation!
+                    let (lunge_off, lunge_scale) =
+                        self.vfx.lunge_transform_for(TargetRef::Entity(inst.instance_id));
+                    let flash = self.vfx.hit_flash_for(TargetRef::Entity(inst.instance_id));
+                    let idle_bob =
+                        ((time_s * 2.4 + inst.instance_id as f64 * 1.1).sin() as f32) * 2.6;
+                    let hover_scale = if resp.hovered() { 1.09 } else { 1.0 };
+                    let hover_lift = if resp.hovered() { -9.0 } else { 0.0 };
+                    let shake_x = if flash > 0.05 {
+                        ((time_s * 75.0).sin() as f32) * flash * 9.0
+                    } else {
+                        0.0
+                    };
+
+                    let rect = egui::Rect::from_center_size(
+                        base_rect.center()
+                            + lunge_off
+                            + egui::vec2(shake_x, idle_bob + hover_lift),
+                        base_rect.size() * (lunge_scale * hover_scale),
+                    );
+
+                    let tex_id = self.art.card_texture(ctx, &def).id();
+                    paint_living_board_medallion(
+                        ui.painter(),
+                        rect,
+                        inst,
+                        &def,
+                        tex_id,
+                        is_friendly,
+                        can_atk,
+                        is_target,
+                        flash,
+                        time_s,
+                    );
+
+                    if resp.hovered() {
+                        self.hovered_card = Some((
+                            def.clone(),
+                            Some((inst.attack, inst.health, inst.max_health)),
+                            resp.hover_pos().unwrap_or(rect.center()),
+                        ));
+                    }
+
+                    if resp.clicked() && is_target {
+                        *pending_cmd =
+                            self.resolve_targeting_click(TargetRef::Entity(inst.instance_id));
+                    } else if can_atk && (resp.drag_started() || resp.clicked()) {
+                        let creatures_only = inst.summoned_on_turn == view.turn_number
+                            && inst.keywords.contains(&Keyword::Assault)
+                            && !inst.keywords.contains(&Keyword::Charge);
+                        *new_targeting = Some(TargetingMode::Attack {
+                            attacker: TargetRef::Entity(inst.instance_id),
+                            creatures_only,
+                            source_pos: rect.center(),
+                            is_drag: resp.drag_started(),
+                        });
+                        self.play_sfx(ProceduralSfxPreset::UiClick);
+                    }
+
+                    ui.add_space(gap);
+                }
+            },
+        );
+    }
+
+    fn ui_center_rift_and_reaction(
         &mut self,
         ui: &mut egui::Ui,
         view: &PlayerView,
         pending_cmd: &mut Option<RuleCommand>,
-        new_targeting: &mut Option<TargetingMode>,
     ) {
-        let enemy_board = &view.players[BOT_PLAYER as usize].board;
-        let my_board = &view.players[HUMAN_PLAYER as usize].board;
-
-        // Tactical Reaction Window Banner (when Human can respond!)
         if let Some((trigger, ref legal_ids)) = view.reaction_prompt {
-            ui.horizontal(|ui| {
-                egui::Frame::none()
-                    .fill(egui::Color32::from_rgb(24, 32, 62))
-                    .rounding(8.0)
-                    .stroke(egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(56, 189, 248)))
-                    .inner_margin(egui::Margin::symmetric(14.0, 6.0))
-                    .show(ui, |ui| {
+            ui.add_space(4.0);
+            egui::Frame::none()
+                .fill(egui::Color32::from_rgba_unmultiplied(36, 16, 68, 238))
+                .rounding(12.0)
+                .stroke(egui::Stroke::new(2.2_f32, egui::Color32::from_rgb(192, 132, 252)))
+                .inner_margin(egui::Margin::symmetric(16.0, 6.0))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
                         ui.label(
                             egui::RichText::new(format!(
-                                "¡REACCIÓN TÁCTICA ({trigger:?})! Haz clic en una carta púrpura de tu mano ({} disponibles)",
+                                "¡VENTANA DE REACCIÓN ({trigger:?})! Haz clic en tu carta púrpura ({} disponibles)",
                                 legal_ids.len()
                             ))
                             .strong()
-                            .color(egui::Color32::from_rgb(125, 211, 252)),
+                            .color(egui::Color32::from_rgb(233, 213, 255)),
                         );
                         if ui.button("PASAR REACCIÓN").clicked() {
                             *pending_cmd = Some(RuleCommand::PassReaction);
                         }
                     });
-            });
+                });
             ui.add_space(4.0);
+        } else {
+            ui.add_space(10.0);
         }
-
-        // ENEMY BOARD ROW (up to 7 slots, positioned using `Tabletop25DLayout::compute_board_slots`)
-        let _enemy_slots = Tabletop25DLayout::compute_board_slots(enemy_board.len().max(1), 7, None, true);
-        ui.horizontal_centered(|ui| {
-            let card_w = 112.0;
-            let gap = 10.0;
-            let count = enemy_board.len();
-            if count == 0 {
-                ui.label(
-                    egui::RichText::new("— Campo Rival Vacío (7 slots disponibles) —")
-                        .color(egui::Color32::from_rgb(110, 95, 115)),
-                );
-            } else {
-                let total_w = count as f32 * card_w + (count.saturating_sub(1) as f32) * gap;
-                let pad = ((ui.available_width() - total_w) * 0.5).max(8.0);
-                ui.add_space(pad);
-                for inst in enemy_board {
-                    let is_target = self.is_target_legal(view, TargetRef::Entity(inst.instance_id));
-                    let (rect, resp) =
-                        ui.allocate_exact_size(egui::vec2(card_w, 146.0), egui::Sense::click());
-                    self.entity_rects.insert(inst.instance_id, rect);
-                    self.paint_board_creature(ui, rect, inst, false, false, is_target);
-                    if resp.hovered() {
-                        if let Ok(def) = self.catalog.get_card(&inst.def_id) {
-                            self.hovered_card = Some(def.clone());
-                            self.hovered_instance_stats =
-                                Some((inst.attack, inst.health, inst.max_health));
-                        }
-                    }
-                    if resp.clicked() && is_target {
-                        *pending_cmd =
-                            self.resolve_targeting_click(TargetRef::Entity(inst.instance_id));
-                    }
-                    ui.add_space(gap);
-                }
-            }
-        });
-
-        ui.add_space(18.0);
-
-        // PLAYER BOARD ROW (up to 7 slots)
-        let _my_slots = Tabletop25DLayout::compute_board_slots(my_board.len().max(1), 7, None, false);
-        ui.horizontal_centered(|ui| {
-            let card_w = 112.0;
-            let gap = 10.0;
-            let count = my_board.len();
-            if count == 0 {
-                ui.label(
-                    egui::RichText::new("— Tu Campo de Batalla (juega criaturas desde tu mano) —")
-                        .color(egui::Color32::from_rgb(135, 130, 115)),
-                );
-            } else {
-                let total_w = count as f32 * card_w + (count.saturating_sub(1) as f32) * gap;
-                let pad = ((ui.available_width() - total_w) * 0.5).max(8.0);
-                ui.add_space(pad);
-                for inst in my_board {
-                    let can_atk = self.can_creature_attack(view, inst);
-                    let is_target = self.is_target_legal(view, TargetRef::Entity(inst.instance_id));
-                    let (rect, resp) =
-                        ui.allocate_exact_size(egui::vec2(card_w, 146.0), egui::Sense::click());
-                    self.entity_rects.insert(inst.instance_id, rect);
-                    self.paint_board_creature(ui, rect, inst, true, can_atk, is_target);
-
-                    if resp.hovered() {
-                        if let Ok(def) = self.catalog.get_card(&inst.def_id) {
-                            self.hovered_card = Some(def.clone());
-                            self.hovered_instance_stats =
-                                Some((inst.attack, inst.health, inst.max_health));
-                        }
-                    }
-                    if resp.clicked() {
-                        if is_target {
-                            *pending_cmd =
-                                self.resolve_targeting_click(TargetRef::Entity(inst.instance_id));
-                        } else if can_atk {
-                            let creatures_only = inst.summoned_on_turn == view.turn_number
-                                && inst.keywords.contains(&Keyword::Assault)
-                                && !inst.keywords.contains(&Keyword::Charge);
-                            *new_targeting = Some(TargetingMode::Attack {
-                                attacker: TargetRef::Entity(inst.instance_id),
-                                creatures_only,
-                                source_pos: rect.center(),
-                            });
-                            self.play_sfx(ProceduralSfxPreset::UiClick);
-                        }
-                    }
-                    ui.add_space(gap);
-                }
-            }
-        });
     }
 
-    fn ui_player_zone(
+    fn ui_player_living_hand(
         &mut self,
         ui: &mut egui::Ui,
+        ctx: &egui::Context,
         view: &PlayerView,
+        time_s: f64,
         pending_cmd: &mut Option<RuleCommand>,
         new_targeting: &mut Option<TargetingMode>,
     ) {
         let me = &view.players[HUMAN_PLAYER as usize];
+        let hand = &view.own_hand;
         let my_turn = view.status == MatchStatus::InProgress
             && view.active_player == HUMAN_PLAYER
             && view.reaction_prompt.is_none();
-        let is_self_target = self.is_target_legal(view, TargetRef::Sovereign(HUMAN_PLAYER));
 
-        // Player Sovereign Controls Bar
+        let card_w = 114.0;
+        let card_h = 158.0;
+        let overlap = if hand.len() > 6 { -18.0 } else { -6.0 };
+
         ui.horizontal(|ui| {
-            ui.add_space(12.0);
-            // Own Sovereign Plate
-            let plate_size = egui::vec2(320.0, 62.0);
-            let (rect, resp) = ui.allocate_exact_size(plate_size, egui::Sense::click());
-            self.sovereign_rects[HUMAN_PLAYER as usize] = Some(rect);
-            let p = ui.painter_at(rect);
-
-            let border = if is_self_target {
-                egui::Color32::from_rgb(52, 211, 153)
-            } else {
-                egui::Color32::from_rgb(212, 168, 67)
-            };
-            p.rect_filled(rect, 10.0, egui::Color32::from_rgb(26, 26, 34));
-            p.rect_stroke(
-                rect,
-                10.0,
-                egui::Stroke::new(if is_self_target { 3.0_f32 } else { 1.6_f32 }, border),
-            );
-            p.text(
-                rect.min + egui::vec2(14.0, 18.0),
-                egui::Align2::LEFT_CENTER,
-                format!("TÚ: {}", pretty_sovereign_name(&me.sovereign_id)),
-                egui::FontId::proportional(14.0),
-                egui::Color32::from_rgb(253, 230, 138),
-            );
-            let weapon_txt = me
-                .weapon
-                .as_ref()
-                .map(|w| format!(" · Arma {}/{}", w.attack, w.durability))
-                .unwrap_or_default();
-            p.text(
-                rect.min + egui::vec2(14.0, 42.0),
-                egui::Align2::LEFT_CENTER,
-                format!(
-                    "Energía {}/{} · Reserva {} · Mazo {}{}",
-                    me.current_energy,
-                    me.natural_energy,
-                    me.reaction_reserve,
-                    me.deck_count,
-                    weapon_txt
-                ),
-                egui::FontId::proportional(12.0),
-                egui::Color32::from_rgb(203, 213, 225),
-            );
-            let hp_c = egui::pos2(rect.max.x - 30.0, rect.center().y);
-            p.circle_filled(hp_c, 21.0, egui::Color32::from_rgb(22, 163, 74));
-            p.circle_stroke(hp_c, 21.0, egui::Stroke::new(2.0_f32, egui::Color32::WHITE));
-            p.text(
-                hp_c,
-                egui::Align2::CENTER_CENTER,
-                format!("{}", me.health),
-                egui::FontId::proportional(17.0),
-                egui::Color32::WHITE,
-            );
-            if me.armor > 0 {
-                let arm_c = egui::pos2(rect.max.x - 65.0, rect.center().y);
-                p.circle_filled(arm_c, 14.0, egui::Color32::from_rgb(148, 163, 184));
-                p.text(
-                    arm_c,
-                    egui::Align2::CENTER_CENTER,
-                    format!("{}", me.armor),
-                    egui::FontId::proportional(12.0),
-                    egui::Color32::BLACK,
-                );
-            }
-            if resp.clicked() && is_self_target {
-                *pending_cmd = self.resolve_targeting_click(TargetRef::Sovereign(HUMAN_PLAYER));
-            } else if resp.clicked() && my_turn && me.weapon.is_some() {
-                *new_targeting = Some(TargetingMode::Attack {
-                    attacker: TargetRef::Sovereign(HUMAN_PLAYER),
-                    creatures_only: false,
-                    source_pos: rect.center(),
-                });
-            }
-
-            ui.add_space(10.0);
-
-            // Sovereign Special Power Button
-            if let Some(sov) = self.catalog.get_sovereign(&me.sovereign_id).cloned() {
-                let can_power = my_turn
-                    && view.own_sovereign_power_available
-                    && me.current_energy >= sov.power_cost;
-                let power_label = format!(
-                    "Poder ({}⚡): {}",
-                    sov.power_cost,
-                    describe_rule_op(&sov.power_op)
-                );
-                let btn = egui::Button::new(egui::RichText::new(power_label).size(12.5))
-                    .fill(if can_power {
-                        egui::Color32::from_rgb(161, 98, 7)
-                    } else {
-                        egui::Color32::from_rgb(38, 42, 54)
-                    })
-                    .min_size(egui::vec2(170.0, 38.0));
-                if ui.add_enabled(can_power, btn).clicked() {
-                    let auto_target = match sov.power_target {
-                        TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(HUMAN_PLAYER)),
-                        TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(BOT_PLAYER)),
-                        _ => None,
-                    };
-                    *pending_cmd = Some(RuleCommand::UseSovereignPower {
-                        target: auto_target,
-                        choose_option: None,
-                    });
-                }
-            }
-
-            // Second-Player Initiative Token (+1 temp energy)
-            if view.own_has_initiative_token && my_turn {
-                if ui
-                    .button(egui::RichText::new("+1⚡ Iniciativa").color(egui::Color32::GOLD))
-                    .clicked()
-                {
-                    *pending_cmd = Some(RuleCommand::UseInitiativeToken);
-                }
-            }
-
-            // Hand Reorganize (turns 2..=5, 1 energy, once per match)
-            if view.own_can_reorganize && my_turn && me.current_energy >= self.ruleset.reorganize_energy_cost {
-                let active = matches!(self.targeting, Some(TargetingMode::ReorganizeHand));
-                if ui
-                    .selectable_label(active, "Reorganizar (1⚡)")
-                    .clicked()
-                {
-                    *new_targeting = Some(TargetingMode::ReorganizeHand);
-                }
-            }
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(12.0);
-                let bank = me.current_energy.min(self.ruleset.max_reaction_reserve);
-                let end_label = if my_turn {
-                    format!("FIN DE TURNO\n(+{bank} Reserva)")
-                } else if view.reaction_prompt.is_some() {
-                    "ESPERANDO\nREACCIÓN".into()
-                } else {
-                    "TURNO RIVAL...".into()
-                };
-                let end_btn = egui::Button::new(
-                    egui::RichText::new(end_label)
-                        .strong()
-                        .size(13.0)
-                        .color(egui::Color32::WHITE),
-                )
-                .fill(if my_turn {
-                    egui::Color32::from_rgb(180, 122, 24)
-                } else {
-                    egui::Color32::from_rgb(48, 52, 66)
-                })
-                .min_size(egui::vec2(138.0, 48.0))
-                .rounding(8.0);
-                if ui.add_enabled(my_turn, end_btn).clicked() {
-                    *pending_cmd = Some(RuleCommand::EndTurn);
-                }
-            });
-        });
-
-        ui.add_space(6.0);
-
-        // PLAYER FANNED HAND AREA (`Tabletop25DLayout::compute_hand_fan`)
-        let hand = &view.own_hand;
-        let _fan_poses = Tabletop25DLayout::compute_hand_fan(hand.len(), None, false, 8.5);
-        ui.horizontal(|ui| {
-            let card_w = 108.0;
-            let overlap = if hand.len() > 7 { -14.0 } else { 6.0 };
             let total_w = if hand.is_empty() {
                 0.0
             } else {
                 hand.len() as f32 * card_w + (hand.len().saturating_sub(1) as f32) * overlap
             };
-            let pad = ((ui.available_width() - total_w) * 0.5).max(10.0);
-            ui.add_space(pad);
+            ui.add_space(((ui.available_width() - total_w) * 0.5).max(16.0));
 
             for (idx, card) in hand.iter().enumerate() {
                 let Ok(def) = self.catalog.get_card(&card.def_id).cloned() else {
@@ -1418,440 +2026,228 @@ impl LuroCcgApp {
                 let is_reorg = matches!(self.targeting, Some(TargetingMode::ReorganizeHand));
                 let playable = is_reaction_playable || is_normal_playable || is_reorg;
 
-                // Subtle arch offset matching fan geometry
                 let norm = if hand.len() <= 1 {
                     0.0
                 } else {
                     (idx as f32 / (hand.len() - 1) as f32) * 2.0 - 1.0
                 };
-                let arch_drop = norm * norm * 10.0;
+                let arch_drop = norm * norm * 14.0 + 18.0;
 
-                let (base_rect, resp) =
-                    ui.allocate_exact_size(egui::vec2(card_w, 148.0), egui::Sense::click());
-                let lift = if resp.hovered() { -16.0 } else { arch_drop };
-                let rect = base_rect.translate(egui::vec2(0.0, lift));
+                let (base_rect, resp) = ui.allocate_exact_size(
+                    egui::vec2(card_w, card_h),
+                    egui::Sense::click_and_drag(),
+                );
+                let is_being_dragged = matches!(
+                    &self.targeting,
+                    Some(TargetingMode::DragUntargetedCard { instance_id, .. }) if *instance_id == card.instance_id
+                );
 
-                self.paint_hand_card(ui, rect, card, &def, playable, is_reaction_playable);
+                let hovered = resp.hovered() && !is_being_dragged;
+                let scale = if hovered { 1.24 } else { 1.0 };
+                let lift_y = if hovered { -32.0 } else { arch_drop };
+                let rect = egui::Rect::from_center_size(
+                    base_rect.center() + egui::vec2(0.0, lift_y),
+                    base_rect.size() * scale,
+                );
 
-                if resp.hovered() {
-                    self.hovered_card = Some(def.clone());
-                    self.hovered_instance_stats = Some((card.attack, card.health, card.max_health));
-                }
-
-                if resp.clicked() && playable {
-                    if is_reorg {
-                        *pending_cmd = Some(RuleCommand::ReorganizeHand {
-                            card_instance_id: card.instance_id,
-                        });
-                    } else if is_reaction_playable {
-                        *pending_cmd = Some(RuleCommand::RespondReaction {
-                            card_instance_id: card.instance_id,
-                        });
-                    } else if needs_manual_target(def.play_target) {
-                        *new_targeting = Some(TargetingMode::PlayCard {
-                            instance_id: card.instance_id,
-                            def_id: def.id.clone(),
-                            filter: def.play_target,
-                            source_pos: rect.center(),
-                        });
-                        self.play_sfx(ProceduralSfxPreset::UiClick);
-                    } else {
-                        let auto_target = match def.play_target {
-                            TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(HUMAN_PLAYER)),
-                            TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(BOT_PLAYER)),
-                            _ => None,
-                        };
-                        *pending_cmd = Some(RuleCommand::PlayCard {
-                            card_instance_id: card.instance_id,
-                            board_position: None,
-                            target: auto_target,
-                            choose_option: None,
-                        });
-                    }
-                }
-                ui.add_space(overlap.max(2.0));
-            }
-        });
-    }
-
-    fn paint_board_creature(
-        &self,
-        ui: &egui::Ui,
-        rect: egui::Rect,
-        inst: &CardInstance,
-        is_friendly: bool,
-        can_attack: bool,
-        is_legal_target: bool,
-    ) {
-        let p = ui.painter_at(rect);
-        let fill = if inst.is_frozen() {
-            egui::Color32::from_rgb(20, 48, 74)
-        } else if is_friendly {
-            egui::Color32::from_rgb(30, 28, 22)
-        } else {
-            egui::Color32::from_rgb(38, 18, 24)
-        };
-
-        let border = if is_legal_target {
-            egui::Color32::from_rgb(248, 113, 113)
-        } else if can_attack {
-            egui::Color32::from_rgb(52, 211, 153)
-        } else if inst.keywords.contains(&Keyword::Guard) {
-            egui::Color32::from_rgb(250, 204, 21)
-        } else {
-            egui::Color32::from_rgb(100, 116, 139)
-        };
-
-        // Guard thick outer rim
-        if inst.keywords.contains(&Keyword::Guard) {
-            p.rect_stroke(
-                rect.expand(3.0),
-                12.0,
-                egui::Stroke::new(2.2_f32, egui::Color32::from_rgb(245, 200, 82)),
-            );
-        }
-
-        p.rect_filled(rect, 9.0, fill);
-        p.rect_stroke(
-            rect,
-            9.0,
-            egui::Stroke::new(if can_attack || is_legal_target { 2.8_f32 } else { 1.4_f32 }, border),
-        );
-
-        // Shield shimmering halo
-        if inst.has_shield() {
-            p.rect_stroke(
-                rect.shrink(3.0),
-                7.0,
-                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(56, 189, 248)),
-            );
-        }
-
-        // Card name
-        let name = pretty_card_name(&inst.def_id);
-        p.text(
-            egui::pos2(rect.center().x, rect.min.y + 22.0),
-            egui::Align2::CENTER_CENTER,
-            truncate_str(&name, 14),
-            egui::FontId::proportional(11.5),
-            egui::Color32::WHITE,
-        );
-
-        // Compact keyword badges in center
-        let mut badges: Vec<&str> = Vec::new();
-        if inst.keywords.contains(&Keyword::Guard) {
-            badges.push("GUARDIA");
-        }
-        if inst.has_shield() {
-            badges.push("ESCUDO");
-        }
-        if inst.is_stealthed() {
-            badges.push("SIGILO");
-        }
-        if inst.keywords.contains(&Keyword::Poison) {
-            badges.push("VENENO");
-        }
-        if inst.keywords.contains(&Keyword::Drain) {
-            badges.push("DRENAJE");
-        }
-        if inst.keywords.contains(&Keyword::Reborn) && !inst.reborn_spent {
-            badges.push("RENACER");
-        }
-        if inst.keywords.contains(&Keyword::DoubleAttack) {
-            badges.push("DOBLE");
-        }
-        if inst.is_frozen() {
-            badges.push("CONGELADO");
-        }
-        if inst.silenced {
-            badges.push("SILENCIADO");
-        }
-
-        let badge_str = if badges.is_empty() {
-            if can_attack { "LISTO" } else { "CRIATURA" }.to_string()
-        } else {
-            badges.into_iter().take(3).collect::<Vec<_>>().join("\n")
-        };
-        p.text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            badge_str,
-            egui::FontId::proportional(10.5),
-            if can_attack {
-                egui::Color32::from_rgb(110, 231, 183)
-            } else {
-                egui::Color32::from_rgb(203, 213, 225)
-            },
-        );
-
-        // Attack orb (bottom-left)
-        let atk_c = egui::pos2(rect.min.x + 19.0, rect.max.y - 19.0);
-        p.circle_filled(atk_c, 14.0, egui::Color32::from_rgb(217, 119, 6));
-        p.text(
-            atk_c,
-            egui::Align2::CENTER_CENTER,
-            format!("{}", inst.attack),
-            egui::FontId::proportional(14.0),
-            egui::Color32::WHITE,
-        );
-
-        // Health orb (bottom-right)
-        let hp_c = egui::pos2(rect.max.x - 19.0, rect.max.y - 19.0);
-        let hp_col = if inst.health < inst.max_health {
-            egui::Color32::from_rgb(220, 38, 38)
-        } else {
-            egui::Color32::from_rgb(185, 28, 28)
-        };
-        p.circle_filled(hp_c, 14.0, hp_col);
-        p.text(
-            hp_c,
-            egui::Align2::CENTER_CENTER,
-            format!("{}", inst.health),
-            egui::FontId::proportional(14.0),
-            egui::Color32::WHITE,
-        );
-    }
-
-    fn paint_hand_card(
-        &self,
-        ui: &egui::Ui,
-        rect: egui::Rect,
-        inst: &CardInstance,
-        def: &CardDefinition,
-        playable: bool,
-        is_reaction_glow: bool,
-    ) {
-        let p = ui.painter_at(rect);
-        let fill = if is_reaction_glow {
-            egui::Color32::from_rgb(42, 22, 68)
-        } else if playable {
-            egui::Color32::from_rgb(26, 30, 44)
-        } else {
-            egui::Color32::from_rgb(18, 20, 28)
-        };
-        let border = if is_reaction_glow {
-            egui::Color32::from_rgb(192, 132, 252)
-        } else if playable {
-            match def.rarity {
-                Rarity::Legendary => egui::Color32::from_rgb(250, 204, 21),
-                Rarity::Epic => egui::Color32::from_rgb(192, 132, 252),
-                _ => egui::Color32::from_rgb(56, 189, 248),
-            }
-        } else {
-            egui::Color32::from_rgb(64, 72, 88)
-        };
-
-        p.rect_filled(rect, 9.0, fill);
-        p.rect_stroke(
-            rect,
-            9.0,
-            egui::Stroke::new(if playable { 2.3_f32 } else { 1.1_f32 }, border),
-        );
-
-        // Energy cost gem (top-left)
-        let orb = rect.min + egui::vec2(16.0, 16.0);
-        p.circle_filled(orb, 12.5, egui::Color32::from_rgb(37, 99, 235));
-        p.circle_stroke(orb, 12.5, egui::Stroke::new(1.2_f32, egui::Color32::WHITE));
-        p.text(
-            orb,
-            egui::Align2::CENTER_CENTER,
-            format!("{}", inst.cost),
-            egui::FontId::proportional(13.0),
-            egui::Color32::WHITE,
-        );
-
-        // Card type tag (top-right)
-        let tag = match def.card_type {
-            CardType::Creature => "CRIAT",
-            CardType::Spell => "HECH",
-            CardType::Reaction => "REAC",
-            _ => "ESP",
-        };
-        p.text(
-            egui::pos2(rect.max.x - 8.0, rect.min.y + 15.0),
-            egui::Align2::RIGHT_CENTER,
-            tag,
-            egui::FontId::proportional(9.5),
-            egui::Color32::from_rgb(148, 163, 184),
-        );
-
-        // Card name
-        let name = pretty_card_name(&def.id);
-        p.text(
-            egui::pos2(rect.center().x, rect.min.y + 48.0),
-            egui::Align2::CENTER_CENTER,
-            truncate_str(&name, 13),
-            egui::FontId::proportional(11.5),
-            if playable {
-                egui::Color32::WHITE
-            } else {
-                egui::Color32::from_rgb(155, 165, 180)
-            },
-        );
-
-        // Short ability summary
-        let short_desc = short_card_summary(def);
-        p.text(
-            egui::pos2(rect.center().x, rect.min.y + 84.0),
-            egui::Align2::CENTER_CENTER,
-            truncate_str(&short_desc, 16),
-            egui::FontId::proportional(10.0),
-            egui::Color32::from_rgb(185, 205, 230),
-        );
-
-        // Stats for creatures
-        if def.card_type == CardType::Creature {
-            let atk_c = egui::pos2(rect.min.x + 17.0, rect.max.y - 17.0);
-            p.circle_filled(atk_c, 12.5, egui::Color32::from_rgb(217, 119, 6));
-            p.text(
-                atk_c,
-                egui::Align2::CENTER_CENTER,
-                format!("{}", inst.attack),
-                egui::FontId::proportional(13.0),
-                egui::Color32::WHITE,
-            );
-            let hp_c = egui::pos2(rect.max.x - 17.0, rect.max.y - 17.0);
-            p.circle_filled(hp_c, 12.5, egui::Color32::from_rgb(185, 28, 28));
-            p.text(
-                hp_c,
-                egui::Align2::CENTER_CENTER,
-                format!("{}", inst.health),
-                egui::FontId::proportional(13.0),
-                egui::Color32::WHITE,
-            );
-        }
-    }
-
-    fn ui_side_inspector_and_log(&mut self, ui: &mut egui::Ui, view: &PlayerView) {
-        ui.horizontal(|ui| {
-            ui.heading("Eternum");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Menú").clicked() {
-                    self.screen = AppScreen::Setup;
-                }
-                if ui.small_button("Rendirse").clicked()
-                    && !matches!(view.status, MatchStatus::Finished(_))
-                {
-                    self.submit_command(HUMAN_PLAYER, RuleCommand::Concede);
-                }
-            });
-        });
-        ui.separator();
-
-        // Hovered Card Enlarged Inspector
-        ui.label(
-            egui::RichText::new("INSPECTOR DE CARTA")
-                .small()
-                .strong()
-                .color(egui::Color32::from_rgb(245, 200, 82)),
-        );
-        if let Some(def) = &self.hovered_card {
-            egui::Frame::none()
-                .fill(egui::Color32::from_rgb(22, 26, 38))
-                .rounding(10.0)
-                .stroke(egui::Stroke::new(1.5_f32, rarity_color(def.rarity)))
-                .inner_margin(egui::Margin::same(10.0))
-                .show(ui, |ui| {
-                    ui.strong(pretty_card_name(&def.id));
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Coste {}⚡ · {:?} · {:?} · {}",
-                            def.cost, def.card_type, def.rarity, def.faction
+                if !is_being_dragged {
+                    let tex_id = self.art.card_texture(ctx, &def).id();
+                    let painter = if hovered {
+                        ctx.layer_painter(egui::LayerId::new(
+                            egui::Order::Foreground,
+                            egui::Id::new("hovered_hand_card_top"),
                         ))
-                        .small()
-                        .color(egui::Color32::from_rgb(160, 185, 215)),
+                    } else {
+                        ui.painter().clone()
+                    };
+                    paint_living_hand_card(
+                        &painter,
+                        rect,
+                        card,
+                        &def,
+                        tex_id,
+                        playable,
+                        is_reaction_playable,
+                        hovered,
+                        time_s,
                     );
-                    if let Some((atk, hp, max_hp)) = self.hovered_instance_stats {
-                        if def.card_type == CardType::Creature {
-                            ui.label(
-                                egui::RichText::new(format!("Ataque: {atk}  |  Salud: {hp}/{max_hp}"))
-                                    .strong()
-                                    .color(egui::Color32::from_rgb(253, 224, 71)),
-                            );
+                }
+
+                if hovered {
+                    self.hovered_card = Some((
+                        def.clone(),
+                        Some((card.attack, card.health, card.max_health)),
+                        resp.hover_pos().unwrap_or(rect.center()),
+                    ));
+                }
+
+                if playable {
+                    if resp.drag_started() {
+                        if is_reorg {
+                            *pending_cmd = Some(RuleCommand::ReorganizeHand {
+                                card_instance_id: card.instance_id,
+                            });
+                        } else if is_reaction_playable {
+                            *pending_cmd = Some(RuleCommand::RespondReaction {
+                                card_instance_id: card.instance_id,
+                            });
+                        } else if needs_manual_target(def.play_target) {
+                            *new_targeting = Some(TargetingMode::PlayCard {
+                                instance_id: card.instance_id,
+                                def_id: def.id.clone(),
+                                filter: def.play_target,
+                                source_pos: rect.center(),
+                                is_drag: true,
+                            });
+                            self.play_sfx(ProceduralSfxPreset::UiClick);
+                        } else {
+                            *new_targeting = Some(TargetingMode::DragUntargetedCard {
+                                instance_id: card.instance_id,
+                                def_id: def.id.clone(),
+                                cost: card.cost,
+                                rarity: def.rarity,
+                            });
+                            self.play_sfx(ProceduralSfxPreset::UiClick);
+                        }
+                    } else if resp.clicked() {
+                        if is_reorg {
+                            *pending_cmd = Some(RuleCommand::ReorganizeHand {
+                                card_instance_id: card.instance_id,
+                            });
+                        } else if is_reaction_playable {
+                            *pending_cmd = Some(RuleCommand::RespondReaction {
+                                card_instance_id: card.instance_id,
+                            });
+                        } else if needs_manual_target(def.play_target) {
+                            *new_targeting = Some(TargetingMode::PlayCard {
+                                instance_id: card.instance_id,
+                                def_id: def.id.clone(),
+                                filter: def.play_target,
+                                source_pos: rect.center(),
+                                is_drag: false,
+                            });
+                            self.play_sfx(ProceduralSfxPreset::UiClick);
+                        } else {
+                            let auto_t = match def.play_target {
+                                TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(HUMAN_PLAYER)),
+                                TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(BOT_PLAYER)),
+                                _ => None,
+                            };
+                            *pending_cmd = Some(RuleCommand::PlayCard {
+                                card_instance_id: card.instance_id,
+                                board_position: None,
+                                target: auto_t,
+                                choose_option: None,
+                            });
                         }
                     }
-                    if !def.keywords.is_empty() {
-                        let kw_rich = def
-                            .keywords
-                            .iter()
-                            .map(|k| format!("<kw={k:?}>"))
-                            .collect::<Vec<_>>()
-                            .join(" · ");
-                        render_rich_text(
-                            ui,
-                            &kw_rich,
-                            &self.i18n,
-                            &self.theme,
-                            &self.accessibility,
-                            12.5,
+                }
+                ui.add_space(overlap);
+            }
+        });
+    }
+
+    fn ui_floating_cursor_tooltip(
+        &self,
+        ctx: &egui::Context,
+        def: &CardDefinition,
+        stats: Option<(i32, i32, i32)>,
+        anchor: egui::Pos2,
+        viewport: egui::Rect,
+    ) {
+        let mut x = anchor.x + 76.0;
+        let mut y = anchor.y - 80.0;
+        if x + 240.0 > viewport.max.x {
+            x = anchor.x - 310.0;
+        }
+        y = y.clamp(viewport.min.y + 12.0, viewport.max.y - 185.0);
+
+        egui::Area::new(egui::Id::new("living_card_tooltip"))
+            .fixed_pos(egui::pos2(x, y))
+            .order(egui::Order::Tooltip)
+            .interactable(false)
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 22, 244))
+                    .rounding(12.0)
+                    .stroke(egui::Stroke::new(1.8_f32, rarity_color(def.rarity)))
+                    .inner_margin(egui::Margin::same(12.0))
+                    .show(ui, |ui| {
+                        ui.set_max_width(225.0);
+                        ui.label(
+                            egui::RichText::new(pretty_card_name(&def.id))
+                                .strong()
+                                .size(15.0)
+                                .color(egui::Color32::from_rgb(255, 232, 145)),
                         );
-                    }
-                    for eff in &def.effects {
                         ui.label(
                             egui::RichText::new(format!(
-                                "• {}: {}",
-                                describe_trigger(eff.trigger),
-                                describe_rule_op(&eff.op)
+                                "{}⚡ · {:?} · {:?}",
+                                def.cost, def.card_type, def.rarity
                             ))
-                            .small(),
-                        );
-                    }
-                });
-        } else {
-            ui.label(
-                egui::RichText::new("Pasa el cursor sobre cualquier carta de tu mano o del tablero para inspeccionar sus reglas y palabras clave.")
-                    .small()
-                    .color(egui::Color32::from_rgb(148, 163, 184)),
-            );
-        }
-
-        ui.add_space(10.0);
-        ui.separator();
-        ui.horizontal(|ui| {
-            ui.label(
-                egui::RichText::new("HISTORIAL DE COMBATE")
-                    .small()
-                    .strong()
-                    .color(egui::Color32::from_rgb(125, 211, 252)),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Guardar Replay").clicked() {
-                    self.save_active_replay();
-                }
-            });
-        });
-        egui::ScrollArea::vertical()
-            .id_salt("ccg_combat_log")
-            .show(ui, |ui| {
-                for line in &self.combat_log {
-                    ui.label(
-                        egui::RichText::new(line)
                             .small()
-                            .color(egui::Color32::from_rgb(203, 213, 225)),
-                    );
-                }
+                            .color(egui::Color32::from_rgb(160, 185, 215)),
+                        );
+                        if let Some((a, h, mh)) = stats {
+                            if def.card_type == CardType::Creature {
+                                ui.label(
+                                    egui::RichText::new(format!("ATK {a}  /  HP {h}/{mh}"))
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(253, 224, 71)),
+                                );
+                            }
+                        }
+                        if !def.keywords.is_empty() {
+                            let kw_rich = def
+                                .keywords
+                                .iter()
+                                .map(|k| format!("<kw={k:?}>"))
+                                .collect::<Vec<_>>()
+                                .join(" · ");
+                            render_rich_text(
+                                ui,
+                                &kw_rich,
+                                &self.i18n,
+                                &self.theme,
+                                &self.accessibility,
+                                12.0,
+                            );
+                        }
+                        for eff in &def.effects {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "• {}: {}",
+                                    describe_trigger(eff.trigger),
+                                    describe_rule_op(&eff.op)
+                                ))
+                                .small()
+                                .color(egui::Color32::from_rgb(230, 224, 205)),
+                            );
+                        }
+                    });
             });
     }
 
-    fn ui_mulligan_overlay(&mut self, ctx: &egui::Context, view: &PlayerView) {
-        egui::Area::new(egui::Id::new("mulligan_overlay"))
+    fn ui_mulligan_overlay(&mut self, ctx: &egui::Context, view: &PlayerView, time_s: f64) {
+        egui::Area::new(egui::Id::new("mulligan_overlay_v2"))
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::none()
-                    .fill(egui::Color32::from_rgba_unmultiplied(12, 16, 28, 245))
-                    .rounding(14.0)
-                    .stroke(egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(245, 200, 82)))
-                    .inner_margin(egui::Margin::same(24.0))
+                    .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 244))
+                    .rounding(18.0)
+                    .stroke(egui::Stroke::new(2.5_f32, egui::Color32::from_rgb(235, 192, 84)))
+                    .inner_margin(egui::Margin::same(26.0))
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             ui.heading(
                                 egui::RichText::new("MULLIGAN INICIAL")
-                                    .size(22.0)
+                                    .size(24.0)
+                                    .strong()
                                     .color(egui::Color32::from_rgb(245, 200, 82)),
                             );
-                            ui.label("Haz clic en las cartas que quieras devolver al mazo y robar nuevas:");
-                            ui.add_space(12.0);
+                            ui.label("Haz clic en las cartas que quieras reemplazar:");
+                            ui.add_space(14.0);
 
                             ui.horizontal(|ui| {
                                 for card in &view.own_hand {
@@ -1859,47 +2255,62 @@ impl LuroCcgApp {
                                         continue;
                                     };
                                     let marked = self.mulligan_marks.contains(&card.instance_id);
-                                    ui.vertical(|ui| {
-                                        let (rect, resp) = ui.allocate_exact_size(
-                                            egui::vec2(124.0, 164.0),
-                                            egui::Sense::click(),
+                                    let (rect, resp) = ui.allocate_exact_size(
+                                        egui::vec2(132.0, 180.0),
+                                        egui::Sense::click(),
+                                    );
+                                    let tex_id = self.art.card_texture(ctx, &def).id();
+                                    paint_living_hand_card(
+                                        ui.painter(),
+                                        rect,
+                                        card,
+                                        &def,
+                                        tex_id,
+                                        !marked,
+                                        marked,
+                                        resp.hovered(),
+                                        time_s,
+                                    );
+                                    if marked {
+                                        ui.painter().rect_filled(
+                                            rect,
+                                            10.0,
+                                            egui::Color32::from_rgba_unmultiplied(180, 20, 30, 120),
                                         );
-                                        self.paint_hand_card(ui, rect, card, &def, !marked, marked);
+                                        ui.painter().text(
+                                            rect.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            "CAMBIAR",
+                                            egui::FontId::proportional(16.0),
+                                            egui::Color32::WHITE,
+                                        );
+                                    }
+                                    if resp.clicked() {
                                         if marked {
-                                            ui.painter_at(rect).text(
-                                                rect.center(),
-                                                egui::Align2::CENTER_CENTER,
-                                                "REEMPLAZAR",
-                                                egui::FontId::proportional(13.0),
-                                                egui::Color32::from_rgb(248, 113, 113),
-                                            );
+                                            self.mulligan_marks.remove(&card.instance_id);
+                                        } else {
+                                            self.mulligan_marks.insert(card.instance_id);
                                         }
-                                        if resp.clicked() {
-                                            if marked {
-                                                self.mulligan_marks.remove(&card.instance_id);
-                                            } else {
-                                                self.mulligan_marks.insert(card.instance_id);
-                                            }
-                                            self.play_sfx(ProceduralSfxPreset::UiClick);
-                                        }
-                                    });
-                                    ui.add_space(10.0);
+                                        self.play_sfx(ProceduralSfxPreset::UiClick);
+                                    }
+                                    ui.add_space(12.0);
                                 }
                             });
 
-                            ui.add_space(16.0);
-                            let confirm = egui::Button::new(
+                            ui.add_space(18.0);
+                            let btn = egui::Button::new(
                                 egui::RichText::new(format!(
                                     "CONFIRMAR MULLIGAN ({} a cambiar)",
                                     self.mulligan_marks.len()
                                 ))
                                 .strong()
-                                .size(16.0)
-                                .color(egui::Color32::from_rgb(14, 16, 24)),
+                                .size(17.0)
+                                .color(egui::Color32::from_rgb(12, 14, 22)),
                             )
-                            .fill(egui::Color32::from_rgb(245, 200, 82))
-                            .min_size(egui::vec2(280.0, 42.0));
-                            if ui.add(confirm).clicked() {
+                            .fill(egui::Color32::from_rgb(235, 192, 84))
+                            .min_size(egui::vec2(290.0, 44.0))
+                            .rounding(22.0);
+                            if ui.add(btn).clicked() {
                                 let replace: Vec<EntityInstanceId> =
                                     self.mulligan_marks.iter().copied().collect();
                                 self.mulligan_marks.clear();
@@ -1917,26 +2328,25 @@ impl LuroCcgApp {
 
     fn ui_match_finished_overlay(&mut self, ctx: &egui::Context, outcome: &MatchOutcome) {
         let (title, col) = match outcome {
-            MatchOutcome::Winner { player, .. } if *player == HUMAN_PLAYER => (
-                "¡VICTORIA EN ETERNUM!",
-                egui::Color32::from_rgb(250, 204, 21),
-            ),
-            MatchOutcome::Winner { .. } => ("DERROTA", egui::Color32::from_rgb(248, 113, 113)),
-            MatchOutcome::Draw { .. } => ("EMPATE", egui::Color32::from_rgb(148, 163, 184)),
+            MatchOutcome::Winner { player, .. } if *player == HUMAN_PLAYER => {
+                ("¡VICTORIA!", egui::Color32::from_rgb(255, 212, 72))
+            }
+            MatchOutcome::Winner { .. } => ("DERROTA", egui::Color32::from_rgb(248, 86, 86)),
+            MatchOutcome::Draw { .. } => ("EMPATE", egui::Color32::from_rgb(180, 195, 215)),
         };
 
-        egui::Area::new(egui::Id::new("match_end_overlay"))
+        egui::Area::new(egui::Id::new("match_end_v2"))
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 egui::Frame::none()
-                    .fill(egui::Color32::from_rgba_unmultiplied(12, 16, 28, 245))
-                    .rounding(16.0)
-                    .stroke(egui::Stroke::new(2.5_f32, col))
-                    .inner_margin(egui::Margin::same(28.0))
+                    .fill(egui::Color32::from_rgba_unmultiplied(8, 10, 18, 245))
+                    .rounding(20.0)
+                    .stroke(egui::Stroke::new(3.0_f32, col))
+                    .inner_margin(egui::Margin::same(32.0))
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
-                            ui.heading(egui::RichText::new(title).size(28.0).strong().color(col));
+                            ui.label(egui::RichText::new(title).size(42.0).strong().color(col));
                             if let Some(eng) = &self.engine {
                                 ui.label(format!(
                                     "Turnos: {} · Comandos: {} · Eventos deterministas: {}",
@@ -1947,17 +2357,17 @@ impl LuroCcgApp {
                             }
                             if let Some(ref saved) = self.last_replay_saved {
                                 ui.label(
-                                    egui::RichText::new(format!("Replay guardado en: {saved}"))
+                                    egui::RichText::new(format!("Guardado: {saved}"))
                                         .small()
                                         .color(egui::Color32::from_rgb(52, 211, 153)),
                                 );
                             }
-                            ui.add_space(16.0);
+                            ui.add_space(18.0);
                             ui.horizontal(|ui| {
                                 if ui.button("Guardar Replay (.json)").clicked() {
                                     self.save_active_replay();
                                 }
-                                if ui.button("Revancha").clicked() {
+                                if ui.button("REVANCHA").clicked() {
                                     self.start_new_match();
                                 }
                                 if ui.button("Cambiar Mazos").clicked() {
@@ -1967,6 +2377,24 @@ impl LuroCcgApp {
                         });
                     });
             });
+    }
+
+    fn hit_test_legal_target(&self, view: &PlayerView, pos: egui::Pos2) -> Option<TargetRef> {
+        for pid in [BOT_PLAYER, HUMAN_PLAYER] {
+            if let Some(r) = self.sovereign_rects[pid as usize] {
+                if r.expand(14.0).contains(pos)
+                    && self.is_target_legal(view, TargetRef::Sovereign(pid))
+                {
+                    return Some(TargetRef::Sovereign(pid));
+                }
+            }
+        }
+        for (&eid, &r) in &self.entity_rects {
+            if r.expand(12.0).contains(pos) && self.is_target_legal(view, TargetRef::Entity(eid)) {
+                return Some(TargetRef::Entity(eid));
+            }
+        }
+        None
     }
 
     fn can_creature_attack(&self, view: &PlayerView, inst: &CardInstance) -> bool {
@@ -1994,7 +2422,6 @@ impl LuroCcgApp {
                 return false;
             }
             if !inst.keywords.contains(&Keyword::Charge) {
-                // Assault can only attack if enemy has at least one non-stealth creature
                 return view.players[BOT_PLAYER as usize]
                     .board
                     .iter()
@@ -2069,7 +2496,7 @@ impl LuroCcgApp {
                 },
                 _ => false,
             },
-            TargetingMode::ReorganizeHand => false,
+            TargetingMode::DragUntargetedCard { .. } | TargetingMode::ReorganizeHand => false,
         }
     }
 
@@ -2083,78 +2510,493 @@ impl LuroCcgApp {
                 target: Some(target),
                 choose_option: None,
             }),
-            TargetingMode::ReorganizeHand => None,
+            _ => None,
         }
     }
 }
 
-fn paint_bezier_targeting_arrow(
-    ctx: &egui::Context,
-    start: egui::Pos2,
-    end: egui::Pos2,
-    color: egui::Color32,
+// ============================================================================
+// CUSTOM ORNATE PAINTERS (Living 3D Medallions, Foil Hand Cards, Gems, Decks)
+// ============================================================================
+
+#[allow(clippy::too_many_arguments)]
+fn paint_living_board_medallion(
+    p: &egui::Painter,
+    rect: egui::Rect,
+    inst: &CardInstance,
+    def: &CardDefinition,
+    art_tex: egui::TextureId,
+    is_friendly: bool,
+    can_attack: bool,
+    is_legal_target: bool,
+    hit_flash: f32,
+    time_s: f64,
 ) {
-    let fg = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Tooltip,
-        egui::Id::new("ccg_bezier_arrow"),
-    ));
-    let mid = egui::pos2((start.x + end.x) * 0.5, start.y.min(end.y) - 90.0);
-    let curve = QuadraticBezier {
-        p0: Vec3::new(start.x, start.y, 0.0),
-        control: Vec3::new(mid.x, mid.y, 0.0),
-        p2: Vec3::new(end.x, end.y, 0.0),
+    let rounding = egui::Rounding {
+        nw: 44.0,
+        ne: 44.0,
+        sw: 14.0,
+        se: 14.0,
     };
-    let pts: Vec<egui::Pos2> = curve
-        .sample_polyline(24)
-        .into_iter()
-        .map(|v| egui::pos2(v.x, v.y))
-        .collect();
-    for pair in pts.windows(2) {
-        fg.line_segment([pair[0], pair[1]], egui::Stroke::new(4.0_f32, color));
+
+    // Deep 3D floating drop shadow
+    p.rect_filled(
+        rect.translate(egui::vec2(0.0, 9.0)),
+        rounding,
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 155),
+    );
+
+    // Pulsing outer aura (green = ready to attack, crimson = legal target, gold = Guard)
+    if is_legal_target {
+        let pulse = 4.0 + ((time_s * 7.5).sin() as f32) * 2.5;
+        p.rect_stroke(
+            rect.expand(pulse),
+            rounding,
+            egui::Stroke::new(3.5_f32, egui::Color32::from_rgb(255, 72, 72)),
+        );
+    } else if can_attack {
+        let pulse = 3.5 + ((time_s * 4.5).sin() as f32) * 2.0;
+        p.rect_stroke(
+            rect.expand(pulse),
+            rounding,
+            egui::Stroke::new(3.2_f32, egui::Color32::from_rgb(64, 245, 130)),
+        );
     }
-    // Arrowhead at end
-    let tang = curve.tangent(1.0);
-    let dir = egui::vec2(tang.x, tang.y);
-    let perp = egui::vec2(-dir.y, dir.x);
-    let tip = end;
-    let left = tip - dir * 16.0 + perp * 9.0;
-    let right = tip - dir * 16.0 - perp * 9.0;
-    fg.add(egui::Shape::convex_polygon(
-        vec![tip, left, right],
-        color,
-        egui::Stroke::NONE,
-    ));
+    if inst.keywords.contains(&Keyword::Guard) {
+        p.rect_stroke(
+            rect.expand(2.5),
+            rounding,
+            egui::Stroke::new(3.0_f32, egui::Color32::from_rgb(235, 192, 84)),
+        );
+    }
+
+    // Medallion base body
+    let body_col = if inst.is_frozen() {
+        egui::Color32::from_rgb(22, 58, 92)
+    } else if is_friendly {
+        egui::Color32::from_rgb(28, 25, 22)
+    } else {
+        egui::Color32::from_rgb(38, 18, 24)
+    };
+    p.rect_filled(rect, rounding, body_col);
+
+    // Painted Dark-Fantasy Portrait Art inside top medallion
+    let art_r = egui::Rect::from_min_max(
+        rect.min + egui::vec2(5.0, 5.0),
+        egui::pos2(rect.max.x - 5.0, rect.min.y + rect.height() * 0.65),
+    );
+    let tint = if inst.is_stealthed() {
+        egui::Color32::from_rgba_unmultiplied(150, 160, 210, 155)
+    } else if inst.is_frozen() {
+        egui::Color32::from_rgb(130, 210, 255)
+    } else {
+        egui::Color32::WHITE
+    };
+    p.image(
+        art_tex,
+        art_r,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        tint,
+    );
+
+    // Animated Foil Shimmer on Epic/Legendary creatures
+    paint_foil_shimmer(p, rect, def.rarity, time_s, 0.25);
+
+    // White impact Hit-Flash!
+    if hit_flash > 0.05 {
+        p.rect_filled(
+            rect,
+            rounding,
+            egui::Color32::from_rgba_unmultiplied(255, 255, 255, (hit_flash * 210.0) as u8),
+        );
+    }
+
+    // Ornate Border
+    let rim = if can_attack {
+        egui::Color32::from_rgb(80, 250, 140)
+    } else if is_legal_target {
+        egui::Color32::from_rgb(255, 82, 82)
+    } else {
+        rarity_color(def.rarity)
+    };
+    p.rect_stroke(rect, rounding, egui::Stroke::new(2.8_f32, rim));
+
+    // Shimmering Shield Barrier Ring
+    if inst.has_shield() {
+        p.rect_stroke(
+            rect.shrink(3.5),
+            rounding,
+            egui::Stroke::new(2.5_f32, egui::Color32::from_rgb(72, 215, 255)),
+        );
+    }
+
+    // Nameplate & compact keyword ribbon
+    let name_y = art_r.max.y + 12.0;
+    p.text(
+        egui::pos2(rect.center().x, name_y),
+        egui::Align2::CENTER_CENTER,
+        truncate_str(&pretty_card_name(&inst.def_id), 14),
+        egui::FontId::proportional(11.5),
+        egui::Color32::WHITE,
+    );
+
+    let kw_line = compact_keyword_tags(inst);
+    if !kw_line.is_empty() {
+        p.text(
+            egui::pos2(rect.center().x, name_y + 15.0),
+            egui::Align2::CENTER_CENTER,
+            kw_line,
+            egui::FontId::proportional(9.5),
+            egui::Color32::from_rgb(245, 210, 115),
+        );
+    }
+
+    // Protruding Metallic Orbs (Attack bottom-left, Health bottom-right)
+    paint_metallic_orb(
+        p,
+        egui::pos2(rect.min.x + 12.0, rect.max.y - 10.0),
+        15.5,
+        egui::Color32::from_rgb(225, 132, 18),
+        egui::Color32::from_rgb(235, 192, 84),
+        &format!("{}", inst.attack),
+        14.5,
+    );
+    paint_metallic_orb(
+        p,
+        egui::pos2(rect.max.x - 12.0, rect.max.y - 10.0),
+        15.5,
+        if inst.health < inst.max_health {
+            egui::Color32::from_rgb(235, 34, 34)
+        } else {
+            egui::Color32::from_rgb(185, 24, 32)
+        },
+        egui::Color32::from_rgb(235, 192, 84),
+        &format!("{}", inst.health),
+        14.5,
+    );
 }
 
-fn paint_floating_popups(ctx: &egui::Context, popups: &[FloatingPopup]) {
-    if popups.is_empty() {
-        return;
-    }
-    let fg = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Tooltip,
-        egui::Id::new("ccg_popups"),
-    ));
-    for pop in popups {
-        let t = (pop.elapsed / pop.duration.max(0.01)).clamp(0.0, 1.0);
-        let rise = Easing::EaseOutCubic.sample(t) * 48.0;
-        let alpha = ((1.0 - t) * 255.0).clamp(0.0, 255.0) as u8;
-        let col = egui::Color32::from_rgba_unmultiplied(pop.color.r(), pop.color.g(), pop.color.b(), alpha);
-        let pos = pop.anchor - egui::vec2(0.0, rise);
-        fg.text(
-            pos + egui::vec2(1.5, 1.5),
-            egui::Align2::CENTER_CENTER,
-            &pop.text,
-            egui::FontId::proportional(20.0),
-            egui::Color32::from_rgba_unmultiplied(0, 0, 0, alpha),
+#[allow(clippy::too_many_arguments)]
+fn paint_living_hand_card(
+    p: &egui::Painter,
+    rect: egui::Rect,
+    inst: &CardInstance,
+    def: &CardDefinition,
+    art_tex: egui::TextureId,
+    playable: bool,
+    is_reaction_glow: bool,
+    hovered: bool,
+    time_s: f64,
+) {
+    // Deep floating shadow
+    p.rect_filled(
+        rect.translate(egui::vec2(0.0, if hovered { 14.0 } else { 7.0 })),
+        11.0,
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, if hovered { 185 } else { 130 }),
+    );
+
+    if playable {
+        let glow_col = if is_reaction_glow {
+            egui::Color32::from_rgba_unmultiplied(192, 132, 252, if hovered { 145 } else { 85 })
+        } else {
+            egui::Color32::from_rgba_unmultiplied(245, 200, 82, if hovered { 145 } else { 70 })
+        };
+        p.rect_stroke(
+            rect.expand(if hovered { 4.5 } else { 2.5 }),
+            12.0,
+            egui::Stroke::new(3.2_f32, glow_col),
         );
-        fg.text(
-            pos,
-            egui::Align2::CENTER_CENTER,
-            &pop.text,
-            egui::FontId::proportional(20.0),
-            col,
+    }
+
+    let bg = if playable {
+        egui::Color32::from_rgb(22, 20, 34)
+    } else {
+        egui::Color32::from_rgb(16, 17, 24)
+    };
+    p.rect_filled(rect, 10.0, bg);
+
+    // Card Portrait Artwork
+    let art_r = egui::Rect::from_min_max(
+        rect.min + egui::vec2(5.0, 5.0),
+        egui::pos2(rect.max.x - 5.0, rect.min.y + rect.height() * 0.54),
+    );
+    let tint = if playable {
+        egui::Color32::WHITE
+    } else {
+        egui::Color32::from_rgb(145, 148, 160)
+    };
+    p.image(
+        art_tex,
+        art_r,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        tint,
+    );
+
+    // Animated Foil Shimmer
+    paint_foil_shimmer(p, rect, def.rarity, time_s, if hovered { 0.65 } else { 0.1 });
+
+    // Ornate Card Border + Bottom Rarity Strip
+    let border = if is_reaction_glow {
+        egui::Color32::from_rgb(192, 132, 252)
+    } else if playable {
+        egui::Color32::from_rgb(235, 192, 84)
+    } else {
+        egui::Color32::from_rgb(66, 70, 86)
+    };
+    p.rect_stroke(rect, 10.0, egui::Stroke::new(if playable { 2.4_f32 } else { 1.3_f32 }, border));
+
+    let strip = egui::Rect::from_min_max(
+        egui::pos2(rect.min.x + 8.0, rect.max.y - 5.0),
+        egui::pos2(rect.max.x - 8.0, rect.max.y - 1.5),
+    );
+    p.rect_filled(strip, 2.0, rarity_color(def.rarity));
+
+    // Name banner
+    p.text(
+        egui::pos2(rect.center().x, art_r.max.y + 11.0),
+        egui::Align2::CENTER_CENTER,
+        truncate_str(&pretty_card_name(&def.id), 14),
+        egui::FontId::proportional(if hovered { 13.0 } else { 11.0 }),
+        egui::Color32::WHITE,
+    );
+    // Compact effect line
+    p.text(
+        egui::pos2(rect.center().x, art_r.max.y + 30.0),
+        egui::Align2::CENTER_CENTER,
+        truncate_str(&short_card_summary(def), 17),
+        egui::FontId::proportional(if hovered { 11.0 } else { 9.5 }),
+        egui::Color32::from_rgb(210, 215, 230),
+    );
+
+    // Protruding Blue Energy Cost Gem (top-left)
+    paint_metallic_orb(
+        p,
+        rect.min + egui::vec2(10.0, 10.0),
+        14.0,
+        egui::Color32::from_rgb(32, 118, 245),
+        egui::Color32::from_rgb(235, 192, 84),
+        &format!("{}", inst.cost),
+        14.0,
+    );
+
+    // Creature ATK / HP Orbs
+    if def.card_type == CardType::Creature {
+        paint_metallic_orb(
+            p,
+            egui::pos2(rect.min.x + 11.0, rect.max.y - 11.0),
+            13.5,
+            egui::Color32::from_rgb(225, 132, 18),
+            egui::Color32::from_rgb(235, 192, 84),
+            &format!("{}", inst.attack),
+            13.0,
+        );
+        paint_metallic_orb(
+            p,
+            egui::pos2(rect.max.x - 11.0, rect.max.y - 11.0),
+            13.5,
+            egui::Color32::from_rgb(195, 26, 34),
+            egui::Color32::from_rgb(235, 192, 84),
+            &format!("{}", inst.health),
+            13.0,
         );
     }
+}
+
+fn paint_metallic_orb(
+    p: &egui::Painter,
+    center: egui::Pos2,
+    radius: f32,
+    fill: egui::Color32,
+    rim: egui::Color32,
+    text: &str,
+    font_size: f32,
+) {
+    p.circle_filled(
+        center + egui::vec2(0.0, 2.5),
+        radius,
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 150),
+    );
+    p.circle_filled(center, radius, fill);
+    // Specular top-left highlight for 3D spherical sheen
+    p.circle_filled(
+        center + egui::vec2(-radius * 0.28, -radius * 0.28),
+        radius * 0.35,
+        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 72),
+    );
+    p.circle_stroke(center, radius, egui::Stroke::new(2.0_f32, rim));
+    p.text(
+        center + egui::vec2(1.0, 1.0),
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(font_size),
+        egui::Color32::BLACK,
+    );
+    p.text(
+        center,
+        egui::Align2::CENTER_CENTER,
+        text,
+        egui::FontId::proportional(font_size),
+        egui::Color32::WHITE,
+    );
+}
+
+fn paint_mana_panel(
+    ui: &mut egui::Ui,
+    title: &str,
+    cur: u32,
+    nat: u32,
+    reserve: u32,
+    compact: bool,
+) {
+    egui::Frame::none()
+        .fill(egui::Color32::from_rgba_unmultiplied(8, 13, 22, 222))
+        .rounding(14.0)
+        .stroke(egui::Stroke::new(
+            1.4_f32,
+            if reserve > 0 {
+                egui::Color32::from_rgb(168, 85, 247)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(223, 185, 92, 130)
+            },
+        ))
+        .inner_margin(egui::Margin::same(10.0))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(format!("{title} {cur}/{nat}"))
+                        .strong()
+                        .size(13.0)
+                        .color(egui::Color32::from_rgb(120, 198, 255)),
+                );
+                if reserve > 0 {
+                    ui.label(
+                        egui::RichText::new(format!("+{reserve} Res"))
+                            .strong()
+                            .size(12.0)
+                            .color(egui::Color32::from_rgb(216, 180, 254)),
+                    );
+                }
+            });
+            if !compact {
+                ui.add_space(4.0);
+                let gem_count = nat.max(cur).clamp(1, 10);
+                let (rect, _) = ui.allocate_exact_size(
+                    egui::vec2(gem_count as f32 * 18.0 + 4.0, 20.0),
+                    egui::Sense::hover(),
+                );
+                let p = ui.painter();
+                for i in 0..gem_count {
+                    let c = egui::pos2(rect.min.x + 10.0 + i as f32 * 18.0, rect.center().y);
+                    let filled = i < cur;
+                    if filled {
+                        p.circle_filled(
+                            c,
+                            9.0,
+                            egui::Color32::from_rgba_unmultiplied(56, 189, 248, 70),
+                        );
+                        p.circle_filled(c, 6.5, egui::Color32::from_rgb(56, 165, 255));
+                        p.circle_filled(
+                            c + egui::vec2(-2.0, -2.0),
+                            2.2,
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 160),
+                        );
+                    } else {
+                        p.circle_filled(c, 6.0, egui::Color32::from_rgb(22, 26, 40));
+                        p.circle_stroke(
+                            c,
+                            6.0,
+                            egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(60, 72, 105)),
+                        );
+                    }
+                }
+                // Reaction Reserve Arcane Gems (0..=2)
+                ui.add_space(3.0);
+                let (rr, _) = ui.allocate_exact_size(egui::vec2(140.0, 16.0), egui::Sense::hover());
+                let rp = ui.painter();
+                rp.text(
+                    egui::pos2(rr.min.x, rr.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    "Reserva:",
+                    egui::FontId::proportional(10.5),
+                    egui::Color32::from_rgb(200, 170, 240),
+                );
+                for i in 0..2u32 {
+                    let c = egui::pos2(rr.min.x + 56.0 + i as f32 * 18.0, rr.center().y);
+                    if i < reserve {
+                        rp.circle_filled(c, 7.5, egui::Color32::from_rgba_unmultiplied(168, 85, 247, 90));
+                        rp.circle_filled(c, 5.5, egui::Color32::from_rgb(192, 112, 255));
+                    } else {
+                        rp.circle_stroke(c, 5.0, egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(90, 68, 120)));
+                    }
+                }
+            }
+        });
+}
+
+fn paint_3d_deck_box(ui: &mut egui::Ui, count: usize, is_enemy: bool) -> egui::Rect {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(68.0, 92.0), egui::Sense::hover());
+    let p = ui.painter();
+    // 3D stacked card thickness layers
+    for layer in (1..=3).rev() {
+        let off = layer as f32 * 2.5;
+        p.rect_filled(
+            rect.translate(egui::vec2(off, off)),
+            9.0,
+            egui::Color32::from_rgb(24, 18, 36),
+        );
+    }
+    let fill = if is_enemy {
+        egui::Color32::from_rgb(56, 20, 34)
+    } else {
+        egui::Color32::from_rgb(28, 32, 62)
+    };
+    p.rect_filled(rect, 9.0, fill);
+    p.rect_stroke(
+        rect,
+        9.0,
+        egui::Stroke::new(2.2_f32, egui::Color32::from_rgb(212, 168, 67)),
+    );
+    p.text(
+        rect.center() - egui::vec2(0.0, 6.0),
+        egui::Align2::CENTER_CENTER,
+        format!("{count}"),
+        egui::FontId::proportional(24.0),
+        egui::Color32::WHITE,
+    );
+    p.text(
+        egui::pos2(rect.center().x, rect.max.y - 14.0),
+        egui::Align2::CENTER_CENTER,
+        "MAZO",
+        egui::FontId::proportional(9.5),
+        egui::Color32::from_rgb(212, 196, 150),
+    );
+    rect
+}
+
+fn compact_keyword_tags(inst: &CardInstance) -> String {
+    let mut out = Vec::new();
+    if inst.keywords.contains(&Keyword::Guard) {
+        out.push("GUARD");
+    }
+    if inst.has_shield() {
+        out.push("ESCUDO");
+    }
+    if inst.keywords.contains(&Keyword::Poison) {
+        out.push("VENENO");
+    }
+    if inst.keywords.contains(&Keyword::Drain) {
+        out.push("DRENAJE");
+    }
+    if inst.keywords.contains(&Keyword::Reborn) && !inst.reborn_spent {
+        out.push("RENACER");
+    }
+    if inst.is_stealthed() {
+        out.push("SIGILO");
+    }
+    if inst.is_frozen() {
+        out.push("HIELO");
+    }
+    out.into_iter().take(2).collect::<Vec<_>>().join(" · ")
 }
 
 fn needs_manual_target(filter: TargetFilter) -> bool {
@@ -2171,11 +3013,11 @@ fn needs_manual_target(filter: TargetFilter) -> bool {
 
 fn rarity_color(r: Rarity) -> egui::Color32 {
     match r {
-        Rarity::Common => egui::Color32::from_rgb(148, 163, 184),
+        Rarity::Common => egui::Color32::from_rgb(168, 178, 195),
         Rarity::Uncommon => egui::Color32::from_rgb(52, 211, 153),
         Rarity::Rare => egui::Color32::from_rgb(56, 189, 248),
         Rarity::Epic => egui::Color32::from_rgb(192, 132, 252),
-        Rarity::Legendary => egui::Color32::from_rgb(250, 204, 21),
+        Rarity::Legendary => egui::Color32::from_rgb(255, 206, 64),
     }
 }
 
@@ -2201,11 +3043,11 @@ fn pretty_card_name(id: &str) -> String {
         .join(" ")
 }
 
-fn pretty_sovereign_name(id: &str) -> String {
+fn short_sovereign_name(id: &str) -> String {
     match id {
-        "sov_aurelia" => "Aurelia — Orden Celestial".into(),
-        "sov_malachar" => "Malachar — Legión Condenada".into(),
-        other => pretty_card_name(other),
+        "sov_aurelia" => "AURELIA".into(),
+        "sov_malachar" => "MALACHAR".into(),
+        other => pretty_card_name(other).to_uppercase(),
     }
 }
 
@@ -2224,13 +3066,13 @@ fn describe_trigger(t: TriggerKind) -> &'static str {
         TriggerKind::OnPlay => "Al jugar",
         TriggerKind::OnSummon => "Al invocar",
         TriggerKind::OnAttack => "Al atacar",
-        TriggerKind::BeforeDamageDeath => "Al recibir daño mortal",
+        TriggerKind::BeforeDamageDeath => "Daño mortal",
         TriggerKind::OnDeath => "Al morir",
-        TriggerKind::OnTurnStart => "Inicio de turno",
-        TriggerKind::OnTurnEnd => "Fin de turno",
-        TriggerKind::OnSpellCast => "Al lanzar hechizo",
+        TriggerKind::OnTurnStart => "Inicio turno",
+        TriggerKind::OnTurnEnd => "Fin turno",
+        TriggerKind::OnSpellCast => "Hechizo",
         TriggerKind::OnReaction => "Reacción",
-        TriggerKind::OnSurviveDamage => "Al sobrevivir daño",
+        TriggerKind::OnSurviveDamage => "Al sobrevivir",
         TriggerKind::OnKill => "Al destruir",
     }
 }
@@ -2239,26 +3081,24 @@ fn describe_rule_op(op: &RuleOp) -> String {
     match op {
         RuleOp::DealDamage { amount, pierce_armor } => {
             if *pierce_armor {
-                format!("Inflige {amount} daño perforante")
+                format!("{amount} daño perforante")
             } else {
                 format!("Inflige {amount} daño")
             }
         }
         RuleOp::Heal { amount } => format!("Cura {amount} HP"),
         RuleOp::DrawCard { count } => format!("Roba {count} carta(s)"),
-        RuleOp::PreventDamage { amount } => format!("Previene {amount} de daño"),
+        RuleOp::PreventDamage { amount } => format!("Previene {amount} daño"),
         RuleOp::ModifyStats { attack_delta, health_delta } => {
             format!("Otorga {attack_delta:+}/{health_delta:+}")
         }
-        RuleOp::Silence => "Silencia al objetivo".into(),
-        RuleOp::Destroy => "Destruye a la criatura".into(),
-        RuleOp::Exile => "Exilia permanentemente".into(),
-        RuleOp::Resurrect { count } => format!("Resucita {count} aliado"),
-        RuleOp::EquipWeapon { attack, durability } => format!("Equipa arma {attack}/{durability}"),
-        RuleOp::ApplyStatus { status } => format!("Aplica estado {status:?}"),
-        RuleOp::PreventDeath { remaining_health } => {
-            format!("Sobrevive con {remaining_health} HP (1/partida)")
-        }
+        RuleOp::Silence => "Silencia".into(),
+        RuleOp::Destroy => "Destruye criatura".into(),
+        RuleOp::Exile => "Exilia".into(),
+        RuleOp::Resurrect { count } => format!("Resucita {count}"),
+        RuleOp::EquipWeapon { attack, durability } => format!("Arma {attack}/{durability}"),
+        RuleOp::ApplyStatus { status } => format!("Estado {status:?}"),
+        RuleOp::PreventDeath { remaining_health } => format!("Sobrevive ({remaining_health} HP)"),
         RuleOp::CheckWinCondition { bonus_armor } if *bonus_armor > 0 => {
             format!("+{bonus_armor} Armadura")
         }
@@ -2313,21 +3153,23 @@ fn current_seed() -> u64 {
         .unwrap_or(2026)
 }
 
-fn install_clean_os_fonts(ctx: &egui::Context) {
+fn install_epic_os_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
+    // Prefer classic fantasy serif fonts (Georgia/Palatino) on Windows/macOS for epic CCG typography!
     let candidates = [
+        "C:/Windows/Fonts/georgia.ttf",
+        "C:/Windows/Fonts/pala.ttf",
         "C:/Windows/Fonts/segoeui.ttf",
-        "C:/Windows/Fonts/arial.ttf",
-        "/System/Library/Fonts/SFNS.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+        "/System/Library/Fonts/Supplemental/Georgia.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
     ];
     for path in candidates {
         if let Ok(bytes) = fs::read(path) {
             fonts
                 .font_data
-                .insert("os_sans".into(), egui::FontData::from_owned(bytes).into());
+                .insert("epic_serif".into(), egui::FontData::from_owned(bytes).into());
             if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
-                fam.insert(0, "os_sans".into());
+                fam.insert(0, "epic_serif".into());
             }
             break;
         }
@@ -2343,15 +3185,15 @@ fn main() -> eframe::Result<()> {
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title("Eternum: The War of Realms — Luro Engine CCG")
-            .with_inner_size([1440.0, 860.0])
-            .with_min_inner_size([1120.0, 700.0]),
+            .with_title("Eternum: The War of Realms — Living 3D Cards (Luro Engine)")
+            .with_inner_size([1480.0, 880.0])
+            .with_min_inner_size([1160.0, 720.0]),
         renderer: eframe::Renderer::Wgpu,
         ..Default::default()
     };
 
     eframe::run_native(
-        "Eternum — Luro CCG",
+        "Eternum — Living 3D Cards",
         options,
         Box::new(move |cc| Ok(Box::new(LuroCcgApp::new(cc, project_dir)))),
     )

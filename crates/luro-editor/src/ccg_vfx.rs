@@ -1,0 +1,979 @@
+//! Reusable Living 3D Card Artwork Synthesizer & 60–144 FPS Combat VFX Engine (`luro_editor::ccg_vfx`).
+//!
+//! Designed as a generic visual layer for any CCG / turn-based strategy game built on Luro Engine:
+//! - Procedural dark-fantasy portrait synthesis (with automatic override from `assets/cards/<id>.png`)
+//! - Physics particle bursts (gravity, drag, glowing additive core + halo)
+//! - Expanding impact shockwave rings
+//! - Physical combat embestidas (`ActiveLunge`: anticipation -> smash impact -> elastic return)
+//! - Curved Bézier spell projectiles (`SpellBolt`) with live particle trails
+//! - Flying card animations (`Draw`, `Summon`, `EnemyReveal`)
+//! - Animated holographic Foil shimmer & marching Bézier targeting arrow
+
+use egui::{Color32, ColorImage, Context, Pos2, Rect, Shape, Stroke, TextureHandle, TextureOptions, Vec2};
+use glam::Vec3;
+use luro_rules::{CardDefinition, CardType, EntityInstanceId, Keyword, Rarity, TargetRef};
+use luro_stdlib::tabletop::{Easing, QuadraticBezier};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// Cached GPU textures for cards and Sovereigns (loads custom PNG if present, else synthesizes rich dark-fantasy art).
+pub struct CardArtAtlas {
+    project_dir: PathBuf,
+    textures: HashMap<String, TextureHandle>,
+}
+
+impl CardArtAtlas {
+    pub fn new(project_dir: PathBuf) -> Self {
+        Self {
+            project_dir,
+            textures: HashMap::new(),
+        }
+    }
+
+    pub fn card_texture(&mut self, ctx: &Context, def: &CardDefinition) -> &TextureHandle {
+        if !self.textures.contains_key(&def.id) {
+            let img = load_custom_png(&self.project_dir, &def.id)
+                .unwrap_or_else(|| synthesize_card_portrait(def));
+            let tex = ctx.load_texture(format!("card_art_{}", def.id), img, TextureOptions::LINEAR);
+            self.textures.insert(def.id.clone(), tex);
+        }
+        &self.textures[&def.id]
+    }
+
+    pub fn sovereign_texture(
+        &mut self,
+        ctx: &Context,
+        sovereign_id: &str,
+        faction: &str,
+    ) -> &TextureHandle {
+        if !self.textures.contains_key(sovereign_id) {
+            let img = load_custom_png(&self.project_dir, sovereign_id)
+                .unwrap_or_else(|| synthesize_sovereign_portrait(sovereign_id, faction));
+            let tex = ctx.load_texture(
+                format!("sov_art_{sovereign_id}"),
+                img,
+                TextureOptions::LINEAR,
+            );
+            self.textures.insert(sovereign_id.to_string(), tex);
+        }
+        &self.textures[sovereign_id]
+    }
+}
+
+fn load_custom_png(project_dir: &Path, id: &str) -> Option<ColorImage> {
+    let p = project_dir.join("assets/cards").join(format!("{id}.png"));
+    let bytes = std::fs::read(p).ok()?;
+    let dyn_img = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let size = [dyn_img.width() as usize, dyn_img.height() as usize];
+    Some(ColorImage::from_rgba_unmultiplied(size, dyn_img.as_raw()))
+}
+
+#[derive(Clone, Copy)]
+enum SilhouetteArchetype {
+    AngelWings,
+    PaladinShield,
+    ReaperHood,
+    BehemothHorns,
+    ArcaneVortex,
+    RunicBarrier,
+    ForgedWeapon,
+}
+
+fn pick_archetype(def: &CardDefinition) -> SilhouetteArchetype {
+    let id = def.id.to_lowercase();
+    if def.card_type == CardType::Reaction {
+        return SilhouetteArchetype::RunicBarrier;
+    }
+    if def.card_type == CardType::Spell {
+        if id.contains("weapon") || id.contains("arsenal") || id.contains("scythe") {
+            return SilhouetteArchetype::ForgedWeapon;
+        }
+        return SilhouetteArchetype::ArcaneVortex;
+    }
+    if id.contains("seraph")
+        || id.contains("valkyrie")
+        || id.contains("winged")
+        || id.contains("solaris")
+        || id.contains("aurelius")
+        || id.contains("archon")
+    {
+        return SilhouetteArchetype::AngelWings;
+    }
+    if id.contains("reaper")
+        || id.contains("vaelgor")
+        || id.contains("necro")
+        || id.contains("wraith")
+        || id.contains("stalker")
+        || id.contains("undying")
+        || id.contains("ghoul")
+    {
+        return SilhouetteArchetype::ReaperHood;
+    }
+    if id.contains("colossus")
+        || id.contains("behemoth")
+        || id.contains("overlord")
+        || id.contains("dreadnought")
+        || id.contains("morgath")
+    {
+        return SilhouetteArchetype::BehemothHorns;
+    }
+    SilhouetteArchetype::PaladinShield
+}
+
+fn simple_hash(s: &str) -> u32 {
+    let mut h: u32 = 2166136261;
+    for b in s.bytes() {
+        h ^= b as u32;
+        h = h.wrapping_mul(16777619);
+    }
+    h
+}
+
+fn lerp_rgb(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let t = t.clamp(0.0, 1.0);
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+    ]
+}
+
+fn add_rgb(a: [f32; 3], b: [f32; 3], amt: f32) -> [f32; 3] {
+    [
+        (a[0] + b[0] * amt).clamp(0.0, 1.0),
+        (a[1] + b[1] * amt).clamp(0.0, 1.0),
+        (a[2] + b[2] * amt).clamp(0.0, 1.0),
+    ]
+}
+
+fn synthesize_card_portrait(def: &CardDefinition) -> ColorImage {
+    let w = 160usize;
+    let h = 116usize;
+    let mut pixels = vec![0u8; w * h * 4];
+    let seed = simple_hash(&def.id);
+    let is_celestial = def.faction.to_lowercase().contains("celest");
+    let arch = pick_archetype(def);
+
+    // Rich dark-fantasy faction + rarity palette
+    let (sky_top, sky_bot, glow_col, rim_col) = if is_celestial {
+        if def.card_type == CardType::Reaction || def.keywords.contains(&Keyword::Shield) {
+            ([0.07, 0.13, 0.28], [0.16, 0.30, 0.48], [0.35, 0.80, 1.0], [1.0, 0.88, 0.42])
+        } else if def.rarity == Rarity::Legendary {
+            ([0.16, 0.10, 0.04], [0.42, 0.27, 0.08], [1.0, 0.86, 0.35], [1.0, 0.96, 0.72])
+        } else {
+            ([0.10, 0.10, 0.18], [0.28, 0.21, 0.11], [0.95, 0.76, 0.28], [1.0, 0.90, 0.55])
+        }
+    } else if def.keywords.contains(&Keyword::Poison) {
+        ([0.04, 0.12, 0.08], [0.12, 0.28, 0.14], [0.25, 0.95, 0.42], [0.65, 1.0, 0.45])
+    } else if def.id.contains("frost") {
+        ([0.04, 0.10, 0.22], [0.10, 0.28, 0.48], [0.40, 0.85, 1.0], [0.85, 0.96, 1.0])
+    } else if def.rarity == Rarity::Legendary {
+        ([0.16, 0.03, 0.07], [0.40, 0.06, 0.10], [1.0, 0.24, 0.28], [1.0, 0.72, 0.32])
+    } else {
+        ([0.10, 0.04, 0.09], [0.28, 0.06, 0.11], [0.92, 0.20, 0.26], [1.0, 0.52, 0.35])
+    };
+
+    let phase = (seed % 360) as f32 * 0.01745;
+
+    for y in 0..h {
+        let ny = (y as f32 / (h - 1) as f32) * 2.0 - 1.0; // -1 top .. +1 bottom
+        for x in 0..w {
+            let nx = (x as f32 / (w - 1) as f32) * 2.0 - 1.0; // -1 left .. +1 right
+            let aspect_x = nx * (w as f32 / h as f32);
+
+            // Base dramatic sky gradient
+            let mut col = lerp_rgb(sky_top, sky_bot, (ny + 1.0) * 0.5);
+
+            // Volumetric god-rays from center-top halo
+            let dx = aspect_x;
+            let dy = ny + 0.15;
+            let dist = (dx * dx + dy * dy).sqrt();
+            let angle = dy.atan2(dx);
+            let rays = ((angle * 7.0 + phase).sin() * 0.5 + 0.5).powf(2.2);
+            let halo = (-dist * 1.9).exp();
+            col = add_rgb(col, glow_col, halo * (0.55 + 0.35 * rays));
+
+            // Painted Silhouette SDF + Rim Light
+            let mut in_sil = false;
+            let mut energy_accent = 0.0_f32;
+
+            match arch {
+                SilhouetteArchetype::AngelWings => {
+                    // Sweeping wings + radiant sun halo + central torso
+                    let wing_x = aspect_x.abs();
+                    let wing_arc = -0.35 + (wing_x - 0.15).powf(1.4).min(1.2) * 0.65;
+                    let in_wing = wing_x > 0.14
+                        && wing_x < 1.18
+                        && ny > wing_arc - 0.32 * (1.2 - wing_x).max(0.0)
+                        && ny < wing_arc + 0.28 + ((wing_x * 14.0).sin() * 0.08);
+                    let head = ((aspect_x * aspect_x) + (ny + 0.36).powi(2)).sqrt() < 0.16;
+                    let body = aspect_x.abs() < 0.22 * (1.0 + (ny + 0.2) * 0.35) && ny > -0.22;
+                    in_sil = in_wing || head || body;
+                    let halo_ring = (((aspect_x * aspect_x) + (ny + 0.36).powi(2)).sqrt() - 0.26).abs();
+                    if halo_ring < 0.032 {
+                        energy_accent = 1.0 - halo_ring / 0.032;
+                    }
+                }
+                SilhouetteArchetype::PaladinShield => {
+                    let head = ((aspect_x * aspect_x) + (ny + 0.42).powi(2)).sqrt() < 0.17;
+                    let shoulders = aspect_x.abs() < 0.52 && ny > -0.24 && ny < 0.95;
+                    let shield = (aspect_x - 0.24).abs() < 0.30 && ny > -0.18 && ny < 0.62;
+                    let blade = (aspect_x + 0.36).abs() < 0.055 && ny > -0.78 && ny < 0.45;
+                    in_sil = head || shoulders || shield || blade;
+                    if blade {
+                        energy_accent = 0.85;
+                    }
+                    // Glowing emblem cross on shield
+                    let cross = shield
+                        && (((aspect_x - 0.24).abs() < 0.045 && (ny - 0.18).abs() < 0.24)
+                            || ((aspect_x - 0.24).abs() < 0.16 && (ny - 0.12).abs() < 0.045));
+                    if cross {
+                        energy_accent = 0.95;
+                    }
+                }
+                SilhouetteArchetype::ReaperHood => {
+                    // Pointed dark hood + sweeping cloak + glowing eyes + curved scythe
+                    let hood_w = ((ny + 0.72) * 0.58).max(0.0);
+                    let in_hood = ny > -0.72 && ny < -0.10 && aspect_x.abs() < hood_w;
+                    let in_cloak = ny >= -0.10 && aspect_x.abs() < (0.36 + (ny + 0.1) * 0.45);
+                    let scythe_dist = (((aspect_x - 0.15).powi(2) + (ny + 0.15).powi(2)).sqrt() - 0.72).abs();
+                    let in_scythe = scythe_dist < 0.065 && aspect_x > -0.1 && ny < 0.25;
+                    in_sil = in_hood || in_cloak || in_scythe;
+                    if in_scythe {
+                        energy_accent = 0.8;
+                    }
+                    // Glowing crimson eyes inside hood
+                    let eye_l = ((aspect_x + 0.08).powi(2) + (ny + 0.32).powi(2)).sqrt();
+                    let eye_r = ((aspect_x - 0.08).powi(2) + (ny + 0.32).powi(2)).sqrt();
+                    if eye_l < 0.045 || eye_r < 0.045 {
+                        energy_accent = 1.2;
+                    }
+                }
+                SilhouetteArchetype::BehemothHorns => {
+                    let torso = aspect_x.abs() < 0.68 && ny > -0.25;
+                    let head = ((aspect_x * aspect_x) + (ny + 0.34).powi(2)).sqrt() < 0.28;
+                    let horn_x = aspect_x.abs();
+                    let horn_y = -0.35 - (horn_x - 0.20).max(0.0) * 1.15;
+                    let in_horn = horn_x > 0.18 && horn_x < 0.75 && (ny - horn_y).abs() < 0.10;
+                    in_sil = torso || head || in_horn;
+                    let core = (aspect_x * aspect_x + (ny - 0.12).powi(2)).sqrt();
+                    if core < 0.20 {
+                        energy_accent = (1.0 - core / 0.20) * 1.1;
+                    }
+                }
+                SilhouetteArchetype::ArcaneVortex => {
+                    let spiral = ((angle * 3.0 - dist * 8.0 + phase).sin() * 0.5 + 0.5).powf(2.5);
+                    energy_accent = spiral * (-dist * 1.15).exp() * 1.35;
+                    if dist < 0.22 {
+                        energy_accent = energy_accent.max(1.2 - dist * 2.5);
+                    }
+                }
+                SilhouetteArchetype::RunicBarrier => {
+                    let ring1 = (dist - 0.55).abs();
+                    let ring2 = (dist - 0.32).abs();
+                    let spokes = ((angle * 6.0).cos().abs() > 0.94) && dist < 0.55;
+                    if ring1 < 0.045 || ring2 < 0.035 || spokes {
+                        energy_accent = 1.05;
+                    }
+                }
+                SilhouetteArchetype::ForgedWeapon => {
+                    let diag1 = (aspect_x * 0.72 - ny * 0.72).abs();
+                    let diag2 = (aspect_x * 0.72 + ny * 0.72).abs();
+                    let blade = diag1 < 0.08 && dist < 0.85;
+                    let guard = diag2 < 0.07 && dist < 0.36;
+                    in_sil = blade || guard;
+                    if blade && diag1 < 0.035 {
+                        energy_accent = 1.0;
+                    }
+                }
+            }
+
+            if in_sil {
+                let sil_base = if is_celestial {
+                    [0.09, 0.09, 0.14]
+                } else {
+                    [0.08, 0.04, 0.07]
+                };
+                // Rim lighting based on distance from center
+                let rim = (1.0 - (dist * 0.85).clamp(0.0, 1.0)).powf(1.5) * 0.38;
+                col = add_rgb(sil_base, rim_col, rim);
+            }
+            if energy_accent > 0.01 {
+                col = add_rgb(col, rim_col, energy_accent);
+            }
+
+            // Painted floating sparks/stars
+            let cell_x = ((x as u32).wrapping_mul(37) ^ (y as u32).wrapping_mul(17) ^ seed) % 389;
+            if cell_x == 0 {
+                col = add_rgb(col, [1.0, 0.96, 0.85], 0.85);
+            }
+
+            // Cinematic edge vignette
+            let vig = (1.0 - (nx * nx * 0.42 + ny * ny * 0.48)).clamp(0.22, 1.0);
+            let idx = (y * w + x) * 4;
+            pixels[idx] = (col[0] * vig * 255.0) as u8;
+            pixels[idx + 1] = (col[1] * vig * 255.0) as u8;
+            pixels[idx + 2] = (col[2] * vig * 255.0) as u8;
+            pixels[idx + 3] = 255;
+        }
+    }
+
+    ColorImage::from_rgba_unmultiplied([w, h], &pixels)
+}
+
+fn synthesize_sovereign_portrait(sovereign_id: &str, faction: &str) -> ColorImage {
+    let dim = 160usize;
+    let mut pixels = vec![0u8; dim * dim * 4];
+    let is_aurelia =
+        sovereign_id.to_lowercase().contains("aurel") || faction.to_lowercase().contains("celest");
+
+    let (bg_in, bg_out, aura, accent) = if is_aurelia {
+        ([0.46, 0.34, 0.10], [0.09, 0.10, 0.20], [1.0, 0.88, 0.36], [1.0, 0.96, 0.72])
+    } else {
+        ([0.46, 0.06, 0.12], [0.09, 0.03, 0.08], [1.0, 0.22, 0.26], [1.0, 0.62, 0.28])
+    };
+
+    for y in 0..dim {
+        let ny = (y as f32 / (dim - 1) as f32) * 2.0 - 1.0;
+        for x in 0..dim {
+            let nx = (x as f32 / (dim - 1) as f32) * 2.0 - 1.0;
+            let r = (nx * nx + ny * ny).sqrt();
+            let idx = (y * dim + x) * 4;
+            if r > 1.0 {
+                pixels[idx + 3] = 0;
+                continue;
+            }
+            let mut col = lerp_rgb(bg_in, bg_out, r.powf(0.85));
+            let angle = ny.atan2(nx);
+            let rays = ((angle * 8.0).sin() * 0.5 + 0.5).powf(2.0);
+            col = add_rgb(col, aura, (1.0 - r).powf(1.6) * (0.45 + 0.35 * rays));
+
+            // Crowned Sovereign bust silhouette
+            let head = ((nx * nx) + (ny + 0.12).powi(2)).sqrt() < 0.28;
+            let shoulders = nx.abs() < (0.42 + (ny - 0.12).max(0.0) * 0.65) && ny > 0.14;
+            let crown = if is_aurelia {
+                ny < -0.32 && ny > -0.70 && nx.abs() < 0.36 && ((nx * 14.0).cos() > -0.15)
+            } else {
+                let hx = nx.abs();
+                hx > 0.18 && hx < 0.62 && (ny + 0.34 + (hx - 0.20) * 0.9).abs() < 0.09
+            };
+            if head || shoulders || crown {
+                let base = if is_aurelia { [0.14, 0.12, 0.18] } else { [0.10, 0.04, 0.08] };
+                col = add_rgb(base, aura, if crown { 0.72 } else { 0.24 });
+            }
+            // Glowing sovereign eyes
+            let eye_l = ((nx + 0.10).powi(2) + (ny + 0.12).powi(2)).sqrt();
+            let eye_r = ((nx - 0.10).powi(2) + (ny + 0.12).powi(2)).sqrt();
+            if eye_l < 0.055 || eye_r < 0.055 {
+                col = accent;
+            }
+
+            let alpha = ((1.0 - r) * 18.0).clamp(0.0, 1.0);
+            pixels[idx] = (col[0] * 255.0) as u8;
+            pixels[idx + 1] = (col[1] * 255.0) as u8;
+            pixels[idx + 2] = (col[2] * 255.0) as u8;
+            pixels[idx + 3] = (alpha * 255.0) as u8;
+        }
+    }
+    ColorImage::from_rgba_unmultiplied([dim, dim], &pixels)
+}
+
+// ============================================================================
+// 60–144 FPS COMBAT VFX ENGINE (Particles, Shockwaves, Lunges, Bolts, Flyers)
+// ============================================================================
+
+#[derive(Debug, Clone)]
+pub struct VfxParticle {
+    pub pos: Pos2,
+    pub vel: Vec2,
+    pub gravity: f32,
+    pub drag: f32,
+    pub size: f32,
+    pub color: Color32,
+    pub elapsed: f32,
+    pub lifetime: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ShockwaveRing {
+    pub center: Pos2,
+    pub max_radius: f32,
+    pub color: Color32,
+    pub elapsed: f32,
+    pub duration: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActiveLunge {
+    pub attacker: TargetRef,
+    pub target: TargetRef,
+    pub start_pos: Pos2,
+    pub target_pos: Pos2,
+    pub elapsed: f32,
+    pub duration: f32,
+    pub impact_fired: bool,
+    pub impact_color: Color32,
+}
+
+#[derive(Debug, Clone)]
+pub struct SpellBolt {
+    pub start: Pos2,
+    pub end: Pos2,
+    pub control: Pos2,
+    pub color: Color32,
+    pub elapsed: f32,
+    pub duration: f32,
+    pub trail_accum: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct FlyingCardAnim {
+    pub title: String,
+    pub cost: u32,
+    pub rarity: Rarity,
+    pub is_card_back: bool,
+    pub start: Pos2,
+    pub end: Pos2,
+    pub elapsed: f32,
+    pub duration: f32,
+    pub hold_center: bool,
+    pub burst_color: Option<Color32>,
+    pub burst_done: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct FloatingPopup {
+    pub text: String,
+    pub color: Color32,
+    pub anchor: Pos2,
+    pub elapsed: f32,
+    pub duration: f32,
+    pub big: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActionToast {
+    pub text: String,
+    pub is_enemy: bool,
+    pub elapsed: f32,
+    pub lifetime: f32,
+}
+
+pub struct CcgVfxEngine {
+    pub particles: Vec<VfxParticle>,
+    pub shockwaves: Vec<ShockwaveRing>,
+    pub lunges: Vec<ActiveLunge>,
+    pub bolts: Vec<SpellBolt>,
+    pub flying_cards: Vec<FlyingCardAnim>,
+    pub popups: Vec<FloatingPopup>,
+    pub floating_log: Vec<ActionToast>,
+    pub entity_hit_flash: HashMap<EntityInstanceId, f32>,
+    pub sovereign_hit_flash: [f32; 2],
+    pub camera_trauma: f32,
+    rng_state: u64,
+}
+
+impl Default for CcgVfxEngine {
+    fn default() -> Self {
+        Self {
+            particles: Vec::with_capacity(256),
+            shockwaves: Vec::new(),
+            lunges: Vec::new(),
+            bolts: Vec::new(),
+            flying_cards: Vec::new(),
+            popups: Vec::new(),
+            floating_log: Vec::new(),
+            entity_hit_flash: HashMap::new(),
+            sovereign_hit_flash: [0.0, 0.0],
+            camera_trauma: 0.0,
+            rng_state: 0x9E37_79B9_7F4A_7C15,
+        }
+    }
+}
+
+impl CcgVfxEngine {
+    fn next_f32(&mut self) -> f32 {
+        self.rng_state ^= self.rng_state << 13;
+        self.rng_state ^= self.rng_state >> 7;
+        self.rng_state ^= self.rng_state << 17;
+        ((self.rng_state & 0x00FF_FFFF) as f32) / 16_777_216.0
+    }
+
+    pub fn spawn_burst(&mut self, center: Pos2, color: Color32, count: usize, speed_scale: f32) {
+        for i in 0..count {
+            let base_angle = (std::f32::consts::TAU * i as f32) / (count.max(1) as f32);
+            let angle = base_angle + (self.next_f32() - 0.5) * 0.45;
+            let spd = (95.0 + self.next_f32() * 240.0) * speed_scale;
+            let size = 3.0 + self.next_f32() * 5.0;
+            let lifetime = 0.45 + self.next_f32() * 0.45;
+            self.particles.push(VfxParticle {
+                pos: center,
+                vel: Vec2::new(angle.cos() * spd, angle.sin() * spd - 55.0),
+                gravity: 260.0,
+                drag: 0.96,
+                size,
+                color,
+                elapsed: 0.0,
+                lifetime,
+            });
+        }
+    }
+
+    pub fn spawn_shockwave(&mut self, center: Pos2, max_radius: f32, color: Color32) {
+        self.shockwaves.push(ShockwaveRing {
+            center,
+            max_radius,
+            color,
+            elapsed: 0.0,
+            duration: 0.42,
+        });
+    }
+
+    pub fn trigger_lunge(
+        &mut self,
+        attacker: TargetRef,
+        target: TargetRef,
+        start_pos: Pos2,
+        target_pos: Pos2,
+        impact_color: Color32,
+        speed_mult: f32,
+    ) {
+        self.lunges.push(ActiveLunge {
+            attacker,
+            target,
+            start_pos,
+            target_pos,
+            elapsed: 0.0,
+            duration: (0.62 / speed_mult.max(0.4)).clamp(0.24, 0.72),
+            impact_fired: false,
+            impact_color,
+        });
+    }
+
+    pub fn spawn_spell_bolt(&mut self, start: Pos2, end: Pos2, color: Color32) {
+        let mid = Pos2::new((start.x + end.x) * 0.5 + 60.0, (start.y + end.y) * 0.5 - 80.0);
+        self.bolts.push(SpellBolt {
+            start,
+            end,
+            control: mid,
+            color,
+            elapsed: 0.0,
+            duration: 0.36,
+            trail_accum: 0.0,
+        });
+    }
+
+    pub fn spawn_flying_card(&mut self, anim: FlyingCardAnim) {
+        self.flying_cards.push(anim);
+    }
+
+    pub fn spawn_popup(&mut self, anchor: Pos2, text: String, color: Color32, big: bool) {
+        self.popups.push(FloatingPopup {
+            text,
+            color,
+            anchor,
+            elapsed: 0.0,
+            duration: if big { 1.35 } else { 1.05 },
+            big,
+        });
+    }
+
+    pub fn push_floating_log(&mut self, text: impl Into<String>, is_enemy: bool) {
+        self.floating_log.push(ActionToast {
+            text: text.into(),
+            is_enemy,
+            elapsed: 0.0,
+            lifetime: 7.5,
+        });
+        while self.floating_log.len() > 8 {
+            self.floating_log.remove(0);
+        }
+    }
+
+    pub fn trigger_hit_flash(&mut self, target: TargetRef, strength: f32) {
+        match target {
+            TargetRef::Entity(id) => {
+                self.entity_hit_flash.insert(id, 1.0);
+            }
+            TargetRef::Sovereign(pid) => {
+                if (pid as usize) < 2 {
+                    self.sovereign_hit_flash[pid as usize] = 1.0;
+                }
+            }
+        }
+        self.camera_trauma = (self.camera_trauma + strength).min(1.0);
+    }
+
+    /// Computes live lunge displacement `(offset_vec, scale_mult)` for an entity or Sovereign currently attacking!
+    pub fn lunge_transform_for(&self, who: TargetRef) -> (Vec2, f32) {
+        for l in &self.lunges {
+            if l.attacker == who {
+                let t = (l.elapsed / l.duration.max(0.01)).clamp(0.0, 1.0);
+                let delta = l.target_pos - l.start_pos;
+                if t < 0.28 {
+                    let u = Easing::EaseOutCubic.sample(t / 0.28);
+                    return (delta * (-0.14 * u), 1.0 + 0.08 * u);
+                } else if t < 0.52 {
+                    let u = ((t - 0.28) / 0.24).powi(2);
+                    let f = -0.14 + 0.99 * u;
+                    return (delta * f, 1.08 + 0.26 * u);
+                } else {
+                    let u = Easing::EaseOutBack.sample(((t - 0.52) / 0.48).clamp(0.0, 1.0));
+                    let f = 0.85 * (1.0 - u);
+                    return (delta * f, 1.34 - 0.34 * u);
+                }
+            }
+        }
+        (Vec2::ZERO, 1.0)
+    }
+
+    pub fn hit_flash_for(&self, who: TargetRef) -> f32 {
+        match who {
+            TargetRef::Entity(id) => self.entity_hit_flash.get(&id).copied().unwrap_or(0.0),
+            TargetRef::Sovereign(pid) => self.sovereign_hit_flash.get(pid as usize).copied().unwrap_or(0.0),
+        }
+    }
+
+    pub fn tick(&mut self, dt: f32, viewport: Rect, reduced_motion: bool) {
+        if self.camera_trauma > 0.0 {
+            self.camera_trauma = (self.camera_trauma - dt * 2.2).max(0.0);
+        }
+
+        // Ambient floating golden/crimson arena embers
+        if !reduced_motion && self.particles.len() < 120 && self.next_f32() < dt * 14.0 {
+            let x = viewport.min.x + self.next_f32() * viewport.width();
+            let y = viewport.max.y - self.next_f32() * 60.0;
+            let gold = self.next_f32() > 0.45;
+            let vx = (self.next_f32() - 0.5) * 28.0;
+            let vy = -30.0 - self.next_f32() * 42.0;
+            let size = 1.8 + self.next_f32() * 2.6;
+            let lifetime = 2.2 + self.next_f32() * 2.0;
+            self.particles.push(VfxParticle {
+                pos: Pos2::new(x, y),
+                vel: Vec2::new(vx, vy),
+                gravity: -8.0,
+                drag: 0.995,
+                size,
+                color: if gold {
+                    Color32::from_rgb(255, 210, 95)
+                } else {
+                    Color32::from_rgb(248, 92, 92)
+                },
+                elapsed: 0.0,
+                lifetime,
+            });
+        }
+
+        for p in &mut self.particles {
+            p.elapsed += dt;
+            p.vel.y += p.gravity * dt;
+            p.vel *= p.drag;
+            p.pos += p.vel * dt;
+        }
+        self.particles.retain(|p| p.elapsed < p.lifetime);
+
+        for sw in &mut self.shockwaves {
+            sw.elapsed += dt;
+        }
+        self.shockwaves.retain(|sw| sw.elapsed < sw.duration);
+
+        let mut impact_events: Vec<(TargetRef, Pos2, Color32)> = Vec::new();
+        for l in &mut self.lunges {
+            l.elapsed += dt;
+            if !l.impact_fired && l.elapsed >= l.duration * 0.52 {
+                l.impact_fired = true;
+                impact_events.push((l.target, l.target_pos, l.impact_color));
+            }
+        }
+        self.lunges.retain(|l| l.elapsed < l.duration);
+        for (tgt, pos, col) in impact_events {
+            self.trigger_hit_flash(tgt, 0.65);
+            self.spawn_shockwave(pos, 92.0, col);
+            self.spawn_burst(pos, col, 30, 1.1);
+        }
+
+        let mut bolt_impacts: Vec<(Pos2, Color32)> = Vec::new();
+        let mut bolt_trails: Vec<(Pos2, Color32)> = Vec::new();
+        for b in &mut self.bolts {
+            b.elapsed += dt;
+            b.trail_accum += dt;
+            let t = (b.elapsed / b.duration.max(0.01)).clamp(0.0, 1.0);
+            let curve = QuadraticBezier {
+                p0: Vec3::new(b.start.x, b.start.y, 0.0),
+                control: Vec3::new(b.control.x, b.control.y, 0.0),
+                p2: Vec3::new(b.end.x, b.end.y, 0.0),
+            };
+            let pt = curve.sample(t);
+            if b.trail_accum >= 0.018 {
+                b.trail_accum = 0.0;
+                bolt_trails.push((Pos2::new(pt.x, pt.y), b.color));
+            }
+            if b.elapsed >= b.duration {
+                bolt_impacts.push((b.end, b.color));
+            }
+        }
+        self.bolts.retain(|b| b.elapsed < b.duration);
+        for (pt, col) in bolt_trails {
+            self.spawn_burst(pt, col, 2, 0.25);
+        }
+        for (end, col) in bolt_impacts {
+            self.spawn_shockwave(end, 84.0, col);
+            self.spawn_burst(end, col, 28, 1.05);
+            self.camera_trauma = (self.camera_trauma + 0.35).min(1.0);
+        }
+
+        let mut card_bursts: Vec<(Pos2, Color32)> = Vec::new();
+        for fc in &mut self.flying_cards {
+            fc.elapsed += dt;
+            if !fc.burst_done && fc.elapsed >= fc.duration * 0.85 {
+                fc.burst_done = true;
+                if let Some(col) = fc.burst_color {
+                    card_bursts.push((fc.end, col));
+                }
+            }
+        }
+        self.flying_cards.retain(|fc| fc.elapsed < fc.duration);
+        for (pos, col) in card_bursts {
+            self.spawn_shockwave(pos, 72.0, col);
+            self.spawn_burst(pos, col, 24, 0.85);
+        }
+
+        for pop in &mut self.popups {
+            pop.elapsed += dt;
+        }
+        self.popups.retain(|p| p.elapsed < p.duration);
+
+        for fl in &mut self.floating_log {
+            fl.elapsed += dt;
+        }
+        self.floating_log.retain(|fl| fl.elapsed < fl.lifetime);
+
+        for v in self.entity_hit_flash.values_mut() {
+            *v = (*v - dt * 3.8).max(0.0);
+        }
+        self.entity_hit_flash.retain(|_, v| *v > 0.01);
+        for s in &mut self.sovereign_hit_flash {
+            *s = (*s - dt * 3.4).max(0.0);
+        }
+    }
+
+    pub fn paint_overlays(&self, ctx: &Context, viewport: Rect) {
+        let fg = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("luro_ccg_vfx_layer"),
+        ));
+
+        // 1. Shockwave rings
+        for sw in &self.shockwaves {
+            let t = (sw.elapsed / sw.duration.max(0.01)).clamp(0.0, 1.0);
+            let rad = Easing::EaseOutCubic.sample(t) * sw.max_radius;
+            let alpha = ((1.0 - t) * 230.0) as u8;
+            let col = Color32::from_rgba_unmultiplied(sw.color.r(), sw.color.g(), sw.color.b(), alpha);
+            fg.circle_stroke(sw.center, rad, Stroke::new((1.0 - t) * 5.0 + 1.0, col));
+        }
+
+        // 2. Glowing particles (outer halo + bright white core)
+        for p in &self.particles {
+            let t = (p.elapsed / p.lifetime.max(0.01)).clamp(0.0, 1.0);
+            let alpha = ((1.0 - t) * 240.0) as u8;
+            let halo = Color32::from_rgba_unmultiplied(p.color.r(), p.color.g(), p.color.b(), alpha / 3);
+            let core = Color32::from_rgba_unmultiplied(p.color.r(), p.color.g(), p.color.b(), alpha);
+            let sz = p.size * (1.0 - t * 0.45);
+            fg.circle_filled(p.pos, sz * 2.1, halo);
+            fg.circle_filled(p.pos, sz, core);
+        }
+
+        // 3. Active curved SpellBolts
+        for b in &self.bolts {
+            let t = (b.elapsed / b.duration.max(0.01)).clamp(0.0, 1.0);
+            let curve = QuadraticBezier {
+                p0: Vec3::new(b.start.x, b.start.y, 0.0),
+                control: Vec3::new(b.control.x, b.control.y, 0.0),
+                p2: Vec3::new(b.end.x, b.end.y, 0.0),
+            };
+            let pt = curve.sample(t);
+            let center = Pos2::new(pt.x, pt.y);
+            fg.circle_filled(
+                center,
+                24.0,
+                Color32::from_rgba_unmultiplied(b.color.r(), b.color.g(), b.color.b(), 75),
+            );
+            fg.circle_filled(center, 11.0, b.color);
+            fg.circle_filled(center, 5.5, Color32::WHITE);
+        }
+
+        // 4. Flying Cards (Draw / Summon / Enemy Showcase)
+        for fc in &self.flying_cards {
+            let t = (fc.elapsed / fc.duration.max(0.01)).clamp(0.0, 1.0);
+            let (pos, scale, alpha) = if fc.hold_center {
+                let mid = viewport.center();
+                if t < 0.25 {
+                    let u = Easing::EaseOutBack.sample(t / 0.25);
+                    (fc.start.lerp(mid, u), 0.75 + 0.55 * u, 255u8)
+                } else if t < 0.72 {
+                    (mid, 1.30, 255u8)
+                } else {
+                    let u = Easing::EaseInOutCubic.sample((t - 0.72) / 0.28);
+                    (mid.lerp(fc.end, u), 1.30 - 0.55 * u, ((1.0 - u * 0.85) * 255.0) as u8)
+                }
+            } else {
+                let u = Easing::EaseOutCubic.sample(t);
+                (fc.start.lerp(fc.end, u), 0.85 + 0.25 * (1.0 - (u - 0.5).abs() * 2.0), ((1.0 - t * 0.25) * 255.0) as u8)
+            };
+            let rect = Rect::from_center_size(pos, Vec2::new(112.0 * scale, 152.0 * scale));
+            if fc.is_card_back {
+                fg.rect_filled(rect, 10.0, Color32::from_rgba_unmultiplied(28, 22, 68, alpha));
+                fg.rect_stroke(
+                    rect,
+                    10.0,
+                    Stroke::new(2.5_f32, Color32::from_rgba_unmultiplied(212, 168, 67, alpha)),
+                );
+            } else {
+                let border = match fc.rarity {
+                    Rarity::Legendary => Color32::from_rgba_unmultiplied(255, 206, 64, alpha),
+                    Rarity::Epic => Color32::from_rgba_unmultiplied(192, 132, 252, alpha),
+                    _ => Color32::from_rgba_unmultiplied(223, 185, 92, alpha),
+                };
+                fg.rect_filled(rect.expand(4.0), 12.0, Color32::from_rgba_unmultiplied(border.r(), border.g(), border.b(), alpha / 4));
+                fg.rect_filled(rect, 10.0, Color32::from_rgba_unmultiplied(20, 22, 34, alpha));
+                fg.rect_stroke(rect, 10.0, Stroke::new(2.5_f32, border));
+                fg.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    format!("[{}⚡]\n{}", fc.cost, fc.title),
+                    egui::FontId::proportional(13.5 * scale.min(1.25)),
+                    Color32::from_rgba_unmultiplied(255, 245, 220, alpha),
+                );
+            }
+        }
+
+        // 5. Floating Action Log on Right Edge (Mythic-Cards Style Auto-Fade!)
+        let log_x = viewport.max.x - 210.0;
+        let mut log_y = viewport.center().y - (self.floating_log.len() as f32 * 16.0);
+        for item in &self.floating_log {
+            let fade_in = (item.elapsed / 0.25).clamp(0.0, 1.0);
+            let fade_out = ((item.lifetime - item.elapsed) / 0.8).clamp(0.0, 1.0);
+            let alpha = (fade_in.min(fade_out) * 220.0) as u8;
+            let slide = (1.0 - fade_in) * 24.0;
+            let r = Rect::from_min_size(Pos2::new(log_x + slide, log_y), Vec2::new(196.0, 26.0));
+            let stripe = if item.is_enemy {
+                Color32::from_rgba_unmultiplied(239, 68, 68, alpha)
+            } else {
+                Color32::from_rgba_unmultiplied(234, 179, 8, alpha)
+            };
+            fg.rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(8, 12, 20, (alpha as f32 * 0.78) as u8));
+            fg.rect_filled(
+                Rect::from_min_size(r.min, Vec2::new(3.5, r.height())),
+                2.0,
+                stripe,
+            );
+            fg.text(
+                r.min + Vec2::new(10.0, r.height() * 0.5),
+                egui::Align2::LEFT_CENTER,
+                &item.text,
+                egui::FontId::proportional(11.5),
+                Color32::from_rgba_unmultiplied(235, 228, 210, alpha),
+            );
+            log_y += 30.0;
+        }
+
+        // 6. Floating Damage/Heal/Shield Popups with Thick Outline
+        for pop in &self.popups {
+            let t = (pop.elapsed / pop.duration.max(0.01)).clamp(0.0, 1.0);
+            let rise = Easing::EaseOutCubic.sample(t) * 58.0;
+            let pop_scale = if t < 0.15 {
+                0.7 + 0.5 * Easing::EaseOutBack.sample(t / 0.15)
+            } else {
+                1.05 - 0.15 * t
+            };
+            let alpha = ((1.0 - t.powf(1.8)) * 255.0).clamp(0.0, 255.0) as u8;
+            let font_sz = (if pop.big { 28.0 } else { 19.0 }) * pop_scale;
+            let pos = pop.anchor - Vec2::new(0.0, rise);
+            let outline = Color32::from_rgba_unmultiplied(0, 0, 0, alpha);
+            let col = Color32::from_rgba_unmultiplied(pop.color.r(), pop.color.g(), pop.color.b(), alpha);
+            for off in [Vec2::new(-1.8, 0.0), Vec2::new(1.8, 0.0), Vec2::new(0.0, -1.8), Vec2::new(0.0, 1.8)] {
+                fg.text(pos + off, egui::Align2::CENTER_CENTER, &pop.text, egui::FontId::proportional(font_sz), outline);
+            }
+            fg.text(pos, egui::Align2::CENTER_CENTER, &pop.text, egui::FontId::proportional(font_sz), col);
+        }
+    }
+}
+
+/// Paints a sweeping diagonal holographic Foil shimmer across Epic/Legendary cards (Living 3D sheen!).
+pub fn paint_foil_shimmer(
+    painter: &egui::Painter,
+    rect: Rect,
+    rarity: Rarity,
+    time_s: f64,
+    hover_bias_x: f32,
+) {
+    if !matches!(rarity, Rarity::Epic | Rarity::Legendary) {
+        return;
+    }
+    let sweep = (((time_s as f32 * 0.55 + hover_bias_x * 0.45).fract()) * 2.2) - 0.6;
+    let x0 = rect.min.x + sweep * rect.width();
+    let band_w = rect.width() * 0.24;
+    let skew = rect.height() * 0.35;
+
+    let col = if rarity == Rarity::Legendary {
+        Color32::from_rgba_unmultiplied(255, 232, 130, 52)
+    } else {
+        Color32::from_rgba_unmultiplied(210, 150, 255, 44)
+    };
+    let poly = vec![
+        Pos2::new((x0).clamp(rect.min.x, rect.max.x), rect.min.y),
+        Pos2::new((x0 + band_w).clamp(rect.min.x, rect.max.x), rect.min.y),
+        Pos2::new((x0 + band_w - skew).clamp(rect.min.x, rect.max.x), rect.max.y),
+        Pos2::new((x0 - skew).clamp(rect.min.x, rect.max.x), rect.max.y),
+    ];
+    painter.add(Shape::convex_polygon(poly, col, Stroke::NONE));
+}
+
+/// Paints an animated marching dashed Bézier targeting arrow with glowing halo + target crosshair ring.
+pub fn paint_animated_bezier_arrow(
+    ctx: &Context,
+    start: Pos2,
+    end: Pos2,
+    color: Color32,
+    time_s: f64,
+) {
+    let fg = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Tooltip,
+        egui::Id::new("luro_ccg_bezier_arrow"),
+    ));
+    let mid = Pos2::new((start.x + end.x) * 0.5, start.y.min(end.y) - 95.0);
+    let curve = QuadraticBezier {
+        p0: Vec3::new(start.x, start.y, 0.0),
+        control: Vec3::new(mid.x, mid.y, 0.0),
+        p2: Vec3::new(end.x, end.y, 0.0),
+    };
+    let pts: Vec<Pos2> = curve
+        .sample_polyline(32)
+        .into_iter()
+        .map(|v| Pos2::new(v.x, v.y))
+        .collect();
+
+    let glow = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 65);
+    for pair in pts.windows(2) {
+        fg.line_segment([pair[0], pair[1]], Stroke::new(11.0_f32, glow));
+    }
+
+    // Marching energy dashes along curve
+    let phase = (time_s * 14.0) as usize;
+    for (i, pair) in pts.windows(2).enumerate() {
+        if (i + phase) % 3 != 0 {
+            fg.line_segment([pair[0], pair[1]], Stroke::new(4.5_f32, color));
+        }
+    }
+
+    // Arrowhead + pulsing target reticle
+    let tang = curve.tangent(1.0);
+    let dir = Vec2::new(tang.x, tang.y);
+    let perp = Vec2::new(-dir.y, dir.x);
+    let left = end - dir * 20.0 + perp * 11.0;
+    let right = end - dir * 20.0 - perp * 11.0;
+    fg.add(Shape::convex_polygon(vec![end, left, right], color, Stroke::new(1.5_f32, Color32::WHITE)));
+
+    let pulse = 18.0 + ((time_s * 6.0).sin() as f32) * 4.0;
+    fg.circle_stroke(end, pulse, Stroke::new(2.2_f32, color));
+}

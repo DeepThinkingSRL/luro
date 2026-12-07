@@ -1,4 +1,6 @@
-//! Luro Visual Editor session state, gizmo modes, and transactional Undo/Redo stack.
+//! Luro Visual Editor session state, gizmo modes, transactional Undo/Redo stack, and reusable CCG VFX.
+
+pub mod ccg_vfx;
 
 use glam::Vec3;
 use luro_core::{LuroWorld, PrefabDocument, PrefabOverride, SceneDocument, Transform3D};
