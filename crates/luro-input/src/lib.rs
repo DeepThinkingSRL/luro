@@ -154,11 +154,21 @@ impl InputMap {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct InputState {
     pub map: InputMap,
     pressed: HashSet<InputSource>,
     prev_pressed: HashSet<InputSource>,
+    /// Named analog axes in `[-1.0, 1.0]` (e.g. `"move_x"`, `"move_y"`, `"look_x"`, `"look_y"`, `"trigger_left"`, `"trigger_right"`).
+    pub axes: HashMap<String, f32>,
+    /// Radial/linear deadzone threshold applied by [`Self::axis`] and [`Self::move_vector`] (default `0.15`).
+    pub deadzone: f32,
+}
+
+impl Default for InputState {
+    fn default() -> Self {
+        Self::new(InputMap::default())
+    }
 }
 
 impl InputState {
@@ -167,6 +177,8 @@ impl InputState {
             map,
             pressed: HashSet::new(),
             prev_pressed: HashSet::new(),
+            axes: HashMap::new(),
+            deadzone: 0.15,
         }
     }
 
@@ -179,6 +191,65 @@ impl InputState {
             self.pressed.insert(source);
         } else {
             self.pressed.remove(&source);
+        }
+    }
+
+    /// Sets an analog axis value (clamped to `-1.0..=1.0`), e.g. from a Gamepad thumbstick or trigger.
+    pub fn set_axis(&mut self, name: impl Into<String>, value: f32) {
+        let clamped = if value.is_finite() {
+            value.clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
+        self.axes.insert(name.into(), clamped);
+    }
+
+    /// Reads an analog axis with smooth deadzone rescaling so values inside `[-deadzone, deadzone]` return `0.0`.
+    pub fn axis(&self, name: &str) -> f32 {
+        let raw = self.axes.get(name).copied().unwrap_or(0.0);
+        let dz = self.deadzone.clamp(0.0, 0.95);
+        let mag = raw.abs();
+        if mag <= dz {
+            0.0
+        } else {
+            raw.signum() * ((mag - dz) / (1.0 - dz)).clamp(0.0, 1.0)
+        }
+    }
+
+    /// Combines digital directional actions (`move_left`/`move_right`/`move_up`/`move_down`)
+    /// with analog thumbstick axes (`move_x`/`move_y`), applying radial deadzone and clamping magnitude to `<= 1.0`.
+    pub fn move_vector(&self) -> (f32, f32) {
+        let mut dx = 0.0_f32;
+        let mut dy = 0.0_f32;
+        if self.is_action_pressed("move_right") {
+            dx += 1.0;
+        }
+        if self.is_action_pressed("move_left") {
+            dx -= 1.0;
+        }
+        if self.is_action_pressed("move_up") {
+            dy += 1.0;
+        }
+        if self.is_action_pressed("move_down") {
+            dy -= 1.0;
+        }
+
+        // Radial deadzone on analog stick pair (move_x, move_y)
+        let raw_ax = self.axes.get("move_x").copied().unwrap_or(0.0);
+        let raw_ay = self.axes.get("move_y").copied().unwrap_or(0.0);
+        let dz = self.deadzone.clamp(0.0, 0.95);
+        let len = (raw_ax * raw_ax + raw_ay * raw_ay).sqrt();
+        if len > dz {
+            let scaled = ((len - dz) / (1.0 - dz)).clamp(0.0, 1.0);
+            dx += (raw_ax / len) * scaled;
+            dy += (raw_ay / len) * scaled;
+        }
+
+        let total_len = (dx * dx + dy * dy).sqrt();
+        if total_len > 1.0 {
+            (dx / total_len, dy / total_len)
+        } else {
+            (dx, dy)
         }
     }
 
@@ -225,5 +296,30 @@ mod tests {
         state.begin_frame();
         assert!(!state.is_action_just_pressed("attack"));
         assert!(state.is_action_pressed("attack"));
+    }
+
+    #[test]
+    fn analog_gamepad_axes_deadzone_and_move_vector_work() {
+        let mut state = InputState::new(InputMap::default_action_map());
+        // Within default 0.15 deadzone -> filtered to 0
+        state.set_axis("move_x", 0.10);
+        state.set_axis("move_y", -0.05);
+        assert_eq!(state.axis("move_x"), 0.0);
+        assert_eq!(state.move_vector(), (0.0, 0.0));
+
+        // Beyond deadzone -> smoothly rescaled
+        state.set_axis("move_x", 0.575); // midpoint of [0.15, 1.0] -> 0.5
+        state.set_axis("move_y", 0.0);
+        assert!((state.axis("move_x") - 0.5).abs() < 1e-4);
+        let (mx, my) = state.move_vector();
+        assert!((mx - 0.5).abs() < 1e-4);
+        assert!(my.abs() < 1e-4);
+
+        // Diagonal digital + analog clamped to unit circle
+        state.set_source(InputSource::Key("W".into()), true);
+        state.set_source(InputSource::Key("D".into()), true);
+        let (cx, cy) = state.move_vector();
+        let mag = (cx * cx + cy * cy).sqrt();
+        assert!((mag - 1.0).abs() < 1e-4);
     }
 }

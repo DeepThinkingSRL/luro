@@ -6,22 +6,26 @@
 //! - Native standalone `winit` + `wgpu` window player (`run_standalone_window`) for Steam & Desktop builds
 
 pub mod cooker;
+pub mod mods;
 pub mod steam;
 
 pub use cooker::{
     cook_and_export, inspect_lpak_index, CookReport, ExportTarget, StreamingChunkEntry,
     StreamingLpakIndex,
 };
+pub use mods::{load_workshop_mods, ModLoadReport};
 pub use steam::{SteamPlatform, SteamProfileState};
 
 use glam::Vec3;
 use luro_audio::{AmbientMusicMood, AudioEngine, ProceduralSfxPreset};
-use luro_core::{EventBus, GameClock, LuroWorld, SceneDocument, SceneMode, Tag, Transform3D};
+use luro_core::{
+    EventBus, GameClock, LuroWorld, SceneDocument, SceneMode, Tag, Transform3D, UiWidgetKind,
+};
 use luro_input::{InputMap, InputSource, InputState};
 use luro_physics::PhysicsWorld;
 use luro_render::{
-    EditableTerrain, FrameStats, HeadlessRenderer, RenderBackend, RenderError,
-    RenderOverlayOptions, ViewportCamera, WgpuSceneRenderer,
+    EditableTerrain, FrameStats, GpuHudRenderer, HeadlessRenderer, RenderBackend, RenderError,
+    RenderOverlayOptions, StandaloneHudState, ViewportCamera, WgpuSceneRenderer,
 };
 use luro_scripting::{SandboxPolicy, ScriptError, ScriptHost};
 use luro_stdlib::{GamePlayStatus, StdlibRuntimeState};
@@ -81,6 +85,7 @@ pub struct LuroRuntime {
     pub stdlib: StdlibRuntimeState,
     pub camera: ViewportCamera,
     pub steam: SteamPlatform,
+    pub loaded_mods: ModLoadReport,
 }
 
 impl LuroRuntime {
@@ -107,6 +112,8 @@ impl LuroRuntime {
         steam.set_rich_presence("status", &format!("Playing {}", doc.name));
         let input_map = InputMap::load_from_file("controls.json")
             .unwrap_or_else(|_| InputMap::default_action_map());
+        let mut scripts = ScriptHost::new(SandboxPolicy::default());
+        let loaded_mods = load_workshop_mods("workshop_mods", &mut scripts);
         Self {
             world,
             clock: GameClock::new(fixed_hz),
@@ -115,10 +122,11 @@ impl LuroRuntime {
             terrain,
             input: InputState::new(input_map),
             audio: AudioEngine::new_silent(),
-            scripts: ScriptHost::new(SandboxPolicy::default()),
+            scripts,
             stdlib: StdlibRuntimeState::default(),
             camera,
             steam,
+            loaded_mods,
         }
     }
 
@@ -385,6 +393,7 @@ pub fn run_standalone_window(doc: SceneDocument, window_title: String) -> Result
         last_frame: Instant::now(),
         title_refresh_timer: 0.0,
         paused: false,
+        cursor_pos: (0.0, 0.0),
     };
     event_loop
         .run_app(&mut app)
@@ -397,6 +406,7 @@ struct GpuState {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     renderer: WgpuSceneRenderer,
+    hud_renderer: GpuHudRenderer,
 }
 
 struct StandaloneApp {
@@ -407,6 +417,7 @@ struct StandaloneApp {
     last_frame: Instant,
     title_refresh_timer: f32,
     paused: bool,
+    cursor_pos: (f32, f32),
 }
 
 impl ApplicationHandler for StandaloneApp {
@@ -467,6 +478,7 @@ impl ApplicationHandler for StandaloneApp {
         surface.configure(&device, &config);
 
         let mut renderer = WgpuSceneRenderer::new(&device, &queue, format);
+        let hud_renderer = GpuHudRenderer::new(&device, format);
         if self.runtime.world.mode == SceneMode::D3 {
             let terrain_mesh = self.runtime.terrain.build_mesh();
             renderer.upload_mesh(&device, "procedural://terrain", &terrain_mesh);
@@ -478,6 +490,7 @@ impl ApplicationHandler for StandaloneApp {
             queue,
             config,
             renderer,
+            hud_renderer,
         });
         self.window = Some(window);
         self.last_frame = Instant::now();
@@ -537,15 +550,100 @@ impl ApplicationHandler for StandaloneApp {
                     }
                 }
             }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor_pos = (position.x as f32, position.y as f32);
+            }
             WindowEvent::MouseInput {
                 state,
                 button: MouseButton::Left,
                 ..
             } => {
-                self.runtime.input.set_source(
-                    InputSource::MouseButton("Left".into()),
-                    state == ElementState::Pressed,
-                );
+                let pressed = state == ElementState::Pressed;
+                let mut hud_consumed = false;
+                if let Some(gpu) = &self.gpu {
+                    let w = gpu.config.width.max(1) as f32;
+                    let h = gpu.config.height.max(1) as f32;
+                    let (mx, my) = self.cursor_pos;
+
+                    // 1. Check active Dialogue Shop choice buttons
+                    if pressed {
+                        if let Some(dlg) = &self.runtime.stdlib.active_dialogue {
+                            if !dlg.choices.is_empty() {
+                                let dw = 580.0_f32.min(w - 28.0);
+                                let dh = 110.0_f32;
+                                let dx = (w - dw) * 0.5;
+                                let dy = h - dh - 18.0;
+                                let bw = (dw - 36.0) / dlg.choices.len() as f32;
+                                let by = dy + dh - 36.0;
+                                for idx in 0..dlg.choices.len() {
+                                    let bx = dx + 12.0 + idx as f32 * (bw + 6.0);
+                                    if mx >= bx && mx <= bx + bw && my >= by && my <= by + 26.0 {
+                                        let player_pos = self
+                                            .runtime
+                                            .world
+                                            .ecs
+                                            .query::<(&Tag, &Transform3D)>()
+                                            .iter()
+                                            .find(|(_, (tag, _))| tag.0 == "Player")
+                                            .map(|(_, (_, t))| t.position);
+                                        self.runtime.stdlib.select_dialogue_choice(idx, player_pos);
+                                        hud_consumed = true;
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 2. Check responsive UiCanvas Buttons & TouchButtons
+                    if !hud_consumed && self.runtime.world.ui_canvas.enabled {
+                        let ref_res = self.runtime.world.ui_canvas.reference_resolution;
+                        let mut matched_action: Option<String> = None;
+                        for widget in &self.runtime.world.ui_canvas.widgets {
+                            if !widget.visible {
+                                continue;
+                            }
+                            let action = match &widget.kind {
+                                UiWidgetKind::Button { action, .. }
+                                | UiWidgetKind::TouchButton { action, .. } => Some(action.as_str()),
+                                _ => None,
+                            };
+                            if let Some(act) = action {
+                                let [wx, wy, ww, wh] = widget.resolve_rect(w, h, ref_res);
+                                if mx >= wx && mx <= wx + ww && my >= wy && my <= wy + wh {
+                                    matched_action = Some(act.to_string());
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some(act) = matched_action {
+                            let touch_name = match act.as_str() {
+                                "jump" => "Jump",
+                                "attack" => "Attack",
+                                "sprint" => "Sprint",
+                                "interact" => "Interact",
+                                "use_potion" => "Potion",
+                                "dodge" => "Dodge",
+                                other => other,
+                            };
+                            self.runtime.input.set_source(
+                                InputSource::TouchVirtualButton(touch_name.into()),
+                                pressed,
+                            );
+                            hud_consumed = true;
+                        }
+                    }
+                }
+
+                if !hud_consumed {
+                    self.runtime
+                        .input
+                        .set_source(InputSource::MouseButton("Left".into()), pressed);
+                } else if !pressed {
+                    self.runtime
+                        .input
+                        .set_source(InputSource::MouseButton("Left".into()), false);
+                }
             }
             WindowEvent::RedrawRequested => {
                 let now = Instant::now();
@@ -600,6 +698,86 @@ impl ApplicationHandler for StandaloneApp {
                                 selected_entity: None,
                                 ..RenderOverlayOptions::default()
                             },
+                        );
+
+                        // Build native GPU 2D HUD overlay state (zero egui overhead)
+                        let status_banner = if self.paused {
+                            Some((
+                                "PAUSED".to_string(),
+                                "PRESS P TO RESUME | F5 SAVE | F9 LOAD | ESC QUIT".to_string(),
+                                [0.06, 0.09, 0.16, 0.90],
+                            ))
+                        } else {
+                            match self.runtime.stdlib.game_status {
+                                GamePlayStatus::Playing => None,
+                                GamePlayStatus::Victory => Some((
+                                    "VICTORY!".to_string(),
+                                    format!(
+                                        "SCORE: {} | KO: {} | PRESS ESC TO EXIT",
+                                        self.runtime.stdlib.score,
+                                        self.runtime.stdlib.enemies_defeated
+                                    ),
+                                    [0.08, 0.36, 0.22, 0.92],
+                                )),
+                                GamePlayStatus::Defeated => Some((
+                                    "DEFEATED".to_string(),
+                                    "PRESS F9 TO LOAD OR ESC TO EXIT".to_string(),
+                                    [0.45, 0.10, 0.14, 0.92],
+                                )),
+                            }
+                        };
+                        let hud_state = StandaloneHudState {
+                            player_hp: self.runtime.stdlib.player_hp,
+                            player_max_hp: self.runtime.stdlib.player_max_hp,
+                            score: self.runtime.stdlib.score,
+                            enemies_defeated: self.runtime.stdlib.enemies_defeated,
+                            potions: *self
+                                .runtime
+                                .stdlib
+                                .inventory
+                                .get("potion")
+                                .unwrap_or(&0),
+                            sword_damage: self.runtime.stdlib.player_melee_damage,
+                            boss_hud: self.runtime.stdlib.active_boss_hud.as_ref().map(
+                                |(name, hp, max_hp, phase)| {
+                                    (name.clone(), *hp, *max_hp, format!("{phase:?}"))
+                                },
+                            ),
+                            quests: self
+                                .runtime
+                                .stdlib
+                                .quests
+                                .iter()
+                                .map(|q| (q.title.clone(), q.current, q.target, q.is_complete()))
+                                .collect(),
+                            dialogue: self.runtime.stdlib.active_dialogue.as_ref().map(|d| {
+                                (
+                                    d.speaker.clone(),
+                                    d.text.clone(),
+                                    d.choices
+                                        .iter()
+                                        .enumerate()
+                                        .map(|(i, c)| {
+                                            (
+                                                format!("[{}] {}", i + 1, c.label),
+                                                self.runtime.stdlib.score >= c.cost_score,
+                                            )
+                                        })
+                                        .collect(),
+                                )
+                            }),
+                            nearby_hint: self.runtime.stdlib.nearby_npc_prompt.clone(),
+                            status_banner,
+                            loaded_mods_count: self.runtime.loaded_mods.loaded_mods.len(),
+                        };
+                        gpu.hud_renderer.render_hud(
+                            &gpu.device,
+                            &gpu.queue,
+                            &view,
+                            gpu.config.width,
+                            gpu.config.height,
+                            &self.runtime.world,
+                            &hud_state,
                         );
                         frame.present();
                     }

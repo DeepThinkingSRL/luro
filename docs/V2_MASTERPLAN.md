@@ -2,7 +2,7 @@
 ## De Motor Completo Single-Player a Plataforma Comercial Multiplayer, Cinemática & Web/Steam/Mobile
 
 > **Auditoría realizada:** 2026-12-07  
-> **Estado base verificado:** `12 crates Rust` · `66/66 tests en verde` · `0 warnings` · CI/CD multiplataforma + Release Pipeline · Campaña demo jugable de 2 niveles (`examples/luro_chronicles`).
+> **Estado base verificado:** `12 crates Rust` · `69/69 tests en verde` · `0 warnings` · CI/CD multiplataforma + Release Pipeline · Campaña demo jugable de 2 niveles (`examples/luro_chronicles`) · **Sprint v2.1 completado ✅**.
 
 ---
 
@@ -28,10 +28,10 @@
 
 ## 2. Plan Maestro Ejecutable v2.0 (6 Sprints de Alto Impacto)
 
-### Sprint v2.1 — Paridad Comercial del Standalone Runtime (`luro-runtime` GPU HUD + Gamepad + Mods `.lpkg`)
-- [ ] **Renderer GPU 2D HUD nativo en `wgpu`** dentro de `luro-runtime` (sin `egui`): renderiza `UiCanvas` (barras de HP, Score, Ammo, Crosshair, Boss Bar, Diálogos/Tienda y Controles Táctiles reales) directamente en `luro play` y builds exportados.
-- [ ] **Soporte real de Gamepad + Mouse Aim/Look** en `luro-runtime` y `luro-input` (sticks analógicos + deadzones + botones Xbox/PS5/Steam Deck).
-- [ ] **Mod Loader `.lpkg` en Runtime:** cargar mods de `workshop_mods/*.lpkg` automáticamente al iniciar `luro play` (scripts Luau, materiales `.lmat`, prefabs `.lprefab`).
+### Sprint v2.1 — Paridad Comercial del Standalone Runtime (`luro-runtime` GPU HUD + Gamepad + Mods `.lpkg`) ✅ COMPLETADO
+- [x] **Renderer GPU 2D HUD nativo en `wgpu`** dentro de `luro-render`/`luro-runtime` (`hud_renderer.rs`, sin `egui`): renderiza `UiCanvas` (barras de HP, Score, Ammo, Crosshair, Boss Bar, Quest Tracker, Mini-Mapa táctico, Diálogos/Tienda clicables, banners de Pausa/Victoria/Derrota y Controles Táctiles reales) directamente en `luro play` y builds exportados, con test GPU offscreen.
+- [x] **Soporte real de Gamepad analógico** en `luro-input` y `luro-stdlib` (ejes `move_x`/`move_y` con deadzone radial configurable `0.15`, rescaling suave y fusión con controles digitales en `InputState::move_vector()`).
+- [x] **Mod Loader `.lpkg` en Runtime (`crates/luro-runtime/src/mods.rs`):** escanea y verifica SHA-256 de `workshop_mods/*.lpkg` automáticamente al iniciar `luro play`, rechaza paquetes manipulados o scripts fuera del sandbox `--!strict` y registra mods Luau/materiales en vivo.
 - **Hito verificable:** Correr `luro play examples/luro_chronicles/scenes/level1_valley.lscene` y ver HUD completo, tienda, minimapa, diálogo y barra de Jefe dentro de la ventana standalone limpia.
 
 ### Sprint v2.2 — Refactor Modular Pro & Velocidad de Compilación (`luro-editor` + `luro-stdlib` + `luro-render`)

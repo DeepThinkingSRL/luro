@@ -1,8 +1,8 @@
 # Luro Engine — Session Handoff (Checkpoint de Progreso)
 
-> **Última actualización:** 2026-12-06  
+> **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `66/66` tests en verde (`cargo test --workspace`), Plan Maestro v1.0 completado al 100% y **Plan Maestro v2.0 (`docs/V2_MASTERPLAN.md`)** definido y listo para arrancar. Incluye: Copiloto IA con Clima/Ciclo/Checkpoints/Trampolines/Plataformas, Plataformas Móviles + Jump Pads, Menú de Pausa `ESC` + Autosave automático cada 60s, Sistema de Clima GPU (Lluvia/Nieve/Brasas) + Ciclo Día/Noche, Dodge Dash `[C]` con i-frames, Cajas Destructibles, Bookmarks de Cámara + Turntable 360°, persistencia de terreno esculpido, Hit-Flash + Anillo Nova del Jefe, Mini-Mapa táctico, `F5`/`F9` QuickSave, Visual Blueprints `.lblueprint`, CI/CD + Release Pipeline y campaña demo 2 niveles `examples/luro_chronicles/`.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `69/69` tests en verde (`cargo test --workspace`), Plan Maestro v1.0 completado al 100% y **Sprint v2.1 de `docs/V2_MASTERPLAN.md` completado ✅** (GPU HUD nativo `wgpu` sin `egui` en `luro-runtime`, Gamepad analógico con deadzone radial en `luro-input`/`luro-stdlib`, y Mod Loader `.lpkg` verificado por SHA-256 + sandbox `--!strict` en `workshop_mods/`). Siguiente: Sprint v2.3 (Live Custom `ShaderGraph` en GPU + Spot Lights + Emissive/PostFX AAA) o Sprint v2.2 (Refactor Modular).
 
 ---
 

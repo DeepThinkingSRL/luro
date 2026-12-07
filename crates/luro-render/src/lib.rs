@@ -5,6 +5,7 @@
 //! - Animated Stylized Water + Additive 3D Particles VFX + Editable Terrain Heightfield
 
 pub mod hdri;
+pub mod hud_renderer;
 pub mod mesh;
 pub mod shader_graph;
 pub mod skeleton;
@@ -18,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use hdri::{decode_radiance_hdr, generate_studio_hdri, load_hdri_from_file, HdriImage, HdriPreset};
+pub use hud_renderer::{GpuHudRenderer, StandaloneHudState};
 pub use mesh::{
     load_gltf_asset, load_gltf_mesh, GltfTextureRgba, LineVertex, LoadedGltfAsset, MeshData,
     Vertex3D,

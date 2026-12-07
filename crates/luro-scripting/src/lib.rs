@@ -92,6 +92,10 @@ impl ScriptHost {
         Ok(())
     }
 
+    pub fn has_script(&self, uri: &str) -> bool {
+        self.script_sources.contains_key(uri)
+    }
+
     /// Loads a script from memory or disk, automatically hot-reloading when the file on disk changes.
     pub fn load_script_file(&mut self, uri: &str) -> Option<String> {
         let path = Path::new(uri);

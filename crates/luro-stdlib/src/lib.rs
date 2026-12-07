@@ -754,10 +754,7 @@ impl StdlibRuntimeState {
             }
         }
 
-        let move_x = (input.is_action_pressed("move_right") as i32
-            - input.is_action_pressed("move_left") as i32) as f32;
-        let move_y = (input.is_action_pressed("move_up") as i32
-            - input.is_action_pressed("move_down") as i32) as f32;
+        let (move_x, move_y) = input.move_vector();
         let jump_pressed = input.is_action_just_pressed("jump") || input.is_action_pressed("jump");
         let attack_pressed = input.is_action_just_pressed("attack") || input.is_action_pressed("attack");
         let sprinting = input.is_action_pressed("sprint");
