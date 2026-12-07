@@ -1374,71 +1374,84 @@ impl LuroCcgApp {
             &mut new_targeting,
         );
 
-        // 3. TOP & BOTTOM CHROME (Enemy Sovereign at Top, Open 3D Arena in Center, Player Sovereign + Living Hand at Bottom!)
-        ui.vertical_centered(|ui| {
-            // Enemy card backs peeking at very top
-            self.ui_enemy_hand_backs(ui, &view);
+        // 3. PIXEL-PERFECT ANCHORED TOP & BOTTOM CHROME (Exact Hearthstone Reference at ANY resolution!)
+        // Top-Center: Enemy Hand Backs + Enemy Gothic Arch Sovereign + Enemy Power
+        egui::Area::new(egui::Id::new("hs_top_enemy_chrome"))
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 2.0))
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                ui.vertical_centered(|ui| {
+                    self.ui_enemy_hand_backs(ui, &view);
+                    ui.add_space(2.0);
+                    self.ui_sovereign_medallion(
+                        ui,
+                        ctx,
+                        &view,
+                        BOT_PLAYER,
+                        time_s,
+                        &mut pending_cmd,
+                        &mut new_targeting,
+                    );
+                });
+            });
 
-            // Enemy Monumental Circular Sovereign
-            self.ui_sovereign_medallion(
-                ui,
-                ctx,
-                &view,
-                BOT_PLAYER,
-                time_s,
-                &mut pending_cmd,
-                &mut new_targeting,
-            );
-
-            // Open Center 3D Battlefield Spacer (shows the LIVE 3D Beasts completely unobstructed!)
-            let center_h = (full_rect.height() - 418.0).max(200.0);
-            ui.allocate_ui_with_layout(
-                egui::vec2(ui.available_width(), center_h),
-                egui::Layout::top_down(egui::Align::Center),
-                |ui| {
-                    ui.add_space((center_h * 0.42).max(16.0));
+        // Center: Reaction Banner (only when active) & 3D Summon Drop Ring (only while dragging)
+        if view.reaction_prompt.is_some() {
+            egui::Area::new(egui::Id::new("hs_center_reaction"))
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
                     self.ui_center_rift_and_reaction(ui, &view, &mut pending_cmd);
-                    // Subtle drop prompt only while actively dragging an untargeted card onto the 3D arena
-                    if matches!(self.targeting, Some(TargetingMode::DragUntargetedCard { .. })) {
-                        let p = ui.painter();
-                        let c = egui::pos2(full_rect.center().x, full_rect.center().y + 56.0);
-                        p.circle_stroke(
-                            c,
-                            46.0 + ((time_s * 6.0).sin() as f32) * 5.0,
-                            egui::Stroke::new(2.5_f32, egui::Color32::from_rgb(255, 212, 82)),
-                        );
-                        p.text(
-                            c,
-                            egui::Align2::CENTER_CENTER,
-                            "SOLTAR PARA\nINVOCAR EN 3D",
-                            egui::FontId::proportional(13.0),
-                            egui::Color32::from_rgb(255, 232, 145),
-                        );
-                    }
-                },
+                });
+        }
+        if matches!(self.targeting, Some(TargetingMode::DragUntargetedCard { .. })) {
+            let p = ui.painter();
+            let c = egui::pos2(full_rect.center().x, full_rect.center().y + 42.0);
+            p.circle_stroke(
+                c,
+                46.0 + ((time_s * 6.0).sin() as f32) * 5.0,
+                egui::Stroke::new(2.5_f32, egui::Color32::from_rgb(255, 212, 82)),
             );
+            p.text(
+                c,
+                egui::Align2::CENTER_CENTER,
+                "SOLTAR PARA\nINVOCAR EN 3D",
+                egui::FontId::proportional(13.0),
+                egui::Color32::from_rgb(255, 232, 145),
+            );
+        }
 
-            // Player Monumental Circular Sovereign (with Weapon Slot + Circular Sovereign Power!)
-            self.ui_sovereign_medallion(
-                ui,
-                ctx,
-                &view,
-                HUMAN_PLAYER,
-                time_s,
-                &mut pending_cmd,
-                &mut new_targeting,
-            );
+        // Bottom-Center (Medio Abajo — Exact Hearthstone Reference!):
+        // Player Gothic Arch Sovereign + Sovereign Power sitting cleanly right above the bottom hand!
+        egui::Area::new(egui::Id::new("hs_bottom_player_hero"))
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -112.0))
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                self.ui_sovereign_medallion(
+                    ui,
+                    ctx,
+                    &view,
+                    HUMAN_PLAYER,
+                    time_s,
+                    &mut pending_cmd,
+                    &mut new_targeting,
+                );
+            });
 
-            // Bottom Fanned Living 3D Hand (with Drag & Drop + Hover Zoom + Foil Shimmer!)
-            self.ui_player_living_hand(
-                ui,
-                ctx,
-                &view,
-                time_s,
-                &mut pending_cmd,
-                &mut new_targeting,
-            );
-        });
+        // Very Bottom-Center (Medio Abajo pegado al borde inferior): Player Fanned Living 3D Hand!
+        egui::Area::new(egui::Id::new("hs_bottom_player_hand"))
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, 24.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                self.ui_player_living_hand(
+                    ui,
+                    ctx,
+                    &view,
+                    time_s,
+                    &mut pending_cmd,
+                    &mut new_targeting,
+                );
+            });
 
         // 3. HANDLE PHYSICAL DRAG & DROP RELEASE!
         if primary_released {
@@ -1810,11 +1823,9 @@ impl LuroCcgApp {
     fn ui_enemy_hand_backs(&self, ui: &mut egui::Ui, view: &PlayerView) {
         let count = view.players[BOT_PLAYER as usize].hand_count.min(10);
         ui.horizontal(|ui| {
-            let w = 44.0;
-            let total = count as f32 * (w - 8.0);
-            ui.add_space(((ui.available_width() - total) * 0.5).max(8.0));
+            ui.spacing_mut().item_spacing.x = 3.0;
             for _ in 0..count {
-                let (r, _) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::hover());
+                let (r, _) = ui.allocate_exact_size(egui::vec2(38.0, 24.0), egui::Sense::hover());
                 let p = ui.painter_at(r);
                 p.rect_filled(r, 5.0, egui::Color32::from_rgb(48, 22, 48));
                 p.rect_stroke(
@@ -1859,15 +1870,14 @@ impl LuroCcgApp {
             .unwrap_or_default();
         let sov_tex_id = self.art.sovereign_texture(ctx, &proj.sovereign_id, &faction).id();
 
-        let arch_w = 104.0;
-        let arch_h = 114.0;
-        let total_w = arch_w + 170.0;
+        let arch_w = 96.0;
+        let arch_h = 104.0;
         ui.horizontal(|ui| {
-            ui.add_space(((ui.available_width() - total_w) * 0.5).max(8.0));
+            ui.spacing_mut().item_spacing.x = 6.0;
 
             // Left slot: Weapon Emblem if equipped (Hearthstone left side of Gothic Arch!)
             let (weap_rect, _) =
-                ui.allocate_exact_size(egui::vec2(72.0, arch_h), egui::Sense::hover());
+                ui.allocate_exact_size(egui::vec2(66.0, arch_h), egui::Sense::hover());
             if let Some(w) = &proj.weapon {
                 let wc = weap_rect.center() + egui::vec2(-4.0, 8.0);
                 let wp = ui.painter();
@@ -2281,17 +2291,12 @@ impl LuroCcgApp {
             && view.active_player == HUMAN_PLAYER
             && view.reaction_prompt.is_none();
 
-        let card_w = 114.0;
-        let card_h = 158.0;
-        let overlap = if hand.len() > 6 { -18.0 } else { -6.0 };
+        let card_w = 104.0;
+        let card_h = 142.0;
+        let overlap = if hand.len() > 6 { -20.0 } else { -8.0 };
 
         ui.horizontal(|ui| {
-            let total_w = if hand.is_empty() {
-                0.0
-            } else {
-                hand.len() as f32 * card_w + (hand.len().saturating_sub(1) as f32) * overlap
-            };
-            ui.add_space(((ui.available_width() - total_w) * 0.5).max(16.0));
+            ui.spacing_mut().item_spacing.x = 0.0;
 
             for (idx, card) in hand.iter().enumerate() {
                 let Ok(def) = self.catalog.get_card(&card.def_id).cloned() else {
@@ -2314,7 +2319,7 @@ impl LuroCcgApp {
                 } else {
                     (idx as f32 / (hand.len() - 1) as f32) * 2.0 - 1.0
                 };
-                let arch_drop = norm * norm * 14.0 + 18.0;
+                let arch_drop = norm * norm * 12.0 + 16.0;
 
                 let (base_rect, resp) = ui.allocate_exact_size(
                     egui::vec2(card_w, card_h),
@@ -2326,8 +2331,8 @@ impl LuroCcgApp {
                 );
 
                 let hovered = resp.hovered() && !is_being_dragged;
-                let scale = if hovered { 1.24 } else { 1.0 };
-                let lift_y = if hovered { -32.0 } else { arch_drop };
+                let scale = if hovered { 1.30 } else { 1.0 };
+                let lift_y = if hovered { -58.0 } else { arch_drop };
                 let rect = egui::Rect::from_center_size(
                     base_rect.center() + egui::vec2(0.0, lift_y),
                     base_rect.size() * scale,
