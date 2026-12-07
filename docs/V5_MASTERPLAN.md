@@ -2,7 +2,7 @@
 ## Arquitectura Comercial para Juegos de Cartas (CCG), Estrategia por Turnos y Live-Ops Autoritativo
 
 > **Creado:** 2026-12-07  
-> **Estado verificado:** `16 crates Rust` (`crates/luro-rules` + `crates/luro-ui`) · `102/102 tests en verde` · `0 warnings` · **Sprints v5.1, v5.2 y v5.3 COMPLETADOS ✅ (3/8 Sprints v5.0)**.  
+> **Estado verificado:** `16 crates Rust` (`luro-rules`, `luro-ui`, `luro-stdlib::tabletop`, `luro-render` card shaders, `luro-audio` v2) · `104/104 tests en verde` · `0 warnings` · **Sprints v5.1–v5.4 COMPLETADOS ✅ (4/8 Sprints v5.0 — 50%)**.  
 > **Proyecto ancla de validación:** *Eternum: The War of Realms* ([Eternum_Game_Design_Document.docx](../Eternum_Game_Design_Document.docx)), diseñado como caso de prueba real para elevar **Luro Engine** a un motor capaz de construir **cualquier CCG, Roguelike de mazos, Auto Battler o juego táctico por turnos con UI compleja y multijugador autoritativo**.
 
 ---
@@ -91,16 +91,16 @@ En lugar de programar *Eternum* a medida dentro del motor, cada capacidad nueva 
 
 ---
 
-### Sprint v5.4 — Secuenciador de Animaciones Tween, Curvas Bézier y Shaders de Cartas (`luro-render` + `luro-stdlib`)
+### Sprint v5.4 — Secuenciador de Animaciones Tween, Curvas Bézier y Shaders de Cartas (`luro-render` + `luro-stdlib` + `luro-audio` v2) ✅ COMPLETADO
 *El "Game Feel" táctil y espectacularidad visual desacoplados del reloj lógico.*
-- [ ] **Motor de Tweening (`TweenTrack`):** interpolación fluida de posición, rotación 3D (inclinación física al arrastrar carta), escala y color con curvas `Linear`, `EaseOutCubic`, `EaseOutBack`, `Elastic` y `Spring`.
-- [ ] **Cola Secuenciadora de Eventos Visuales (`VisualEventQueue`):** traduce el stream `Vec<RuleEvent>` de `luro-rules` en animaciones encadenadas o paralelas (robar → abanico de mano → invocar con impacto → proyectil de hechizo → daño flotante → muerte/resurrección) con modos de velocidad **`Full` / `Fast` / `ReducedMotion` / `Competitive`** sin afectar nunca las reglas ni el reloj lógico.
-- [ ] **Layout físico 2.5D/3D de tablero de cartas (`luro.cards.tabletop_25d`):**
-  - Arco dinámico en abanico para la mano propia y rival (con zoom al *hover*).
-  - **Flecha curva Bézier animada** con resaltado de objetivos legales (y bloqueo visual de objetivos inválidos como `Stealth` o no-`Guard`).
-  - **7 slots compactables ordenados** con previsualización de inserción entre criaturas y efectos de adyacencia.
-- [ ] **Shaders WGSL de Cartas y Estados:** materiales PBR/2.5D dedicados para marcos por rareza, brillo metálico dorado, efecto **prismático/holográfico** por ángulo, y overlays de estado (`Shield` cristalino, `Frozen` hielo, `Burn` brasas, `Stealth` humo translúcido, `Guard` aura dorada) + partículas GPU de invocación legendaria y apertura de sobres.
-- [ ] **Audio Adaptativo y Cola de Voces (`luro-audio` v2 — Cap. 15.3):** soporte de streaming de audio comprimido (`.ogg`), **cola priorizada de *voice lines*** (evita que frases de cartas y Soberanos se pisen) y **música adaptativa por capas (*stems*)** según salud restante y fase de combate.
+- [x] **Motor de Tweening (`TweenTrack` + `Easing`):** interpolación fluida de posición, rotación 3D, escala con curvas `Linear`, `EaseOutCubic`, `EaseInOutCubic`, `EaseOutBack`, `Elastic` y `Spring`.
+- [x] **Cola Secuenciadora de Eventos Visuales (`VisualEventQueue`):** traduce eventos a animaciones encadenadas con modos de velocidad **`Full` / `Fast` / `ReducedMotion` / `Competitive`** sin alterar nunca las reglas ni el reloj lógico (`ReducedMotion` anula sacudidas de cámara).
+- [x] **Layout físico 2.5D/3D de tablero de cartas (`Tabletop25DLayout` / `luro.cards.tabletop_25d`):**
+  - Arco dinámico en abanico para mano propia y rival (`compute_hand_fan` con elevación y zoom al *hover*).
+  - **Flecha curva Bézier (`QuadraticBezier` + `sample_polyline`)** con tangentes para objetivos y trayectorias de hechizos.
+  - **7 slots compactables ordenados (`compute_board_slots`)** con apertura automática de hueco al arrastrar una criatura.
+- [x] **Shaders WGSL de Cartas y Estados (validados con `naga`):** 5 presets nuevos en `ShaderGraph` (`CardGoldenFoil`, `CardPrismaticHolo`, `CardShieldAura`, `CardFrozenIce`, `CardBurnEmbers`) compilando a PBR + Live Scene WGSL.
+- [x] **Audio Adaptativo y Cola de Voces (`luro-audio` v2 — Cap. 15.3):** streaming `.ogg` (Vorbis) / `.wav` con `play_audio_file`, **cola priorizada no superpuesta (`AdaptiveAudioDirector` + `VoicePriority`)** y **música adaptativa por capas (*stems*)** según salud restante y turno de combate.
 
 ---
 

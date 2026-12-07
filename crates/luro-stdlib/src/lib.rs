@@ -20,10 +20,15 @@ pub mod behavior_tree;
 pub mod capabilities;
 pub mod egg_defense;
 pub mod procedural;
+pub mod tabletop;
 
 pub use behavior_tree::{BehaviorNode, BehaviorStatus, BossPhase};
 pub use capabilities::builtin_capabilities;
 pub use egg_defense::{is_fixed_camera_2d, BirdStealPhase, EggDefenseState};
+pub use tabletop::{
+    AnimationSpeedMode, CardSlotPose, Easing, QuadraticBezier, Tabletop25DLayout, TweenTrack,
+    VisualCue, VisualEventQueue,
+};
 use behavior_tree::{build_boss_behavior_tree, BossBtContext};
 
 #[derive(Debug, Clone)]

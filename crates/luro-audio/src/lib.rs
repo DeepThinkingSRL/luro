@@ -16,6 +16,123 @@ pub enum AudioBus {
     Sfx,
     Ui,
     Ambience,
+    Voice,
+}
+
+/// Priority level for queued Sovereign/Card voice lines (prevents overlapping speech).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub enum VoicePriority {
+    Low = 0,
+    Normal = 1,
+    High = 2,
+    Interrupt = 3,
+}
+
+/// Queued voice line request (supports `.ogg` Vorbis, `.wav`, or subtitle-only duration fallback).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct VoiceCueRequest {
+    pub cue_id: String,
+    pub clip_uri: String,
+    pub subtitle_key: String,
+    pub duration_secs: f32,
+    pub priority: VoicePriority,
+    pub volume: f32,
+}
+
+/// Combat intensity tier driving adaptive layered music stems (Eternum GDD Chapter 15.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum CombatIntensity {
+    CalmMenu,
+    Opening,
+    MidBattle,
+    ClimaxLowHp,
+    Victory,
+}
+
+/// Smoothed stem gains `(0.0..=1.0)` for adaptive multi-layer music playback.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct AdaptiveStemGains {
+    pub base_pad: f32,
+    pub percussion_pulse: f32,
+    pub epic_lead: f32,
+}
+
+impl Default for AdaptiveStemGains {
+    fn default() -> Self {
+        Self {
+            base_pad: 1.0,
+            percussion_pulse: 0.0,
+            epic_lead: 0.0,
+        }
+    }
+}
+
+/// Non-overlapping prioritized Voice Queue + Adaptive Music Stem Mixer.
+#[derive(Debug, Clone, Default)]
+pub struct AdaptiveAudioDirector {
+    pub intensity: Option<CombatIntensity>,
+    pub current_stems: AdaptiveStemGains,
+    pub active_voice: Option<(VoiceCueRequest, f32)>,
+    pub voice_queue: Vec<VoiceCueRequest>,
+}
+
+impl AdaptiveAudioDirector {
+    /// Computes target combat intensity from Sovereign health ratio (`0.0..=1.0`) and turn number.
+    pub fn update_combat_state(&mut self, min_sovereign_hp_ratio: f32, turn_number: u32, dt: f32) {
+        let target_mode = if min_sovereign_hp_ratio <= 0.35 {
+            CombatIntensity::ClimaxLowHp
+        } else if turn_number >= 5 {
+            CombatIntensity::MidBattle
+        } else if turn_number >= 1 {
+            CombatIntensity::Opening
+        } else {
+            CombatIntensity::CalmMenu
+        };
+        self.intensity = Some(target_mode);
+        let goal = match target_mode {
+            CombatIntensity::CalmMenu => AdaptiveStemGains { base_pad: 1.0, percussion_pulse: 0.0, epic_lead: 0.0 },
+            CombatIntensity::Opening => AdaptiveStemGains { base_pad: 1.0, percussion_pulse: 0.45, epic_lead: 0.1 },
+            CombatIntensity::MidBattle => AdaptiveStemGains { base_pad: 0.9, percussion_pulse: 0.85, epic_lead: 0.6 },
+            CombatIntensity::ClimaxLowHp => AdaptiveStemGains { base_pad: 0.85, percussion_pulse: 1.0, epic_lead: 1.0 },
+            CombatIntensity::Victory => AdaptiveStemGains { base_pad: 1.0, percussion_pulse: 0.25, epic_lead: 0.8 },
+        };
+        let s = (dt.max(0.0) * 3.0).min(1.0);
+        self.current_stems.base_pad += (goal.base_pad - self.current_stems.base_pad) * s;
+        self.current_stems.percussion_pulse +=
+            (goal.percussion_pulse - self.current_stems.percussion_pulse) * s;
+        self.current_stems.epic_lead += (goal.epic_lead - self.current_stems.epic_lead) * s;
+    }
+
+    /// Enqueues a voice line without overlapping currently speaking characters (`Interrupt` preempts immediately).
+    pub fn enqueue_voice(&mut self, req: VoiceCueRequest) {
+        if req.priority == VoicePriority::Interrupt {
+            self.active_voice = Some((req, 0.0));
+            return;
+        }
+        if self.active_voice.is_none() && self.voice_queue.is_empty() {
+            self.active_voice = Some((req, 0.0));
+        } else {
+            self.voice_queue.push(req);
+            self.voice_queue.sort_by(|a, b| b.priority.cmp(&a.priority));
+        }
+    }
+
+    /// Advances the active voice timer and promotes the highest-priority waiting cue when finished.
+    /// Returns `Some(cue)` whenever a new voice line starts playing.
+    pub fn tick_voices(&mut self, dt: f32) -> Option<VoiceCueRequest> {
+        if let Some((ref cur, ref mut elapsed)) = self.active_voice {
+            *elapsed += dt.max(0.0);
+            if *elapsed >= cur.duration_secs.max(0.1) {
+                self.active_voice = None;
+            }
+        }
+        if self.active_voice.is_none() && !self.voice_queue.is_empty() {
+            let next = self.voice_queue.remove(0);
+            self.active_voice = Some((next.clone(), 0.0));
+            return Some(next);
+        }
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,9 +333,11 @@ pub struct AudioEngine {
     pub bus_volumes: HashMap<AudioBus, f32>,
     pub played_count: u64,
     pub music_playing: bool,
+    pub director: AdaptiveAudioDirector,
     _stream: Option<OutputStream>,
     handle: Option<OutputStreamHandle>,
     music_sink: Option<Sink>,
+    voice_sink: Option<Sink>,
 }
 
 impl Default for AudioEngine {
@@ -234,6 +353,7 @@ fn default_bus_volumes() -> HashMap<AudioBus, f32> {
         (AudioBus::Sfx, 0.85),
         (AudioBus::Ui, 0.75),
         (AudioBus::Ambience, 0.55),
+        (AudioBus::Voice, 0.95),
     ])
 }
 
@@ -247,9 +367,11 @@ impl AudioEngine {
                 bus_volumes: default_bus_volumes(),
                 played_count: 0,
                 music_playing: false,
+                director: AdaptiveAudioDirector::default(),
                 _stream: Some(stream),
                 handle: Some(handle),
                 music_sink: None,
+                voice_sink: None,
             },
             Err(_) => Self::new_silent(),
         }
@@ -262,9 +384,11 @@ impl AudioEngine {
             bus_volumes: default_bus_volumes(),
             played_count: 0,
             music_playing: false,
+            director: AdaptiveAudioDirector::default(),
             _stream: None,
             handle: None,
             music_sink: None,
+            voice_sink: None,
         }
     }
 
@@ -321,6 +445,53 @@ impl AudioEngine {
                     sink.append(source);
                     sink.detach();
                 }
+            }
+        }
+    }
+
+    /// Streams an `.ogg` (Vorbis) or `.wav` audio file directly on the chosen `AudioBus`.
+    pub fn play_audio_file(&mut self, path: &str, bus: AudioBus, volume: f32) -> bool {
+        self.played_count += 1;
+        if self.muted {
+            return false;
+        }
+        let Some(handle) = &self.handle else { return false };
+        let Ok(file) = File::open(path) else { return false };
+        let Ok(source) = Decoder::new(BufReader::new(file)) else { return false };
+        let Ok(sink) = Sink::try_new(handle) else { return false };
+        let gain = (volume * self.effective_bus_gain(bus)).clamp(0.0, 1.5);
+        sink.set_volume(gain);
+        sink.append(source);
+        if bus == AudioBus::Voice {
+            if let Some(prev) = self.voice_sink.take() {
+                prev.stop();
+            }
+            self.voice_sink = Some(sink);
+        } else {
+            sink.detach();
+        }
+        true
+    }
+
+    /// Enqueues a non-overlapping voice cue (`.ogg`/`.wav`) and triggers playback if channel is free.
+    pub fn enqueue_voice_cue(&mut self, cue: VoiceCueRequest) {
+        let was_idle = self.director.active_voice.is_none();
+        let is_interrupt = cue.priority == VoicePriority::Interrupt;
+        let clip = cue.clip_uri.clone();
+        let vol = cue.volume;
+        self.director.enqueue_voice(cue);
+        if (was_idle || is_interrupt) && !clip.is_empty() {
+            self.play_audio_file(&clip, AudioBus::Voice, vol);
+        }
+    }
+
+    /// Advances the adaptive music stem controller and non-overlapping voice queue.
+    pub fn tick_adaptive(&mut self, dt: f32, min_sovereign_hp_ratio: f32, turn_number: u32) {
+        self.director
+            .update_combat_state(min_sovereign_hp_ratio, turn_number, dt);
+        if let Some(next_voice) = self.director.tick_voices(dt) {
+            if !next_voice.clip_uri.is_empty() {
+                self.play_audio_file(&next_voice.clip_uri, AudioBus::Voice, next_voice.volume);
             }
         }
     }
@@ -450,5 +621,46 @@ mod tests {
         assert!(engine.music_playing);
         engine.stop_music();
         assert!(!engine.music_playing);
+    }
+
+    #[test]
+    fn adaptive_music_stems_and_prioritized_voice_queue_never_overlap() {
+        let mut engine = AudioEngine::new_silent();
+        engine.enqueue_voice_cue(VoiceCueRequest {
+            cue_id: "card_1".into(),
+            clip_uri: "voices/recruit.ogg".into(),
+            subtitle_key: "vo.recruit".into(),
+            duration_secs: 1.0,
+            priority: VoicePriority::Normal,
+            volume: 1.0,
+        });
+        engine.enqueue_voice_cue(VoiceCueRequest {
+            cue_id: "card_low".into(),
+            clip_uri: "voices/low.ogg".into(),
+            subtitle_key: "vo.low".into(),
+            duration_secs: 1.0,
+            priority: VoicePriority::Low,
+            volume: 1.0,
+        });
+        engine.enqueue_voice_cue(VoiceCueRequest {
+            cue_id: "legendary_high".into(),
+            clip_uri: "voices/aurelius.ogg".into(),
+            subtitle_key: "vo.aurelius".into(),
+            duration_secs: 1.5,
+            priority: VoicePriority::High,
+            volume: 1.0,
+        });
+
+        // card_1 plays first without being overlapped; legendary_high waits at front of queue!
+        assert_eq!(engine.director.active_voice.as_ref().unwrap().0.cue_id, "card_1");
+        engine.tick_adaptive(0.5, 0.85, 2);
+        assert_eq!(engine.director.active_voice.as_ref().unwrap().0.cue_id, "card_1");
+        assert_eq!(engine.director.intensity, Some(CombatIntensity::Opening));
+
+        // After 1.0s, high-priority Aurelius promotes ahead of low-priority cue!
+        engine.tick_adaptive(0.6, 0.25, 8);
+        assert_eq!(engine.director.active_voice.as_ref().unwrap().0.cue_id, "legendary_high");
+        assert_eq!(engine.director.intensity, Some(CombatIntensity::ClimaxLowHp));
+        assert!(engine.director.current_stems.epic_lead > 0.5);
     }
 }

@@ -107,10 +107,133 @@ impl ShaderGraph {
         }
     }
 
+    /// Card Cosmetic Shader: Animated metallic antique gold foil (Golden & Legendary variants).
+    pub fn preset_card_golden_foil() -> Self {
+        Self {
+            name: "CardGoldenFoil".into(),
+            nodes: vec![
+                ShaderNode { id: 1, title: "Time".into(), pos: [24.0, 24.0], kind: ShaderNodeKind::Time },
+                ShaderNode { id: 2, title: "Foil Sweep".into(), pos: [175.0, 24.0], kind: ShaderNodeKind::SinWave { frequency: 8.5, speed: 2.4 } },
+                ShaderNode { id: 3, title: "Antique Gold".into(), pos: [24.0, 120.0], kind: ShaderNodeKind::ColorConst([0.725, 0.604, 0.369]) },
+                ShaderNode { id: 4, title: "Sun Glint".into(), pos: [24.0, 200.0], kind: ShaderNodeKind::ColorConst([1.0, 0.92, 0.62]) },
+                ShaderNode { id: 5, title: "Angle Glint".into(), pos: [350.0, 100.0], kind: ShaderNodeKind::Fresnel { power: 2.0 } },
+                ShaderNode { id: 6, title: "Foil Glow".into(), pos: [515.0, 100.0], kind: ShaderNodeKind::EmissiveBoost { strength: 1.45 } },
+                ShaderNode { id: 7, title: "PBR Output".into(), pos: [685.0, 100.0], kind: ShaderNodeKind::PbrOutput { metallic: 0.95, roughness: 0.16 } },
+            ],
+            links: vec![
+                ShaderLink { from_node: 1, to_node: 2, to_slot: "time".into() },
+                ShaderLink { from_node: 3, to_node: 5, to_slot: "base".into() },
+                ShaderLink { from_node: 4, to_node: 5, to_slot: "rim".into() },
+                ShaderLink { from_node: 5, to_node: 6, to_slot: "in".into() },
+                ShaderLink { from_node: 6, to_node: 7, to_slot: "albedo".into() },
+            ],
+        }
+    }
+
+    /// Card Cosmetic Shader: Iridescent prismatic holographic sheen driven by view angle Fresnel.
+    pub fn preset_card_prismatic_holo() -> Self {
+        Self {
+            name: "CardPrismaticHolo".into(),
+            nodes: vec![
+                ShaderNode { id: 1, title: "Time".into(), pos: [24.0, 24.0], kind: ShaderNodeKind::Time },
+                ShaderNode { id: 2, title: "Prism Wave".into(), pos: [175.0, 24.0], kind: ShaderNodeKind::SinWave { frequency: 11.0, speed: 3.6 } },
+                ShaderNode { id: 3, title: "Arcane Violet".into(), pos: [24.0, 120.0], kind: ShaderNodeKind::ColorConst([0.388, 0.231, 0.541]) },
+                ShaderNode { id: 4, title: "Prism Cyan".into(), pos: [24.0, 200.0], kind: ShaderNodeKind::ColorConst([0.35, 0.95, 1.0]) },
+                ShaderNode { id: 5, title: "Fresnel Prism".into(), pos: [350.0, 100.0], kind: ShaderNodeKind::Fresnel { power: 1.8 } },
+                ShaderNode { id: 6, title: "Prism Boost".into(), pos: [515.0, 100.0], kind: ShaderNodeKind::EmissiveBoost { strength: 2.1 } },
+                ShaderNode { id: 7, title: "PBR Output".into(), pos: [685.0, 100.0], kind: ShaderNodeKind::PbrOutput { metallic: 0.92, roughness: 0.10 } },
+            ],
+            links: vec![
+                ShaderLink { from_node: 1, to_node: 2, to_slot: "time".into() },
+                ShaderLink { from_node: 3, to_node: 5, to_slot: "base".into() },
+                ShaderLink { from_node: 4, to_node: 5, to_slot: "rim".into() },
+                ShaderLink { from_node: 5, to_node: 6, to_slot: "in".into() },
+                ShaderLink { from_node: 6, to_node: 7, to_slot: "albedo".into() },
+            ],
+        }
+    }
+
+    /// Card Status Overlay: Crystalline Shield barrier shimmer.
+    pub fn preset_card_shield_aura() -> Self {
+        Self {
+            name: "CardShieldAura".into(),
+            nodes: vec![
+                ShaderNode { id: 1, title: "Time".into(), pos: [24.0, 24.0], kind: ShaderNodeKind::Time },
+                ShaderNode { id: 2, title: "Pulse".into(), pos: [175.0, 24.0], kind: ShaderNodeKind::SinWave { frequency: 5.0, speed: 3.2 } },
+                ShaderNode { id: 3, title: "Holy Gold".into(), pos: [24.0, 120.0], kind: ShaderNodeKind::ColorConst([0.96, 0.84, 0.36]) },
+                ShaderNode { id: 4, title: "White Rim".into(), pos: [24.0, 200.0], kind: ShaderNodeKind::ColorConst([1.0, 0.98, 0.88]) },
+                ShaderNode { id: 5, title: "Rim Shield".into(), pos: [350.0, 100.0], kind: ShaderNodeKind::Fresnel { power: 2.6 } },
+                ShaderNode { id: 6, title: "Glow".into(), pos: [515.0, 100.0], kind: ShaderNodeKind::EmissiveBoost { strength: 1.9 } },
+                ShaderNode { id: 7, title: "PBR Output".into(), pos: [685.0, 100.0], kind: ShaderNodeKind::PbrOutput { metallic: 0.35, roughness: 0.12 } },
+            ],
+            links: vec![
+                ShaderLink { from_node: 1, to_node: 2, to_slot: "time".into() },
+                ShaderLink { from_node: 3, to_node: 5, to_slot: "base".into() },
+                ShaderLink { from_node: 4, to_node: 5, to_slot: "rim".into() },
+                ShaderLink { from_node: 5, to_node: 6, to_slot: "in".into() },
+                ShaderLink { from_node: 6, to_node: 7, to_slot: "albedo".into() },
+            ],
+        }
+    }
+
+    /// Card Status Overlay: Frozen ice crystal sheen.
+    pub fn preset_card_frozen_ice() -> Self {
+        Self {
+            name: "CardFrozenIce".into(),
+            nodes: vec![
+                ShaderNode { id: 1, title: "Time".into(), pos: [24.0, 24.0], kind: ShaderNodeKind::Time },
+                ShaderNode { id: 2, title: "Frost Spark".into(), pos: [175.0, 24.0], kind: ShaderNodeKind::SinWave { frequency: 7.0, speed: 1.2 } },
+                ShaderNode { id: 3, title: "Glacier Blue".into(), pos: [24.0, 120.0], kind: ShaderNodeKind::ColorConst([0.28, 0.72, 0.96]) },
+                ShaderNode { id: 4, title: "Ice Edge".into(), pos: [24.0, 200.0], kind: ShaderNodeKind::ColorConst([0.85, 0.96, 1.0]) },
+                ShaderNode { id: 5, title: "Ice Fresnel".into(), pos: [350.0, 100.0], kind: ShaderNodeKind::Fresnel { power: 2.3 } },
+                ShaderNode { id: 6, title: "Frost Glow".into(), pos: [515.0, 100.0], kind: ShaderNodeKind::EmissiveBoost { strength: 1.3 } },
+                ShaderNode { id: 7, title: "PBR Output".into(), pos: [685.0, 100.0], kind: ShaderNodeKind::PbrOutput { metallic: 0.15, roughness: 0.08 } },
+            ],
+            links: vec![
+                ShaderLink { from_node: 1, to_node: 2, to_slot: "time".into() },
+                ShaderLink { from_node: 3, to_node: 5, to_slot: "base".into() },
+                ShaderLink { from_node: 4, to_node: 5, to_slot: "rim".into() },
+                ShaderLink { from_node: 5, to_node: 6, to_slot: "in".into() },
+                ShaderLink { from_node: 6, to_node: 7, to_slot: "albedo".into() },
+            ],
+        }
+    }
+
+    /// Card Status Overlay: Burning crimson embers.
+    pub fn preset_card_burn_embers() -> Self {
+        Self {
+            name: "CardBurnEmbers".into(),
+            nodes: vec![
+                ShaderNode { id: 1, title: "Time".into(), pos: [24.0, 24.0], kind: ShaderNodeKind::Time },
+                ShaderNode { id: 2, title: "Flame Pulse".into(), pos: [175.0, 24.0], kind: ShaderNodeKind::SinWave { frequency: 9.0, speed: 5.5 } },
+                ShaderNode { id: 3, title: "Crimson Char".into(), pos: [24.0, 120.0], kind: ShaderNodeKind::ColorConst([0.55, 0.12, 0.16]) },
+                ShaderNode { id: 4, title: "Ember Orange".into(), pos: [24.0, 200.0], kind: ShaderNodeKind::ColorConst([1.0, 0.45, 0.12]) },
+                ShaderNode { id: 5, title: "Ember Rim".into(), pos: [350.0, 100.0], kind: ShaderNodeKind::Fresnel { power: 1.9 } },
+                ShaderNode { id: 6, title: "Heat Glow".into(), pos: [515.0, 100.0], kind: ShaderNodeKind::EmissiveBoost { strength: 2.3 } },
+                ShaderNode { id: 7, title: "PBR Output".into(), pos: [685.0, 100.0], kind: ShaderNodeKind::PbrOutput { metallic: 0.1, roughness: 0.45 } },
+            ],
+            links: vec![
+                ShaderLink { from_node: 1, to_node: 2, to_slot: "time".into() },
+                ShaderLink { from_node: 3, to_node: 5, to_slot: "base".into() },
+                ShaderLink { from_node: 4, to_node: 5, to_slot: "rim".into() },
+                ShaderLink { from_node: 5, to_node: 6, to_slot: "in".into() },
+                ShaderLink { from_node: 6, to_node: 7, to_slot: "albedo".into() },
+            ],
+        }
+    }
+
     /// AI Shader Copilot helper: builds a valid ShaderGraph directly from a natural prompt (0 tokens!).
     pub fn from_prompt(prompt: &str) -> Self {
         let l = prompt.to_lowercase();
-        if l.contains("lava") || l.contains("fuego") || l.contains("magma") || l.contains("volcan") {
+        if l.contains("dorad") || l.contains("gold") || l.contains("foil") {
+            Self::preset_card_golden_foil()
+        } else if l.contains("prism") || l.contains("irid") {
+            Self::preset_card_prismatic_holo()
+        } else if l.contains("hielo") || l.contains("froz") || l.contains("ice") {
+            Self::preset_card_frozen_ice()
+        } else if l.contains("quem") || l.contains("burn") || l.contains("brasa") {
+            Self::preset_card_burn_embers()
+        } else if l.contains("lava") || l.contains("fuego") || l.contains("magma") || l.contains("volcan") {
             Self::preset_lava()
         } else if l.contains("holo") || l.contains("escudo") || l.contains("neon") || l.contains("cyber") {
             Self::preset_hologram()
@@ -401,6 +524,11 @@ mod tests {
             ShaderGraph::preset_lava(),
             ShaderGraph::preset_hologram(),
             ShaderGraph::preset_emerald_crystal(),
+            ShaderGraph::preset_card_golden_foil(),
+            ShaderGraph::preset_card_prismatic_holo(),
+            ShaderGraph::preset_card_shield_aura(),
+            ShaderGraph::preset_card_frozen_ice(),
+            ShaderGraph::preset_card_burn_embers(),
         ] {
             let wgsl = graph.compile_to_wgsl();
             let report = validate_wgsl_with_naga(&wgsl).expect("valid WGSL");

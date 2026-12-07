@@ -298,5 +298,31 @@ pub fn builtin_capabilities() -> Vec<StdlibCapability> {
                 ),
             ]),
         },
+        StdlibCapability {
+            id: "luro.cards.tabletop_25d".into(),
+            version: "1.0.0".into(),
+            mode: CapabilityMode::D2,
+            summary: "Sistema 2.5D/3D de tablero de cartas con abanico de mano, 7 slots compactables, flecha curva Bézier, TweenTrack y VisualEventQueue desacoplada (Full/Fast/ReducedMotion/Competitive).".into(),
+            capabilities: vec!["card_fan".into(), "bezier_targeting".into(), "tween_engine".into(), "visual_event_queue".into()],
+            tags: vec!["cards".into(), "ccg".into(), "tabletop".into(), "tween".into(), "bezier".into(), "cartas".into()],
+            parameters: BTreeMap::from([
+                (
+                    "speed_mode".into(),
+                    ParameterSpec {
+                        param_type: "string".into(),
+                        default_value: "Full".into(),
+                        description: "Animation speed preset: Full | Fast | ReducedMotion | Competitive".into(),
+                    },
+                ),
+                (
+                    "max_board_slots".into(),
+                    ParameterSpec {
+                        param_type: "u32".into(),
+                        default_value: "7".into(),
+                        description: "Number of ordered compactable creature slots per side".into(),
+                    },
+                ),
+            ]),
+        },
     ]
 }

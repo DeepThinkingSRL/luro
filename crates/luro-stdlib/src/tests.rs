@@ -743,3 +743,52 @@ fn cannon_defense_2d_shoots_birds_and_defeats_only_after_all_eggs_exit_screen() 
         "Game must transition to Defeated once all eggs are stolen and birds exit screen"
     );
 }
+
+#[test]
+fn tabletop_tween_bezier_hand_fan_slots_and_visual_event_queue_work() {
+    // 1. Easing & TweenTrack
+    let mut tw = TweenTrack::move_to(Vec3::ZERO, Vec3::new(10.0, 4.0, 0.0), 0.5, Easing::EaseOutBack);
+    let (mid_p, _, _) = tw.advance(0.25);
+    assert!(mid_p.x > 5.0, "EaseOutBack should accelerate past linear midpoint");
+    let (end_p, _, _) = tw.advance(0.3);
+    assert!(tw.is_finished());
+    assert!((end_p - Vec3::new(10.0, 4.0, 0.0)).length() < 1e-3);
+
+    // 2. Quadratic Bézier targeting arrow
+    let arrow = QuadraticBezier::arc(Vec3::new(0.0, -3.0, 0.0), Vec3::new(4.0, 2.0, 0.0), 2.5);
+    let pts = arrow.sample_polyline(12);
+    assert_eq!(pts.len(), 13);
+    assert!(pts[6].y > -0.5 + 1.0, "Arrow midpoint should arch upward");
+    assert!(arrow.tangent(0.5).length() > 0.99);
+
+    // 3. Hand fan & 7-slot compactable board with insertion preview parting
+    let fan = Tabletop25DLayout::compute_hand_fan(5, Some(2), false, 8.0);
+    assert_eq!(fan.len(), 5);
+    assert!(fan[2].position.y > fan[0].position.y + 0.5, "Hovered card must lift cleanly");
+    assert!(fan[2].scale > 1.25 && fan[2].sorting_layer > fan[4].sorting_layer);
+
+    let normal_slots = Tabletop25DLayout::compute_board_slots(4, 7, None, false);
+    let parted_slots = Tabletop25DLayout::compute_board_slots(4, 7, Some(2), false);
+    assert!(parted_slots[2].position.x - parted_slots[1].position.x > normal_slots[2].position.x - normal_slots[1].position.x + 1.0);
+
+    // 4. VisualEventQueue speed modes (Full vs Competitive vs ReducedMotion)
+    let mut q_full = VisualEventQueue::new(AnimationSpeedMode::Full);
+    q_full.enqueue(VisualCue::new("Draw", 0.6, Easing::EaseOutCubic, Vec3::ZERO, Vec3::X));
+    q_full.enqueue(VisualCue::new("Impact", 0.6, Easing::Spring, Vec3::X, Vec3::Y));
+    assert!(q_full.tick(0.3).is_empty());
+
+    let mut q_comp = VisualEventQueue::new(AnimationSpeedMode::Competitive);
+    q_comp.enqueue(VisualCue::new("Draw", 0.6, Easing::EaseOutCubic, Vec3::ZERO, Vec3::X));
+    q_comp.enqueue(VisualCue::new("Impact", 0.6, Easing::Spring, Vec3::X, Vec3::Y));
+    let done_comp = q_comp.tick(0.45); // 0.45 * 3.0 = 1.35s >= 1.2s -> finishes both!
+    assert_eq!(done_comp.len(), 2);
+    assert!(q_comp.is_idle());
+
+    let mut q_rm = VisualEventQueue::new(AnimationSpeedMode::ReducedMotion);
+    let mut shake_cue = VisualCue::new("Legendary", 1.2, Easing::Elastic, Vec3::ZERO, Vec3::Y);
+    shake_cue.screen_shake = 0.8;
+    q_rm.enqueue(shake_cue);
+    let done_rm = q_rm.tick(0.016);
+    assert_eq!(done_rm.len(), 1);
+    assert_eq!(done_rm[0].screen_shake, 0.0, "ReducedMotion must zero out screen shake");
+}
