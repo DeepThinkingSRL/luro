@@ -14,6 +14,7 @@ members = [
     "crates/luro-editor",
     "crates/luro-runtime",
     "crates/luro-cli",
+    "crates/luro-mcp",
 ]
 
 [workspace.package]
@@ -70,3 +71,4 @@ luro-stdlib = { path = "crates/luro-stdlib" }
 luro-vault = { path = "crates/luro-vault" }
 luro-ai = { path = "crates/luro-ai" }
 luro-runtime = { path = "crates/luro-runtime" }
+luro-mcp = { path = "crates/luro-mcp" }

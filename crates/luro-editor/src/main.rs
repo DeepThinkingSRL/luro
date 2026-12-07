@@ -49,6 +49,8 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::time::Instant;
 
+mod live_link;
+
 const REBIND_KEYS: &[(egui::Key, &str)] = &[
     (egui::Key::W, "W"),
     (egui::Key::A, "A"),
@@ -392,6 +394,7 @@ struct LuroEditorApp {
     coop_projectiles: Vec<uuid::Uuid>,
     lan_browser: Option<LanBrowser>,
     lan_hosts: Vec<LanDiscoveredHost>,
+    live_link: live_link::EditorLiveLink,
     show_project_hub: bool,
     recent_projects: Vec<(String, String)>,
     hub_new_project_name: String,
@@ -621,6 +624,7 @@ impl LuroEditorApp {
             coop_projectiles: Vec::new(),
             lan_browser: LanBrowser::new().ok(),
             lan_hosts: Vec::new(),
+            live_link: live_link::EditorLiveLink::start(),
             show_project_hub: false,
             recent_projects: load_recent_projects(),
             hub_new_project_name: "MyLuroGame".into(),
@@ -2037,6 +2041,34 @@ impl eframe::App for LuroEditorApp {
         }
         if want_save_shortcut {
             self.save_current_scene();
+        }
+
+        // Poll external MCP Live-Link commands (`127.0.0.1:7799`) from Antigravity / Claude / ChatGPT
+        self.live_link.update_status(live_link::EditorLiveStatus {
+            scene_name: self.world.scene_name.clone(),
+            scene_path: self.scene_path.clone(),
+            entity_count: self.world.entity_count(),
+            play_mode: self.session.play_state != EditorPlayState::Editing,
+        });
+        for cmd in self.live_link.drain_commands() {
+            match cmd {
+                live_link::LiveLinkCommand::ReloadScene { path, label } => {
+                    if self.session.play_state == EditorPlayState::Editing {
+                        if let Ok(doc) = SceneDocument::load_from_file(&path) {
+                            let before = self.world.to_scene_document();
+                            self.scene_path = path.clone();
+                            self.load_scene_doc(doc, &label);
+                            let after = self.world.to_scene_document();
+                            self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+                                label: label.clone(),
+                                before,
+                                after,
+                            });
+                            self.toast(format!("MCP Live-Link: {label} (Ctrl+Z disponible)"));
+                        }
+                    }
+                }
+            }
         }
 
         if !ctx.wants_keyboard_input() && !self.command_palette_open && self.session.play_state == EditorPlayState::Editing {

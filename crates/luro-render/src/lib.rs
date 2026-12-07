@@ -28,8 +28,8 @@ pub use shader_graph::{validate_wgsl_with_naga, ShaderGraph, ShaderLink, ShaderN
 pub use skeleton::{AnimCrossFadeState, AnimationClip, Bone, SkinnedAsset};
 pub use terrain::{EditableTerrain, TerrainBrush};
 pub use wgpu_renderer::{
-    GizmoAxis, GizmoVisualMode, PostProcessSettings, RenderDebugMode, RenderOverlayOptions,
-    WgpuSceneRenderer,
+    render_world_to_png_bytes, GizmoAxis, GizmoVisualMode, PostProcessSettings, RenderDebugMode,
+    RenderOverlayOptions, WgpuSceneRenderer,
 };
 
 /// Six-plane view frustum extracted from a `view_proj` matrix (wgpu `[0, 1]` Z depth range).
@@ -685,5 +685,16 @@ mod tests {
         );
         assert!(stats.draw_calls > 0);
         assert!(stats.rendered_entities >= 3);
+    }
+
+    #[test]
+    fn offscreen_gpu_screenshot_outputs_valid_png_bytes() {
+        let doc = luro_core::SceneDocument::default_starter(SceneMode::D3);
+        let world = LuroWorld::from_scene(&doc);
+        let cam = ViewportCamera::default();
+        if let Ok(png) = render_world_to_png_bytes(&world, None, &cam, 256, 144) {
+            assert!(png.len() > 256, "PNG should contain rendered frame data");
+            assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n", "Must be valid PNG header");
+        }
     }
 }

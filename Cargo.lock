@@ -1724,6 +1724,7 @@ version = "0.2.0-alpha.1"
 dependencies = [
  "luro-ai",
  "luro-core",
+ "luro-mcp",
  "luro-net",
  "luro-runtime",
  "luro-stdlib",
@@ -1776,6 +1777,23 @@ version = "0.2.0-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "luro-mcp"
+version = "0.2.0-alpha.1"
+dependencies = [
+ "glam",
+ "luro-ai",
+ "luro-core",
+ "luro-render",
+ "luro-runtime",
+ "luro-scripting",
+ "luro-stdlib",
+ "luro-vault",
+ "serde",
+ "serde_json",
+ "uuid",
 ]
 
 [[package]]

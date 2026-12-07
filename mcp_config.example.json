@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "luro-engine": {
+      "command": "cargo",
+      "args": ["run", "--release", "-q", "-p", "luro-mcp"],
+      "cwd": "C:/projects/luro"
+    }
+  }
+}

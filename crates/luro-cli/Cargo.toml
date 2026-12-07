@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 luro-ai.workspace = true
 luro-core.workspace = true
+luro-mcp.workspace = true
 luro-net.workspace = true
 luro-runtime.workspace = true
 luro-stdlib.workspace = true

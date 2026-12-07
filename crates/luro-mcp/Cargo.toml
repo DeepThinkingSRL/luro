@@ -1,0 +1,24 @@
+[package]
+name = "luro-mcp"
+description = "Model Context Protocol (MCP) JSON-RPC 2.0 server & Editor Live-Link bridge for Luro Engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "luro-mcp"
+path = "src/main.rs"
+
+[dependencies]
+glam.workspace = true
+luro-ai.workspace = true
+luro-core.workspace = true
+luro-render.workspace = true
+luro-runtime.workspace = true
+luro-scripting.workspace = true
+luro-stdlib.workspace = true
+luro-vault.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true

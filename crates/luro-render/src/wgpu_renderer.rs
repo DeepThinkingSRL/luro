@@ -3288,3 +3288,143 @@ fn push_collider_wireframes(out: &mut Vec<LineVertex>, world: &LuroWorld) {
         }
     }
 }
+
+/// Renders a `LuroWorld` (and optional custom `EditableTerrain`) offscreen on GPU (`wgpu`) and encodes a PNG image.
+/// Used by `luro-mcp` (`luro_render_screenshot`) so AI agents can visually inspect scenes they build!
+pub fn render_world_to_png_bytes(
+    world: &LuroWorld,
+    terrain: Option<&crate::terrain::EditableTerrain>,
+    camera: &ViewportCamera,
+    width: u32,
+    height: u32,
+) -> Result<Vec<u8>, crate::RenderError> {
+    let w = width.clamp(64, 1920);
+    let h = height.clamp(64, 1080);
+
+    let instance = wgpu::Instance::default();
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        compatible_surface: None,
+        force_fallback_adapter: false,
+    }))
+    .or_else(|| {
+        pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: true,
+        }))
+    })
+    .ok_or_else(|| crate::RenderError::BackendInit("No compatible wgpu GPU adapter available".into()))?;
+
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default(), None))
+        .map_err(|e| crate::RenderError::BackendInit(format!("wgpu device error: {e}")))?;
+
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    let mut renderer = WgpuSceneRenderer::new(&device, &queue, format);
+    if let Some(t) = terrain {
+        renderer.upload_mesh(&device, "procedural://terrain", &t.build_mesh());
+    }
+
+    let tex = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("luro_mcp_screenshot_tex"),
+        size: wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let mut cam = camera.clone();
+    cam.aspect_ratio = w as f32 / h as f32;
+    let _stats = renderer.render_to_view(
+        &device,
+        &queue,
+        &view,
+        w,
+        h,
+        world,
+        &cam,
+        RenderOverlayOptions {
+            show_grid: false,
+            show_colliders: false,
+            enable_shadows: true,
+            enable_bloom: true,
+            enable_particles: true,
+            msaa_4x: false,
+            debug_mode: RenderDebugMode::LitPbr,
+            ..Default::default()
+        },
+    );
+
+    let bytes_per_pixel = 4u32;
+    let unpadded_bpr = w * bytes_per_pixel;
+    let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let padded_bpr = unpadded_bpr.div_ceil(align) * align;
+
+    let staging = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("luro_mcp_screenshot_staging"),
+        size: (padded_bpr * h) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("luro_mcp_screenshot_copy"),
+    });
+    encoder.copy_texture_to_buffer(
+        wgpu::ImageCopyTexture {
+            texture: &tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::ImageCopyBuffer {
+            buffer: &staging,
+            layout: wgpu::ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_bpr),
+                rows_per_image: Some(h),
+            },
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+
+    let slice = staging.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        let _ = tx.send(res);
+    });
+    device.poll(wgpu::Maintain::Wait);
+    rx.recv()
+        .map_err(|e| crate::RenderError::BackendInit(format!("GPU map channel error: {e}")))?
+        .map_err(|e| crate::RenderError::BackendInit(format!("GPU buffer map failed: {e}")))?;
+
+    let mapped = slice.get_mapped_range();
+    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+    for row in 0..h as usize {
+        let start = row * padded_bpr as usize;
+        rgba.extend_from_slice(&mapped[start..start + unpadded_bpr as usize]);
+    }
+    drop(mapped);
+    staging.unmap();
+
+    let img = image::RgbaImage::from_raw(w, h, rgba)
+        .ok_or_else(|| crate::RenderError::BackendInit("Failed to assemble RGBA image".into()))?;
+    let mut png_bytes = Vec::new();
+    let mut cursor = std::io::Cursor::new(&mut png_bytes);
+    img.write_to(&mut cursor, image::ImageFormat::Png)
+        .map_err(|e| crate::RenderError::BackendInit(format!("PNG encode failed: {e}")))?;
+    Ok(png_bytes)
+}

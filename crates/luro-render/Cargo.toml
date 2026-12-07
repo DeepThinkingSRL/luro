@@ -13,6 +13,7 @@ gltf.workspace = true
 image.workspace = true
 luro-core.workspace = true
 naga.workspace = true
+pollster.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

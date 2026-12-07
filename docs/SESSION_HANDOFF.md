@@ -2,7 +2,7 @@
 
 > **Última actualización:** 2026-12-07  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `82/82` tests en verde (`cargo test --workspace`), **13 crates Rust**, **Planes Maestros v1.0, v2.0 y v3.0 (`docs/V3_MASTERPLAN.md`) COMPLETADOS AL 100%**: AI Studio por defecto, 0 emojis sueltos, Terreno Splatmap 4 capas pintable, Depth of Field (DOF), Agua 3D con cáusticas, Combo Melee 3 golpes + Escudo/Parry + Lock-On `Tab` + fragmentos físicos, LAN Auto-Discovery (`LanBrowser`) + replicación de enemigos y proyectiles, **Polling nativo de mandos físicos XInput (`HardwareGamepadPoller`)**, **Live Debugger de variables Luau/Blueprints** en el Inspector y **`WebRuntimeBridge` + job CI `wasm32-unknown-unknown`**.
+> **Estado del workspace:** Limpio, compila con 0 warnings, `85/85` tests en verde (`cargo test --workspace`), **14 crates Rust**, **Planes Maestros v1.0, v2.0, v3.0 y v4.0 (`docs/V4_MASTERPLAN.md`) COMPLETADOS AL 100%**: incluye el nuevo servidor **Luro MCP (`crates/luro-mcp` + `luro mcp`)** con **16 tools MCP**, **4 resources**, capturas PNG reales en GPU (`luro_render_screenshot`), **Live-Link TCP (`127.0.0.1:7799`)** hacia `luro-editor` con indicador `MCP: ON` + Undo atómico, y guía plug-and-play ([`docs/MCP_GUIDE.md`](./MCP_GUIDE.md) + `mcp_config.example.json`).
 
 ---
 
@@ -98,3 +98,12 @@ Planes v1.0, v2.0 y **v3.0 COMPLETADOS AL 100%** (`82/82` tests, 0 warnings):
 - [x] **Sprint v3.2:** Combate & Física Next-Gen (Combo melee 3 golpes `1.0x/1.25x/1.75x`, Escudo/Parry Perfecto `V`/`RMB` con aturdimiento `2.2s`, Lock-On de cámara `Tab` + retícula 3D en Editor y GPU HUD, destrucción física en 5 astillas rebotantes + SFX `ShieldParry`/`CrateBreak`).
 - [x] **Sprint v3.3:** Multiplayer Co-Op v2 (`LanBrowser` UDP Broadcast + menú **Buscar LAN** 1-clic en Editor + replicación autoritativa de enemigos/HP y proyectiles a 30 Hz en `luro-net`, `luro-runtime` y `luro-editor`).
 - [x] **Sprint v3.4:** Hardware Gamepad XInput nativo (`HardwareGamepadPoller`), Live Debugger de variables Luau/Blueprints en el Inspector y `WebRuntimeBridge` + verificación CI `wasm32-unknown-unknown`.
+
+---
+
+## 5. Plan Maestro v4.0 Completado (`docs/V4_MASTERPLAN.md`) ✅
+
+- [x] **Sprint v4.1:** `render_world_to_png_bytes` en `luro-render` (capturas PNG PBR reales en GPU offscreen).
+- [x] **Sprint v4.2:** Crate #14 `crates/luro-mcp` + `luro mcp` (JSON-RPC 2.0 `stdio`, **16 tools MCP**, **4 resources**, test E2E de creación/screenshot/QA/smoke/export).
+- [x] **Sprint v4.3:** Puente Live-Link TCP (`127.0.0.1:7799`) en `crates/luro-editor/src/live_link.rs` con recarga en vivo en el Viewport 3D, Undo atómico e indicador `MCP: ON`.
+- [x] **Sprint v4.4:** `mcp_config.example.json` y `docs/MCP_GUIDE.md` listos para conectar Antigravity, Claude Desktop/Code, Cursor y ChatGPT.

@@ -408,6 +408,16 @@ impl LuroEditorApp {
                         {
                             self.focus_or_open_tab(EditorTab::ProfilerQa);
                         }
+                        let (mcp_txt, mcp_col) = if self.live_link.active {
+                            ("MCP: ON", egui::Color32::from_rgb(56, 189, 248))
+                        } else {
+                            ("MCP: OFF", egui::Color32::from_rgb(120, 134, 156))
+                        };
+                        ui.add(
+                            egui::Button::new(egui::RichText::new(mcp_txt).size(10.5).strong().color(mcp_col))
+                                .fill(egui::Color32::from_rgb(16, 22, 34)),
+                        )
+                        .on_hover_text("Puente Live-Link MCP en 127.0.0.1:7799 para conectar Antigravity / Claude / ChatGPT");
                     });
                 });
 

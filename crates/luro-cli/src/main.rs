@@ -28,6 +28,7 @@ fn main() {
         "generate" => cmd_generate(&args[1..]),
         "smoke" => cmd_smoke(&args[1..]),
         "build" => cmd_build(&args[1..]),
+        "mcp" => cmd_mcp(),
         _ => {
             eprintln!("Unknown command: {}", args[0]);
             print_usage();
@@ -50,6 +51,26 @@ fn print_usage() {
     println!("  luro generate <prompt> [--out dir]           Zero-to-100 playable game project");
     println!("  luro smoke [--2d | --3d | path.lscene]       Run 120-frame headless smoke test");
     println!("  luro build --target <steam-windows|steam-linux|steam-macos|android|ios|web> [--scene path]");
+    println!("  luro mcp                                     Start Luro MCP JSON-RPC 2.0 server over stdio");
+}
+
+fn cmd_mcp() {
+    use std::io::{self, BufRead, Write};
+    let mut server = luro_mcp::McpServer::new();
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = stdout.lock();
+    for line_res in stdin.lock().lines() {
+        let Ok(line) = line_res else { break };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(resp) = server.handle_json_line(trimmed) {
+            let _ = writeln!(out, "{resp}");
+            let _ = out.flush();
+        }
+    }
 }
 
 fn cmd_info() {
