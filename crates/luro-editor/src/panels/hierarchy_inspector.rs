@@ -152,6 +152,10 @@ impl LuroEditorApp {
                     });
                     ui.close_menu();
                 }
+                if ui.button("Cámara (Unity Camera)").clicked() {
+                    self.spawn_scene_camera();
+                    ui.close_menu();
+                }
                 ui.separator();
                 if self.world.mode == SceneMode::D2 {
                     if ui.button("Sprite 2D").clicked() {
@@ -1020,6 +1024,125 @@ impl LuroEditorApp {
                 self.save_selected_material_lmat();
             }
 
+            let mut cam_preview_clicked = false;
+            let mut cam_align_clicked = false;
+            let mut cam_make_active = false;
+            if let Ok(mut cam) = self.world.ecs.get::<&mut luro_core::CameraComponent>(entity) {
+                ui.add_space(6.0);
+                card_frame.show(ui, |ui| {
+                    egui::CollapsingHeader::new(egui::RichText::new("Cámara (CameraComponent)").strong())
+                        .default_open(true)
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let was_active = cam.active;
+                                if ui.checkbox(&mut cam.active, "Cámara Principal (Activa)").changed() && cam.active && !was_active {
+                                    cam_make_active = true;
+                                }
+                                if cam.active {
+                                    ui.label(egui::RichText::new("★ ACTIVA").small().strong().color(egui::Color32::from_rgb(245, 206, 98)));
+                                }
+                            });
+                            let mut is_persp = matches!(cam.projection, luro_core::CameraProjection::Perspective { .. });
+                            ui.horizontal(|ui| {
+                                ui.label("Proyección:");
+                                if ui.selectable_label(is_persp, "Perspectiva").clicked() && !is_persp {
+                                    cam.projection = luro_core::CameraProjection::Perspective { fov_degrees: 45.0 };
+                                    is_persp = true;
+                                }
+                                if ui.selectable_label(!is_persp, "Ortográfica").clicked() && is_persp {
+                                    cam.projection = luro_core::CameraProjection::Orthographic { vertical_size: 10.0 };
+                                }
+                            });
+                            match &mut cam.projection {
+                                luro_core::CameraProjection::Perspective { fov_degrees } => {
+                                    ui.add(egui::Slider::new(fov_degrees, 20.0..=100.0).text("FOV (°)"));
+                                }
+                                luro_core::CameraProjection::Orthographic { vertical_size } => {
+                                    ui.add(egui::Slider::new(vertical_size, 2.0..=30.0).text("Tamaño Orto"));
+                                }
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label("Clipping:");
+                                ui.add(egui::DragValue::new(&mut cam.near).speed(0.02).range(0.01..=10.0).prefix("Near "));
+                                ui.add(egui::DragValue::new(&mut cam.far).speed(5.0).range(10.0..=5000.0).prefix("Far "));
+                            });
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .button("Mirar desde Cámara")
+                                    .on_hover_text("Mueve la vista del Editor a la posición y ángulo exacto de esta cámara")
+                                    .clicked()
+                                {
+                                    cam_preview_clicked = true;
+                                }
+                                if ui
+                                    .button("Alinear a Vista Actual")
+                                    .on_hover_text("Copia la posición y ángulo actual de tu Viewport a esta cámara")
+                                    .clicked()
+                                {
+                                    cam_align_clicked = true;
+                                }
+                            });
+                        });
+                });
+            }
+            if cam_make_active {
+                self.set_active_scene_camera(sel_uuid);
+                self.toast("Cámara establecida como Cámara Principal (Play Mode)");
+            }
+            if cam_preview_clicked {
+                let cam_snap = match (
+                    self.world.ecs.get::<&Transform3D>(entity),
+                    self.world.ecs.get::<&luro_core::CameraComponent>(entity),
+                ) {
+                    (Ok(tr), Ok(cam)) => Some((*tr, (*cam).clone())),
+                    _ => None,
+                };
+                if let Some((tr, cam)) = cam_snap {
+                    let fwd = (tr.rotation * -Vec3::Z).normalize_or_zero();
+                    let dist = if fwd.y < -0.05 {
+                        ((0.40 - tr.position.y) / fwd.y).clamp(4.0, 28.0)
+                    } else {
+                        12.0
+                    };
+                    self.camera.position = tr.position;
+                    self.camera.target = tr.position + fwd * dist;
+                    if let luro_core::CameraProjection::Perspective { fov_degrees } = cam.projection {
+                        self.camera.fov_degrees = fov_degrees;
+                    }
+                    self.toast("Vista alineada a MainCamera");
+                }
+            }
+            if cam_align_clicked {
+                let before_t = self.world.ecs.get::<&Transform3D>(entity).ok().map(|t| *t);
+                let dir = (self.camera.target - self.camera.position).normalize_or_zero();
+                if dir.length_squared() > 0.001 {
+                    let yaw = (-dir.x).atan2(-dir.z);
+                    let pitch = dir.y.clamp(-0.99, 0.99).asin();
+                    let new_rot = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
+                    let mut after_t = before_t.unwrap_or_default();
+                    after_t.position = self.camera.position;
+                    after_t.rotation = new_rot;
+                    if let Ok(mut tr) = self.world.ecs.get::<&mut Transform3D>(entity) {
+                        *tr = after_t;
+                    }
+                    if let Ok(mut cam) = self.world.ecs.get::<&mut luro_core::CameraComponent>(entity) {
+                        if let luro_core::CameraProjection::Perspective { fov_degrees } = &mut cam.projection {
+                            *fov_degrees = self.camera.fov_degrees;
+                        }
+                    }
+                    if let Some(bt) = before_t {
+                        self.session.undo_stack.push(EditorCommand::SetTransform {
+                            entity_uuid: sel_uuid,
+                            before: bt,
+                            after: after_t,
+                        });
+                    }
+                    self.world.propagate_transforms();
+                    self.toast("Cámara alineada a tu vista actual (Ctrl+S para guardar)");
+                }
+            }
+
             if let Ok(mut light) = self.world.ecs.get::<&mut LightComponent>(entity) {
                 ui.add_space(6.0);
                 card_frame.show(ui, |ui| {
@@ -1269,6 +1392,12 @@ impl LuroEditorApp {
                         add_action = Some(2);
                         ui.close_menu();
                     }
+                    if self.world.ecs.get::<&luro_core::CameraComponent>(entity).is_err()
+                        && ui.button("Cámara (CameraComponent)").clicked()
+                    {
+                        add_action = Some(7);
+                        ui.close_menu();
+                    }
                     if !has_particles && ui.button("Partículas GPU (Fuego)").clicked() {
                         add_action = Some(5);
                         ui.close_menu();
@@ -1373,6 +1502,17 @@ impl LuroEditorApp {
                     }
                     6 => {
                         let _ = self.world.ecs.insert_one(entity, ParticleEmitterComponent::magic());
+                    }
+                    7 => {
+                        let _ = self.world.ecs.insert_one(
+                            entity,
+                            luro_core::CameraComponent {
+                                active: false,
+                                projection: luro_core::CameraProjection::Perspective { fov_degrees: 45.0 },
+                                near: 0.1,
+                                far: 500.0,
+                            },
+                        );
                     }
                     10 => self.attach_script_to_selected("luro.movement.tps_3d"),
                     11 => self.attach_script_to_selected("luro.ai.patrol_enemy"),

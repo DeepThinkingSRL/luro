@@ -42,9 +42,11 @@ impl LuroEditorApp {
                 let mut picked_tod: Option<f32> = None;
                 let mut picked_prompt: Option<String> = None;
                 let mut want_save = false;
+                let mut want_open_eternum = false;
 
                 egui::ScrollArea::vertical().max_height(285.0).show(ui, |ui| {
                     let actions: &[(&str, &str, u8)] = &[
+                        ("Abrir Escena Eternum (CCG 3D)", "abrir eternum cartas arena", 41),
                         ("Layout: AI Studio (Copiloto Amplio)", "layout ai copilot", 1),
                         ("Layout: Unreal 5 Default", "layout default ue5", 2),
                         ("Layout: Shader & Anim Studio", "layout shader material", 3),
@@ -75,6 +77,7 @@ impl LuroEditorApp {
                                 30 => picked_prompt = Some("Agrega una aldea de 3 casas y una torre".into()),
                                 31 => picked_prompt = Some("Viste el mundo con un bioma volcánico".into()),
                                 32 => picked_prompt = Some("Viste el mundo con un bioma bosque".into()),
+                                41 => want_open_eternum = true,
                                 _ => {}
                             }
                             close_now = true;
@@ -132,6 +135,14 @@ impl LuroEditorApp {
                 if let Some(prompt) = picked_prompt {
                     self.focus_or_open_tab(EditorTab::AiCopilot);
                     self.send_ai_chat(prompt);
+                }
+                if want_open_eternum {
+                    if let Ok(doc) = SceneDocument::load_from_file(ETERNUM_SCENE_PATH) {
+                        self.scene_path = ETERNUM_SCENE_PATH.to_string();
+                        self.load_scene_doc(doc, "Eternum: Arena 3D (CCG)");
+                        self.rules_studio.load_catalog_path(ETERNUM_CATALOG_PATH);
+                        self.toast("Eternum Arena 3D cargada");
+                    }
                 }
             });
 
@@ -206,6 +217,7 @@ impl LuroEditorApp {
                         ui.separator();
                         ui.label(egui::RichText::new("Campaña Demo & Escenas").size(10.5).color(egui::Color32::from_rgb(56, 189, 248)));
                         for &(lbl, path) in &[
+                            ("Eternum: Arena 3D (CCG · 60 Cartas)", ETERNUM_SCENE_PATH),
                             ("Picapiedras Egg Defense (2D · MCP)", "examples/picapiedras_egg_defense/scenes/main.lscene"),
                             ("Chronicles: Nivel 1 (Valle)", "examples/luro_chronicles/scenes/level1_valley.lscene"),
                             ("Chronicles: Nivel 2 (Ciudadela Boss)", "examples/luro_chronicles/scenes/level2_citadel.lscene"),
@@ -216,6 +228,9 @@ impl LuroEditorApp {
                                 if let Ok(doc) = SceneDocument::load_from_file(path) {
                                     self.scene_path = path.to_string();
                                     self.load_scene_doc(doc, lbl);
+                                    if let Some(dir) = ccg_project_dir_for_scene(path) {
+                                        self.rules_studio.load_catalog_path(&format!("{dir}/rules/catalog.json"));
+                                    }
                                     self.toast(format!("Abierta escena: {lbl}"));
                                 } else {
                                     self.toast(format!("No se encontró {path}"));
@@ -286,6 +301,7 @@ impl LuroEditorApp {
                             EditorTab::MultimodalAi,
                             EditorTab::LuauEditor,
                             EditorTab::ProfilerQa,
+                            EditorTab::RulesStudio,
                             EditorTab::Vault,
                             EditorTab::Export,
                             EditorTab::Console,
@@ -317,39 +333,45 @@ impl LuroEditorApp {
                                 self.tilemap_mode = false;
                                 self.pre_play_camera = Some(self.camera.clone());
                                 self.session.enter_play_mode(&self.world);
-                                if luro_stdlib::is_fixed_camera_2d(&self.world) {
-                                    self.fit_fixed_2d_camera();
-                                }
-                                if self.world.cinematic_track.as_ref().is_some_and(|c| c.autoplay_on_enter && !c.keyframes.is_empty()) {
-                                    self.cinematic_playing = true;
-                                    self.cinematic_time = 0.0;
-                                    self.cinematic_subtitle = None;
-                                }
-                                self.physics.reset(self.world.mode);
-                                if self.world.mode == SceneMode::D3 {
-                                    self.physics.sync_terrain_heightfield(
-                                        self.terrain.grid_size,
-                                        self.terrain.world_size,
-                                        &self.terrain.heights,
-                                    );
-                                }
-                                self.stdlib.reset();
-                                self.scripts.reset_runtime_state();
-                                let mood = if self.world.scene_name.to_lowercase().contains("neon")
-                                    || self.world.scene_name.to_lowercase().contains("arena")
-                                {
-                                    AmbientMusicMood::NeonArena
-                                } else if self.world.mode == SceneMode::D2 {
-                                    AmbientMusicMood::Dungeon
+                                if let Some(ccg_dir) = ccg_project_dir_for_scene(&self.scene_path) {
+                                    self.ccg_play_runtime = None;
+                                    self.pending_ccg_play_dir = Some(PathBuf::from(&ccg_dir));
+                                    self.toast("Modo Juego CCG 3D activo en el Viewport (pulsa Stop para volver a editar)");
                                 } else {
-                                    AmbientMusicMood::Adventure
-                                };
-                                self.audio.start_ambient_music(mood);
-                                self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.35);
-                                if luro_stdlib::is_fixed_camera_2d(&self.world) {
-                                    self.toast("Modo Juego 2D: W/S o ↑/↓ Apuntar Cañón | Espacio/F/Clic Disparar | E Reiniciar");
-                                } else {
-                                    self.toast("Modo Juego: WASD Mover | Shift Correr | Espacio Saltar | F Atacar");
+                                    if luro_stdlib::is_fixed_camera_2d(&self.world) {
+                                        self.fit_fixed_2d_camera();
+                                    }
+                                    if self.world.cinematic_track.as_ref().is_some_and(|c| c.autoplay_on_enter && !c.keyframes.is_empty()) {
+                                        self.cinematic_playing = true;
+                                        self.cinematic_time = 0.0;
+                                        self.cinematic_subtitle = None;
+                                    }
+                                    self.physics.reset(self.world.mode);
+                                    if self.world.mode == SceneMode::D3 {
+                                        self.physics.sync_terrain_heightfield(
+                                            self.terrain.grid_size,
+                                            self.terrain.world_size,
+                                            &self.terrain.heights,
+                                        );
+                                    }
+                                    self.stdlib.reset();
+                                    self.scripts.reset_runtime_state();
+                                    let mood = if self.world.scene_name.to_lowercase().contains("neon")
+                                        || self.world.scene_name.to_lowercase().contains("arena")
+                                    {
+                                        AmbientMusicMood::NeonArena
+                                    } else if self.world.mode == SceneMode::D2 {
+                                        AmbientMusicMood::Dungeon
+                                    } else {
+                                        AmbientMusicMood::Adventure
+                                    };
+                                    self.audio.start_ambient_music(mood);
+                                    self.audio.play_procedural(ProceduralSfxPreset::UiClick, 0.35);
+                                    if luro_stdlib::is_fixed_camera_2d(&self.world) {
+                                        self.toast("Modo Juego 2D: W/S o ↑/↓ Apuntar Cañón | Espacio/F/Clic Disparar | E Reiniciar");
+                                    } else {
+                                        self.toast("Modo Juego: WASD Mover | Shift Correr | Espacio Saltar | F Atacar");
+                                    }
                                 }
                             }
                             EditorPlayState::Playing => self.session.play_state = EditorPlayState::Paused,
@@ -365,6 +387,8 @@ impl LuroEditorApp {
                         .on_hover_text("Detener Play Mode y restaurar escena")
                         .clicked()
                     {
+                        self.ccg_play_runtime = None;
+                        self.pending_ccg_play_dir = None;
                         if let Some(restored) = self.session.stop_play_mode() {
                             self.world = restored;
                             if let Some(cam) = self.pre_play_camera.take() {

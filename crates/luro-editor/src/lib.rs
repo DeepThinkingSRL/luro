@@ -1,6 +1,7 @@
 //! Luro Visual Editor session state, gizmo modes, transactional Undo/Redo stack, and reusable CCG VFX.
 
 pub mod ccg_beast_rigs;
+pub mod ccg_runtime;
 pub mod ccg_ui_assets;
 pub mod ccg_vfx;
 

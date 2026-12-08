@@ -325,6 +325,7 @@ struct LuroEditorApp {
     camera: ViewportCamera,
     renderer: WgpuSceneRenderer,
     viewport_target: Option<ViewportTarget>,
+    camera_preview_target: Option<ViewportTarget>,
     terrain: EditableTerrain,
     terrain_dirty: bool,
     physics: PhysicsWorld,
@@ -432,6 +433,8 @@ struct LuroEditorApp {
     lan_hosts: Vec<LanDiscoveredHost>,
     live_link: live_link::EditorLiveLink,
     rules_studio: rules_studio::RulesStudioState,
+    ccg_play_runtime: Option<luro_editor::ccg_runtime::LuroCcgApp>,
+    pending_ccg_play_dir: Option<PathBuf>,
     show_project_hub: bool,
     recent_projects: Vec<(String, String)>,
     hub_new_project_name: String,
@@ -602,6 +605,7 @@ impl LuroEditorApp {
             camera: active_camera,
             renderer,
             viewport_target: None,
+            camera_preview_target: None,
             terrain,
             terrain_dirty: false,
             physics: PhysicsWorld::new(mode),
@@ -693,7 +697,15 @@ impl LuroEditorApp {
             lan_browser: LanBrowser::new().ok(),
             lan_hosts: Vec::new(),
             live_link: live_link::EditorLiveLink::start(),
-            rules_studio: rules_studio::RulesStudioState::default(),
+            rules_studio: {
+                let mut rs = rules_studio::RulesStudioState::default();
+                if let Some(dir) = ccg_project_dir_for_scene(&scene_path) {
+                    rs.load_catalog_path(&format!("{dir}/rules/catalog.json"));
+                }
+                rs
+            },
+            ccg_play_runtime: None,
+            pending_ccg_play_dir: None,
             show_project_hub: false,
             recent_projects: load_recent_projects(),
             hub_new_project_name: "MyLuroGame".into(),
@@ -801,6 +813,8 @@ impl LuroEditorApp {
 
     fn load_scene_doc(&mut self, doc: SceneDocument, label: &str) {
         let prev_mode = self.world.mode;
+        self.ccg_play_runtime = None;
+        self.pending_ccg_play_dir = None;
         self.session = EditorSession::default();
         self.pre_play_camera = None;
         self.sculpt_mode = false;
@@ -867,6 +881,130 @@ impl LuroEditorApp {
             egui_renderer.register_native_texture(&render_state.device, &view, wgpu::FilterMode::Linear)
         };
         self.viewport_target = Some(ViewportTarget { width: w, height: h, _texture: texture, view, egui_id });
+    }
+
+    fn ensure_camera_preview_target(
+        &mut self,
+        render_state: &eframe::egui_wgpu::RenderState,
+        width: u32,
+        height: u32,
+    ) {
+        let w = width.clamp(128, 1280);
+        let h = height.clamp(72, 720);
+        if self
+            .camera_preview_target
+            .as_ref()
+            .map(|t| t.width == w && t.height == h)
+            .unwrap_or(false)
+        {
+            return;
+        }
+        let texture = render_state.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("luro_editor_camera_preview_tex"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.renderer.format(),
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut egui_renderer = render_state.renderer.write();
+        let egui_id = if let Some(old) = &self.camera_preview_target {
+            egui_renderer.update_egui_texture_from_wgpu_texture(
+                &render_state.device,
+                &view,
+                wgpu::FilterMode::Linear,
+                old.egui_id,
+            );
+            old.egui_id
+        } else {
+            egui_renderer.register_native_texture(
+                &render_state.device,
+                &view,
+                wgpu::FilterMode::Linear,
+            )
+        };
+        self.camera_preview_target = Some(ViewportTarget {
+            width: w,
+            height: h,
+            _texture: texture,
+            view,
+            egui_id,
+        });
+    }
+
+    pub(crate) fn set_active_scene_camera(&mut self, active_uuid: uuid::Uuid) {
+        for (_, (sid, cam)) in self
+            .world
+            .ecs
+            .query_mut::<(&luro_core::StableId, &mut luro_core::CameraComponent)>()
+        {
+            cam.active = sid.0 == active_uuid;
+        }
+    }
+
+    pub(crate) fn spawn_scene_camera(&mut self) {
+        let before = self.world.to_scene_document();
+        let cam_count = self
+            .world
+            .ecs
+            .query::<&luro_core::CameraComponent>()
+            .iter()
+            .count();
+        let name = if cam_count == 0 {
+            "MainCamera".to_string()
+        } else {
+            format!("Camera_{}", cam_count + 1)
+        };
+        let mut bp = EntityBlueprint::new(name.clone());
+        bp.tag = Some(if cam_count == 0 { "MainCamera" } else { "Camera" }.into());
+        let dir = (self.camera.target - self.camera.position).normalize_or_zero();
+        let rot = if self.world.mode == SceneMode::D3 && dir.length_squared() > 0.001 {
+            let yaw = (-dir.x).atan2(-dir.z);
+            let pitch = dir.y.clamp(-0.99, 0.99).asin();
+            Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0)
+        } else {
+            Quat::IDENTITY
+        };
+        bp.transform = Transform3D {
+            position: if self.world.mode == SceneMode::D3 {
+                self.camera.position
+            } else {
+                Vec3::new(self.camera.target.x, self.camera.target.y, 10.0)
+            },
+            rotation: rot,
+            scale: Vec3::ONE,
+        };
+        bp.camera = Some(luro_core::CameraComponent {
+            active: cam_count == 0,
+            projection: match self.world.mode {
+                SceneMode::D3 => luro_core::CameraProjection::Perspective {
+                    fov_degrees: self.camera.fov_degrees.clamp(25.0, 90.0),
+                },
+                SceneMode::D2 => luro_core::CameraProjection::Orthographic {
+                    vertical_size: self.camera.ortho_size.clamp(4.0, 24.0),
+                },
+            },
+            near: 0.1,
+            far: 500.0,
+        });
+        let id = bp.uuid;
+        self.world.spawn_blueprint(&bp);
+        self.world.propagate_transforms();
+        let after = self.world.to_scene_document();
+        self.session.select_single(Some(id));
+        self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+            label: format!("Create {name}"),
+            before,
+            after,
+        });
+        self.toast(format!("Cámara '{name}' creada en la vista actual"));
     }
 
     fn sync_keyboard_input(&mut self, ctx: &egui::Context) {
@@ -961,6 +1099,9 @@ impl LuroEditorApp {
     }
 
     fn step_play_mode(&mut self, dt: f32) {
+        if self.ccg_play_runtime.is_some() || self.pending_ccg_play_dir.is_some() {
+            return;
+        }
         let terrain_ref = &self.terrain;
         self.stdlib.tick_with_physics(
             &mut self.world,

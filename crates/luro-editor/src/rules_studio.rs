@@ -154,6 +154,9 @@ impl RulesStudioState {
                 self.selected_card_id = self.catalog.cards.keys().next().cloned();
                 self.status_msg = "Set demo restaurado.".into();
             }
+            if ui.button("Cargar Eternum (60)").clicked() {
+                self.load_catalog_path(crate::theme::ETERNUM_CATALOG_PATH);
+            }
         });
         ui.add_space(4.0);
 
@@ -722,6 +725,11 @@ impl RulesStudioState {
                     }
                 });
         });
+    }
+
+    pub fn load_catalog_path(&mut self, path: &str) {
+        self.catalog_path = path.to_string();
+        self.load_catalog_from_disk();
     }
 
     fn load_catalog_from_disk(&mut self) {

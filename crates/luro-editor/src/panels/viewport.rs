@@ -6,6 +6,40 @@ impl LuroEditorApp {
     // --- Tab Content Renderers ---
 
     pub(crate) fn ui_viewport(&mut self, ui: &mut egui::Ui, render_state: Option<&eframe::egui_wgpu::RenderState>) {
+        // Play-In-Editor CCG Mode: when a CCG project (with `rules/catalog.json`) is playing,
+        // the Editor Viewport runs the exact same live 3D PBR Card Game runtime as standalone `luro-ccg`!
+        if self.session.play_state != EditorPlayState::Editing {
+            if let Some(ccg_dir) = self.pending_ccg_play_dir.take() {
+                if let Some(rs) = render_state {
+                    let edited_scene = Some(self.world.to_scene_document());
+                    let expected_cat = format!("{}/rules/catalog.json", ccg_dir.to_string_lossy().replace('\\', "/"));
+                    let cat_override = if self.rules_studio.catalog_path.replace('\\', "/") == expected_cat {
+                        Some(self.rules_studio.catalog.clone())
+                    } else {
+                        None
+                    };
+                    self.ccg_play_runtime = Some(
+                        luro_editor::ccg_runtime::LuroCcgApp::new_embedded_in_editor(
+                            rs,
+                            ccg_dir,
+                            edited_scene,
+                            cat_override,
+                        ),
+                    );
+                } else {
+                    self.pending_ccg_play_dir = Some(ccg_dir);
+                }
+            }
+            if let Some(ccg) = &mut self.ccg_play_runtime {
+                ccg.update_in_viewport(
+                    ui,
+                    render_state,
+                    self.session.play_state == EditorPlayState::Paused,
+                );
+                return;
+            }
+        }
+
         let avail = ui.available_size();
         let ppp = ui.ctx().pixels_per_point();
         let px_w = (avail.x * ppp).round().max(64.0) as u32;
@@ -163,6 +197,264 @@ impl LuroEditorApp {
                 egui::Color32::WHITE,
             );
 
+            // Draw Unity-Style 3D Cinema Camera Icon + Near/Far View Frustum Pyramid for every CameraComponent!
+            let mut selected_cam_info: Option<(String, Transform3D, luro_core::CameraComponent)> = None;
+            let mut clicked_cam_uuid: Option<uuid::Uuid> = None;
+            if self.session.play_state == EditorPlayState::Editing && self.world.mode == SceneMode::D3 {
+                let vp_mat = self.camera.view_projection();
+                let proj_pt = |w: Vec3| -> Option<egui::Pos2> {
+                    let clip = vp_mat * glam::Vec4::new(w.x, w.y, w.z, 1.0);
+                    if clip.w <= 0.05 {
+                        return None;
+                    }
+                    let ndc = clip.truncate() / clip.w;
+                    Some(egui::pos2(
+                        rect.min.x + (ndc.x * 0.5 + 0.5) * rect.width(),
+                        rect.min.y + (0.5 - ndc.y * 0.5) * rect.height(),
+                    ))
+                };
+                let cam_painter = ui.painter().with_clip_rect(rect);
+                let click_pos = if response.clicked_by(egui::PointerButton::Primary) {
+                    response.interact_pointer_pos()
+                } else {
+                    None
+                };
+
+                let cam_list: Vec<(uuid::Uuid, String, Transform3D, luro_core::CameraComponent)> = self
+                    .world
+                    .ecs
+                    .query::<(&luro_core::StableId, &Name, &Transform3D, &luro_core::CameraComponent)>()
+                    .iter()
+                    .map(|(_, (sid, name, tr, cam))| (sid.0, name.0.clone(), *tr, cam.clone()))
+                    .collect();
+
+                for (cid, cname, tr, cam) in cam_list {
+                    let is_sel = self.session.is_selected(cid);
+                    if is_sel && selected_cam_info.is_none() {
+                        selected_cam_info = Some((cname.clone(), tr, cam.clone()));
+                    }
+                    let col = if is_sel {
+                        egui::Color32::from_rgb(56, 224, 255)
+                    } else if cam.active {
+                        egui::Color32::from_rgb(245, 206, 98)
+                    } else {
+                        egui::Color32::from_rgb(175, 188, 212)
+                    };
+                    let fwd = (tr.rotation * -Vec3::Z).normalize_or_zero();
+                    let right = (tr.rotation * Vec3::X).normalize_or_zero();
+                    let up = (tr.rotation * Vec3::Y).normalize_or_zero();
+                    let fov_rad = match cam.projection {
+                        luro_core::CameraProjection::Perspective { fov_degrees } => {
+                            fov_degrees.clamp(15.0, 120.0).to_radians()
+                        }
+                        luro_core::CameraProjection::Orthographic { .. } => 45.0_f32.to_radians(),
+                    };
+                    let near_len = 0.65_f32;
+                    let frustum_len = if is_sel { 5.2 } else { 2.8 };
+                    let near_hh = (fov_rad * 0.5).tan() * near_len;
+                    let near_hw = near_hh * 1.777;
+                    let far_hh = (fov_rad * 0.5).tan() * frustum_len;
+                    let far_hw = far_hh * 1.777;
+                    let near_c = tr.position + fwd * near_len;
+                    let far_c = tr.position + fwd * frustum_len;
+                    let near_corners = [
+                        near_c - right * near_hw + up * near_hh,
+                        near_c + right * near_hw + up * near_hh,
+                        near_c + right * near_hw - up * near_hh,
+                        near_c - right * near_hw - up * near_hh,
+                    ];
+                    let far_corners = [
+                        far_c - right * far_hw + up * far_hh,
+                        far_c + right * far_hw + up * far_hh,
+                        far_c + right * far_hw - up * far_hh,
+                        far_c - right * far_hw - up * far_hh,
+                    ];
+                    if let Some(p_orig) = proj_pt(tr.position) {
+                        let p_near: Vec<Option<egui::Pos2>> = near_corners.iter().map(|&c| proj_pt(c)).collect();
+                        let p_far: Vec<Option<egui::Pos2>> = far_corners.iter().map(|&c| proj_pt(c)).collect();
+                        let ray_stroke = egui::Stroke::new(
+                            if is_sel { 1.8_f32 } else { 1.15_f32 },
+                            egui::Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), if is_sel { 225 } else { 145 }),
+                        );
+                        for i in 0..4 {
+                            if let (Some(a), Some(b)) = (p_near[i], p_far[i]) {
+                                cam_painter.line_segment([a, b], ray_stroke);
+                            } else if let Some(b) = p_far[i] {
+                                cam_painter.line_segment([p_orig, b], ray_stroke);
+                            }
+                            if let (Some(a), Some(b)) = (p_near[i], p_near[(i + 1) % 4]) {
+                                cam_painter.line_segment([a, b], ray_stroke);
+                            }
+                            if let (Some(a), Some(b)) = (p_far[i], p_far[(i + 1) % 4]) {
+                                cam_painter.line_segment([a, b], ray_stroke);
+                            }
+                        }
+                        // Up-orientation triangle above the far frustum plane (Unity / Blender style)
+                        if let Some(up_tip) = proj_pt(far_c + up * (far_hh * 1.32)) {
+                            if let (Some(tl), Some(tr_p)) = (p_far[0], p_far[1]) {
+                                cam_painter.line_segment([tl, up_tip], ray_stroke);
+                                cam_painter.line_segment([tr_p, up_tip], ray_stroke);
+                            }
+                        }
+                        // Classic Unity Cinema Camera Icon (body + 2 reels + flared lens!)
+                        let icon_bg = egui::Color32::from_rgba_unmultiplied(18, 22, 34, 232);
+                        let body = egui::Rect::from_center_size(p_orig + egui::vec2(-2.0, 2.0), egui::vec2(20.0, 13.0));
+                        cam_painter.rect_filled(body, 3.0, icon_bg);
+                        cam_painter.rect_stroke(body, 3.0, egui::Stroke::new(1.7_f32, col));
+                        // Two film reels sitting on top of the camera body
+                        let reel_l = egui::pos2(body.min.x + 5.5, body.min.y - 3.8);
+                        let reel_r = egui::pos2(body.max.x - 5.5, body.min.y - 3.8);
+                        cam_painter.circle_filled(reel_l, 4.2, icon_bg);
+                        cam_painter.circle_stroke(reel_l, 4.2, egui::Stroke::new(1.5_f32, col));
+                        cam_painter.circle_filled(reel_r, 4.2, icon_bg);
+                        cam_painter.circle_stroke(reel_r, 4.2, egui::Stroke::new(1.5_f32, col));
+                        // Trapezoidal lens barrel on the right side
+                        let lens = vec![
+                            egui::pos2(body.max.x, body.center().y - 3.0),
+                            egui::pos2(body.max.x + 7.5, body.center().y - 6.0),
+                            egui::pos2(body.max.x + 7.5, body.center().y + 6.0),
+                            egui::pos2(body.max.x, body.center().y + 3.0),
+                        ];
+                        cam_painter.add(egui::Shape::convex_polygon(
+                            lens,
+                            icon_bg,
+                            egui::Stroke::new(1.6_f32, col),
+                        ));
+                        let label = if cam.active {
+                            format!("★ {cname}")
+                        } else {
+                            cname.clone()
+                        };
+                        cam_painter.text(
+                            p_orig + egui::vec2(0.0, -17.0),
+                            egui::Align2::CENTER_CENTER,
+                            label,
+                            egui::FontId::proportional(11.0),
+                            col,
+                        );
+                        let hit_r = egui::Rect::from_center_size(p_orig, egui::vec2(38.0, 30.0));
+                        if click_pos.is_some_and(|cp| hit_r.contains(cp)) {
+                            clicked_cam_uuid = Some(cid);
+                            selected_cam_info = Some((cname, tr, cam));
+                        }
+                    }
+                }
+                if let Some(cid) = clicked_cam_uuid {
+                    self.session.select_single(Some(cid));
+                }
+            }
+
+            // Unity-Style Live GPU "Camera Preview" PiP in the bottom-right corner whenever a Camera is selected!
+            let mut cam_preview_rect: Option<egui::Rect> = None;
+            if let Some((cname, tr, cam)) = selected_cam_info {
+                let preview_w = (rect.width() * 0.28).clamp(220.0, 320.0);
+                let preview_h = (preview_w * 9.0 / 16.0).round();
+                let header_h = 22.0;
+                let pip_total = egui::vec2(preview_w + 6.0, preview_h + header_h + 6.0);
+                let pip_rect = egui::Rect::from_min_size(
+                    egui::pos2(rect.max.x - pip_total.x - 14.0, rect.max.y - pip_total.y - 14.0),
+                    pip_total,
+                );
+                cam_preview_rect = Some(pip_rect);
+
+                let mut prev_cam = ViewportCamera::default();
+                let fwd = (tr.rotation * -Vec3::Z).normalize_or_zero();
+                let up_vec = (tr.rotation * Vec3::Y).normalize_or_zero();
+                let dist = if fwd.y < -0.05 {
+                    ((0.40 - tr.position.y) / fwd.y).clamp(4.0, 28.0)
+                } else {
+                    12.0
+                };
+                prev_cam.position = tr.position;
+                prev_cam.target = tr.position + fwd * dist;
+                prev_cam.up = if up_vec.length_squared() > 0.01 { up_vec } else { Vec3::Y };
+                prev_cam.near = cam.near.clamp(0.01, 50.0);
+                prev_cam.far = cam.far.max(prev_cam.near + 1.0);
+                prev_cam.aspect_ratio = 16.0 / 9.0;
+                let proj_tag = match cam.projection {
+                    luro_core::CameraProjection::Perspective { fov_degrees } => {
+                        prev_cam.fov_degrees = fov_degrees.clamp(15.0, 120.0);
+                        format!("{:.0}°", prev_cam.fov_degrees)
+                    }
+                    luro_core::CameraProjection::Orthographic { vertical_size } => {
+                        prev_cam.ortho_size = vertical_size.clamp(2.0, 40.0);
+                        format!("Orto {:.0}", prev_cam.ortho_size)
+                    }
+                };
+
+                self.ensure_camera_preview_target(rs, 352, 198);
+                if let Some(ptarget) = &self.camera_preview_target {
+                    let _ = self.renderer.render_to_view(
+                        &rs.device,
+                        &rs.queue,
+                        &ptarget.view,
+                        ptarget.width,
+                        ptarget.height,
+                        &self.world,
+                        &prev_cam,
+                        RenderOverlayOptions {
+                            show_grid: false,
+                            show_colliders: false,
+                            enable_shadows: self.enable_shadows,
+                            enable_bloom: self.enable_bloom,
+                            enable_particles: self.enable_particles,
+                            selected_entity: None,
+                            multi_selected: Vec::new(),
+                            msaa_4x: false,
+                            graphics_quality: self.graphics_quality,
+                            post_process: self.post_process,
+                            clear_color: [0.06, 0.08, 0.14, 1.0],
+                            ..RenderOverlayOptions::default()
+                        },
+                    );
+
+                    let pp = ui.painter().with_clip_rect(rect);
+                    pp.rect_filled(
+                        pip_rect.translate(egui::vec2(3.0, 4.0)),
+                        8.0,
+                        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 165),
+                    );
+                    pp.rect_filled(
+                        pip_rect,
+                        8.0,
+                        egui::Color32::from_rgba_unmultiplied(14, 18, 28, 242),
+                    );
+                    let border_col = if cam.active {
+                        egui::Color32::from_rgb(235, 192, 84)
+                    } else {
+                        egui::Color32::from_rgb(56, 189, 248)
+                    };
+                    pp.rect_stroke(pip_rect, 8.0, egui::Stroke::new(1.8_f32, border_col));
+                    let title = if cam.active {
+                        format!("Camera Preview · {cname} ({proj_tag})  ★")
+                    } else {
+                        format!("Camera Preview · {cname} ({proj_tag})")
+                    };
+                    pp.text(
+                        egui::pos2(pip_rect.min.x + 10.0, pip_rect.min.y + header_h * 0.5 + 1.0),
+                        egui::Align2::LEFT_CENTER,
+                        title,
+                        egui::FontId::proportional(11.0),
+                        border_col,
+                    );
+                    let img_r = egui::Rect::from_min_size(
+                        egui::pos2(pip_rect.min.x + 3.0, pip_rect.min.y + header_h + 3.0),
+                        egui::vec2(preview_w, preview_h),
+                    );
+                    pp.image(
+                        ptarget.egui_id,
+                        img_r,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                    pp.rect_stroke(
+                        img_r,
+                        4.0,
+                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 35)),
+                    );
+                }
+            }
+
             // Unreal-5-Style Floating Viewport Overlay Regions (guarded against accidental 3D picking)
             let tl_w = (rect.width() * 0.58).clamp(260.0, 515.0);
             let tl_hud_rect = egui::Rect::from_min_size(rect.min + egui::vec2(10.0, 10.0), egui::vec2(tl_w, 30.0));
@@ -183,6 +475,7 @@ impl LuroEditorApp {
                     self.session.play_state == EditorPlayState::Editing
                         && (tl_hud_rect.contains(p)
                             || tr_hud_rect.contains(p)
+                            || cam_preview_rect.is_some_and(|cr| cr.contains(p))
                             || (self.world.mode == SceneMode::D3 && compass_rect.contains(p)))
                 })
                 .unwrap_or(false);
@@ -610,7 +903,7 @@ impl LuroEditorApp {
                         self.active_gizmo_axis = GizmoAxis::None;
                     }
 
-                    if !pointer_in_hud && response.clicked_by(egui::PointerButton::Primary) {
+                    if !pointer_in_hud && clicked_cam_uuid.is_none() && response.clicked_by(egui::PointerButton::Primary) {
                         if let Some(pos) = response.interact_pointer_pos() {
                             let nx = (pos.x - rect.min.x) / rect.width().max(1.0);
                             let ny = (pos.y - rect.min.y) / rect.height().max(1.0);

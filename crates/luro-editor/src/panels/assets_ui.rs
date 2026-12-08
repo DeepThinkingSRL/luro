@@ -782,6 +782,9 @@ impl LuroEditorApp {
                             Ok(doc) => {
                                 self.scene_path = path.clone();
                                 self.load_scene_doc(doc, &name);
+                                if let Some(dir) = ccg_project_dir_for_scene(&path) {
+                                    self.rules_studio.load_catalog_path(&format!("{dir}/rules/catalog.json"));
+                                }
                                 record_recent_project(&mut self.recent_projects, &name, &path);
                                 self.show_project_hub = false;
                                 self.toast(format!("Proyecto abierto: {name}"));
