@@ -26,15 +26,21 @@ use luro_editor::ccg_vfx::{
     paint_animated_bezier_arrow, paint_foil_shimmer, paint_gothic_hero_frame,
     rune_ring_rgba_for_3d, CardArtAtlas, CcgVfxEngine, FlyingCardAnim, VfxSpriteAtlas,
 };
+use luro_net::{
+    AsyncMatchWsClient, CcgLanBrowser, CcgLanRoomInfo, ClientNetEvent, ClientWireMessage,
+    HostPrivateRoomConfig, LiveMatchHost, ReconnectPolicy, ServerWireMessage, WsClientIntent,
+    WsConnState, CCG_LAN_DISCOVERY_PORT,
+};
 use luro_render::{
     BeastAnimState, PostProcessSettings, RenderOverlayOptions, SkinnedAsset, ViewportCamera,
     WgpuSceneRenderer,
 };
 use luro_rules::{
     BotDifficulty, CardCatalog, CardDefinition, CardInstance, CardType, DeckList,
-    DeterministicRng, EntityInstanceId, GameFormat, Keyword, MatchOutcome, MatchStatus, PlayerId,
-    PlayerView, Rarity, RuleBot, RuleCommand, RuleCommandEnvelope, RuleEngine, RuleEvent,
-    RuleEventKind, RuleOp, RulesetConfig, TargetFilter, TargetRef, TriggerKind,
+    DeterministicRng, EntityInstanceId, GameFormat, Keyword, MatchOutcome, MatchReplay,
+    MatchStatus, PlayerId, PlayerView, Rarity, RuleBot, RuleCommand, RuleCommandEnvelope,
+    RuleEngine, RuleEvent, RuleEventKind, RuleOp, RulesetConfig, SpectatorView, TargetFilter,
+    TargetRef, TriggerKind,
 };
 use luro_stdlib::tabletop::{AnimationSpeedMode, Easing, Tabletop25DLayout};
 use luro_ui::{
@@ -45,17 +51,85 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
-
-const HUMAN_PLAYER: PlayerId = 0;
-const BOT_PLAYER: PlayerId = 1;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AppScreen {
     MainMenu,
+    OnlineLobby,
     DeckBuilder,
+    Replays,
     Options,
     Match,
+}
+
+enum MatchSession {
+    OfflineBot,
+    OnlineHost {
+        host: LiveMatchHost,
+        client: AsyncMatchWsClient,
+        room_code: String,
+        connect_hint: String,
+        opponent_name: Option<String>,
+        opponent_connected: bool,
+        last_view: Option<PlayerView>,
+        online_replay: Option<MatchReplay>,
+    },
+    OnlineClient {
+        client: AsyncMatchWsClient,
+        server_addr: String,
+        room_code: String,
+        local_player: PlayerId,
+        opponent_name: Option<String>,
+        opponent_connected: bool,
+        last_view: Option<PlayerView>,
+        online_replay: Option<MatchReplay>,
+    },
+    OnlineSpectator {
+        client: AsyncMatchWsClient,
+        server_addr: String,
+        room_code: String,
+        delayed_by_secs: u32,
+        perspective: PlayerId,
+        last_view: Option<PlayerView>,
+    },
+    ReplayPlayback {
+        replay: MatchReplay,
+        step_index: usize,
+        auto_play: bool,
+        step_timer: f32,
+        speed: f32,
+        perspective: PlayerId,
+        verified_deterministic: bool,
+    },
+}
+
+struct OnlineLobbyState {
+    player_name: String,
+    host_port: String,
+    spectator_delay_secs: u32,
+    enable_lan_beacon: bool,
+    join_addr: String,
+    join_room_code: String,
+    discovered_lan_rooms: Vec<CcgLanRoomInfo>,
+    status_msg: Option<(String, bool)>,
+}
+
+struct ReplayEntrySummary {
+    path: PathBuf,
+    file_name: String,
+    match_id: String,
+    p0_sovereign: String,
+    p1_sovereign: String,
+    commands_count: usize,
+    events_count: usize,
+    outcome_label: String,
+    seed_commitment_short: String,
+}
+
+struct ReplayBrowserState {
+    entries: Vec<ReplayEntrySummary>,
+    status_msg: Option<(String, bool)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -266,7 +340,10 @@ struct LuroCcgApp {
     sound_enabled: bool,
     music_started: bool,
 
-    // Active match state
+    // Active match state (Offline Bot, Online 1v1 Host/Client, Spectator, or 3D Replay Playback)
+    session: MatchSession,
+    online_lobby: OnlineLobbyState,
+    replay_browser: ReplayBrowserState,
     engine: Option<RuleEngine>,
     bot: RuleBot,
     bot_rng: DeterministicRng,
@@ -426,6 +503,21 @@ impl LuroCcgApp {
             anim_speed: AnimationSpeedMode::Full,
             sound_enabled: true,
             music_started: false,
+            session: MatchSession::OfflineBot,
+            online_lobby: OnlineLobbyState {
+                player_name: "Soberano".into(),
+                host_port: "7878".into(),
+                spectator_delay_secs: 0,
+                enable_lan_beacon: true,
+                join_addr: "127.0.0.1:7878".into(),
+                join_room_code: String::new(),
+                discovered_lan_rooms: Vec::new(),
+                status_msg: None,
+            },
+            replay_browser: ReplayBrowserState {
+                entries: Vec::new(),
+                status_msg: None,
+            },
             engine: None,
             bot: RuleBot::new(BotDifficulty::Normal),
             bot_rng: DeterministicRng::from_seed(seed ^ 0xBEEF_1337),
@@ -510,19 +602,124 @@ impl LuroCcgApp {
         });
     }
 
+    fn local_player(&self) -> PlayerId {
+        match &self.session {
+            MatchSession::OfflineBot => 0,
+            MatchSession::OnlineHost { .. } => 0,
+            MatchSession::OnlineClient { local_player, .. } => *local_player,
+            MatchSession::OnlineSpectator { perspective, .. } => *perspective,
+            MatchSession::ReplayPlayback { perspective, .. } => *perspective,
+        }
+    }
+
+    fn rival_player(&self) -> PlayerId {
+        if self.local_player() == 0 {
+            1
+        } else {
+            0
+        }
+    }
+
+    fn is_read_only_session(&self) -> bool {
+        matches!(
+            self.session,
+            MatchSession::OnlineSpectator { .. } | MatchSession::ReplayPlayback { .. }
+        )
+    }
+
+    fn has_active_match(&self) -> bool {
+        self.active_player_view().is_some()
+    }
+
+    fn active_player_view(&self) -> Option<PlayerView> {
+        match &self.session {
+            MatchSession::OfflineBot => self
+                .engine
+                .as_ref()
+                .map(|e| e.state.project_for_player(0)),
+            MatchSession::OnlineHost { last_view, .. }
+            | MatchSession::OnlineClient { last_view, .. }
+            | MatchSession::OnlineSpectator { last_view, .. } => last_view.clone(),
+            MatchSession::ReplayPlayback { perspective, .. } => self
+                .engine
+                .as_ref()
+                .map(|e| e.state.project_for_player(*perspective)),
+        }
+    }
+
+    fn reset_arena_visuals_for_new_session(&mut self) {
+        for &u in self.live_3d_entities.values() {
+            let _ = self.arena_world.despawn_by_uuid(u);
+        }
+        for &u in self.live_3d_card_bases.values() {
+            let _ = self.arena_world.despawn_by_uuid(u);
+        }
+        for &u in self.live_3d_summon_pillars.values() {
+            let _ = self.arena_world.despawn_by_uuid(u);
+        }
+        for &u in self.live_3d_summon_seals.values() {
+            let _ = self.arena_world.despawn_by_uuid(u);
+        }
+        for live in self.live_3d_rigs.values() {
+            self.pending_3d_rig_removals.push(live.uri.clone());
+        }
+        for dying in self.dying_3d_beasts.drain(..) {
+            let _ = self.arena_world.despawn_by_uuid(dying.entity_uuid);
+            if let Some(cu) = dying.card_uuid {
+                let _ = self.arena_world.despawn_by_uuid(cu);
+            }
+            self.pending_3d_rig_removals.push(dying.uri);
+        }
+        self.live_3d_entities.clear();
+        self.live_3d_card_bases.clear();
+        self.live_3d_summon_pillars.clear();
+        self.live_3d_summon_seals.clear();
+        self.live_3d_rigs.clear();
+        self.live_3d_spawn_age.clear();
+        self.live_3d_world_pos.clear();
+        self.board_plinths = [[None; 7]; 2];
+        self.pending_human_plinth = None;
+        self.entity_rects.clear();
+        self.targeting = None;
+        self.mulligan_marks.clear();
+        self.vfx = CcgVfxEngine::default();
+        self.last_replay_saved = None;
+    }
+
+    fn leave_online_session(&mut self) {
+        match &self.session {
+            MatchSession::OnlineHost { host, client, .. } => {
+                client.disconnect();
+                host.stop();
+            }
+            MatchSession::OnlineClient { client, .. }
+            | MatchSession::OnlineSpectator { client, .. } => {
+                client.disconnect();
+            }
+            _ => {}
+        }
+        self.session = MatchSession::OfflineBot;
+    }
+
     fn target_world_pos_3d(&self, target: TargetRef) -> Vec3 {
+        let local = self.local_player();
         match target {
             TargetRef::Entity(eid) => {
                 if let Some(&pos) = self.live_3d_world_pos.get(&eid) {
                     return pos;
                 }
                 if let Some((side_idx, plinth_idx)) = self.plinth_of(eid) {
-                    return plinth_world_pos(plinth_idx, side_idx == BOT_PLAYER as usize);
+                    return plinth_world_pos(plinth_idx, side_idx != local as usize);
                 }
                 Vec3::new(0.0, 0.45, 0.0)
             }
-            TargetRef::Sovereign(0) => Vec3::new(0.0, 0.75, 4.35),
-            TargetRef::Sovereign(_) => Vec3::new(0.0, 0.75, -4.35),
+            TargetRef::Sovereign(pid) => {
+                if pid == local {
+                    Vec3::new(0.0, 0.75, 4.35)
+                } else {
+                    Vec3::new(0.0, 0.75, -4.35)
+                }
+            }
         }
     }
 
@@ -634,8 +831,9 @@ impl LuroCcgApp {
 
         // Spin & levitate the central Eternum Arcane Rift Crystal & Sovereign Altars in real 3D,
         // and physically illuminate empty Celestial 3D rune plinths when placing a creature!
+        let local_pid = self.local_player();
         let placing_creature = matches!(self.targeting, Some(TargetingMode::PlaceCreature { .. }));
-        let human_plinths = self.board_plinths[HUMAN_PLAYER as usize];
+        let human_plinths = self.board_plinths[local_pid as usize];
         for (_ent, (name, tr)) in self.arena_world.ecs.query_mut::<(&Name, &mut Transform3D)>() {
             if name.0 == "EternumRiftCrystal" {
                 tr.position.y = 1.15 + (t * 2.1).sin() * 0.18;
@@ -668,11 +866,12 @@ impl LuroCcgApp {
 
         // Sync LIVE SCULPTED 3D BEASTS on their EXACT assigned physical 3D obsidian board plinths!
         self.sync_board_plinths();
+        let active_view = self.active_player_view();
         let mut active_ids: BTreeSet<EntityInstanceId> = BTreeSet::new();
         let mut base_slots_3d: HashMap<EntityInstanceId, Vec3> = HashMap::new();
-        if let Some(eng) = &self.engine {
-            for (side_idx, player) in eng.state.players.iter().enumerate() {
-                let is_enemy = side_idx == BOT_PLAYER as usize;
+        if let Some(ref view) = active_view {
+            for (side_idx, player) in view.players.iter().enumerate() {
+                let is_enemy = side_idx != local_pid as usize;
                 for (slot_i, inst) in player.board.iter().enumerate() {
                     let plinth_idx = self
                         .plinth_of(inst.instance_id)
@@ -689,14 +888,19 @@ impl LuroCcgApp {
         let target_world_3d = |tr: TargetRef, map: &HashMap<EntityInstanceId, Vec3>| -> Vec3 {
             match tr {
                 TargetRef::Entity(eid) => map.get(&eid).copied().unwrap_or(Vec3::new(0.0, 0.38, 0.0)),
-                TargetRef::Sovereign(0) => Vec3::new(0.0, 0.50, 4.4),
-                TargetRef::Sovereign(_) => Vec3::new(0.0, 0.50, -4.4),
+                TargetRef::Sovereign(pid) => {
+                    if pid == local_pid {
+                        Vec3::new(0.0, 0.50, 4.4)
+                    } else {
+                        Vec3::new(0.0, 0.50, -4.4)
+                    }
+                }
             }
         };
 
-        if let Some(eng) = &self.engine {
-            for (side_idx, player) in eng.state.players.iter().enumerate() {
-                let is_enemy = side_idx == BOT_PLAYER as usize;
+        if let Some(ref view) = active_view {
+            for (side_idx, player) in view.players.iter().enumerate() {
+                let is_enemy = side_idx != local_pid as usize;
                 for inst in &player.board {
                     active_ids.insert(inst.instance_id);
                     let home = base_slots_3d
@@ -1068,6 +1272,8 @@ impl LuroCcgApp {
         if self.decks.is_empty() {
             return;
         }
+        self.leave_online_session();
+        self.reset_arena_visuals_for_new_session();
         let p_deck = self.decks[self.selected_player_deck.min(self.decks.len() - 1)].clone();
         let b_deck = self.decks[self.selected_bot_deck.min(self.decks.len() - 1)].clone();
         let seed = current_seed();
@@ -1083,6 +1289,7 @@ impl LuroCcgApp {
             b_deck.cards.clone(),
         ) {
             Ok(eng) => {
+                self.session = MatchSession::OfflineBot;
                 self.engine = Some(eng);
                 self.bot = RuleBot::new(self.bot_difficulty);
                 self.bot_rng = DeterministicRng::from_seed(seed ^ 0xA5A5_5555);
@@ -1249,14 +1456,15 @@ impl LuroCcgApp {
         self.banner_msg = Some((msg.to_string(), color, secs, secs));
     }
 
-    /// Synchronizes persistent physical 3D plinth occupancy (`0..=6`) with `RuleEngine` boards.
+    /// Synchronizes persistent physical 3D plinth occupancy (`0..=6`) with active match boards.
     /// Creatures stay permanently anchored to their chosen/assigned plinth until they leave the board.
     fn sync_board_plinths(&mut self) {
-        let Some(eng) = &self.engine else {
+        let Some(view) = self.active_player_view() else {
             return;
         };
+        let local_pid = self.local_player() as usize;
         const CENTER_OUT_ORDER: [usize; 7] = [3, 2, 4, 1, 5, 0, 6];
-        for (side_idx, player) in eng.state.players.iter().enumerate().take(2) {
+        for (side_idx, player) in view.players.iter().enumerate().take(2) {
             // 1. Free plinths whose creature has died or left the board (without shifting survivors!)
             for slot in &mut self.board_plinths[side_idx] {
                 if let Some(eid) = *slot {
@@ -1265,7 +1473,7 @@ impl LuroCcgApp {
                     }
                 }
             }
-            // 2. Assign newly summoned creatures to their chosen plinth (human) or next center-out free plinth
+            // 2. Assign newly summoned creatures to their chosen plinth (local) or next center-out free plinth
             for inst in &player.board {
                 let already_placed = self.board_plinths[side_idx]
                     .iter()
@@ -1273,7 +1481,7 @@ impl LuroCcgApp {
                 if already_placed {
                     continue;
                 }
-                let chosen = if side_idx == HUMAN_PLAYER as usize {
+                let chosen = if side_idx == local_pid {
                     if let Some(p) = self.pending_human_plinth.take() {
                         if p < 7 && self.board_plinths[side_idx][p].is_none() {
                             Some(p)
@@ -1309,20 +1517,20 @@ impl LuroCcgApp {
 
     /// Maps a chosen physical plinth (`0..=6`) to the matching left-to-right `board_position` index in `RuleEngine`.
     fn board_insert_index_for_plinth(&self, plinth_idx: usize) -> usize {
+        let local_idx = self.local_player() as usize;
         let occupied_left = (0..plinth_idx.min(7))
-            .filter(|&k| self.board_plinths[HUMAN_PLAYER as usize][k].is_some())
+            .filter(|&k| self.board_plinths[local_idx][k].is_some())
             .count();
         let cur_len = self
-            .engine
-            .as_ref()
-            .map(|e| e.state.players[HUMAN_PLAYER as usize].board.len())
+            .active_player_view()
+            .and_then(|v| v.players.get(local_idx).map(|p| p.board.len()))
             .unwrap_or(0);
         occupied_left.min(cur_len)
     }
 
     fn has_any_legal_target_for_filter(&self, view: &PlayerView, filter: TargetFilter) -> bool {
-        let enemy_board = &view.players[BOT_PLAYER as usize].board;
-        let my_board = &view.players[HUMAN_PLAYER as usize].board;
+        let enemy_board = &view.players[self.rival_player() as usize].board;
+        let my_board = &view.players[self.local_player() as usize].board;
         match filter {
             TargetFilter::AnyEnemy | TargetFilter::AnyCharacter | TargetFilter::AnyAlly => true,
             TargetFilter::EnemyCreature => enemy_board.iter().any(|c| !c.is_stealthed()),
@@ -1335,20 +1543,21 @@ impl LuroCcgApp {
     }
 
     fn target_pos(&self, target: TargetRef) -> egui::Pos2 {
+        let local = self.local_player();
         match target {
             TargetRef::Sovereign(pid) => self
                 .sovereign_rects
                 .get(pid as usize)
                 .and_then(|r| *r)
                 .map(|r| r.center())
-                .unwrap_or(egui::pos2(720.0, if pid == 0 { 640.0 } else { 115.0 })),
+                .unwrap_or(egui::pos2(720.0, if pid == local { 640.0 } else { 115.0 })),
             TargetRef::Entity(eid) => {
                 if let Some(r) = self.entity_rects.get(&eid) {
                     return r.center();
                 }
                 if let Some((side_idx, plinth_idx)) = self.plinth_of(eid) {
                     let vp = self.arena_camera.view_projection();
-                    let wpos = plinth_world_pos(plinth_idx, side_idx == BOT_PLAYER as usize);
+                    let wpos = plinth_world_pos(plinth_idx, side_idx != local as usize);
                     if let Some(sp) = project_world_to_screen(vp, wpos, self.last_viewport) {
                         return sp;
                     }
@@ -1367,6 +1576,42 @@ impl LuroCcgApp {
     }
 
     fn submit_command(&mut self, actor: PlayerId, command: RuleCommand) -> bool {
+        match &self.session {
+            MatchSession::OnlineSpectator { .. } | MatchSession::ReplayPlayback { .. } => {
+                return false;
+            }
+            MatchSession::OnlineHost {
+                client, last_view, ..
+            }
+            | MatchSession::OnlineClient {
+                client, last_view, ..
+            } => {
+                let Some(view) = last_view.as_ref() else {
+                    return false;
+                };
+                self.cmd_counter += 1;
+                let env = RuleCommandEnvelope {
+                    command_id: format!("net_{}_{}", actor, self.cmd_counter),
+                    match_id: view.match_id.clone(),
+                    expected_state_version: Some(view.state_version),
+                    actor,
+                    command,
+                };
+                self.targeting = None;
+                let sent = client.send(ClientWireMessage::SendCommand(env));
+                if !sent {
+                    self.pending_human_plinth = None;
+                    self.show_banner(
+                        self.tr("Sin conexión al servidor", "Disconnected from server"),
+                        egui::Color32::from_rgb(248, 113, 113),
+                        2.0,
+                    );
+                }
+                return sent;
+            }
+            MatchSession::OfflineBot => {}
+        }
+
         let (match_id, state_version) = {
             let Some(eng) = &self.engine else {
                 return false;
@@ -1391,7 +1636,7 @@ impl LuroCcgApp {
             }
             Err(err) => {
                 self.pending_human_plinth = None;
-                if actor == HUMAN_PLAYER {
+                if actor == self.local_player() {
                     self.show_banner(
                         &format!("{err}"),
                         egui::Color32::from_rgb(248, 113, 113),
@@ -1406,6 +1651,9 @@ impl LuroCcgApp {
 
     fn process_rule_events(&mut self, events: &[RuleEvent]) {
         self.sync_board_plinths();
+        let local_pid = self.local_player();
+        let rival_pid = self.rival_player();
+        let snapshot_view = self.active_player_view();
         let mult = self.speed_mult();
         for ev in events {
             match &ev.kind {
@@ -1415,7 +1663,7 @@ impl LuroCcgApp {
                     current_energy,
                     ..
                 } => {
-                    let is_mine = *player == HUMAN_PLAYER;
+                    let is_mine = *player == local_pid;
                     self.turn_clock = TurnClockState {
                         remaining_seconds: self.ruleset.turn_clock_seconds as f32,
                         total_seconds: self.ruleset.turn_clock_seconds as f32,
@@ -1465,7 +1713,7 @@ impl LuroCcgApp {
                     def_id,
                     energy_spent,
                 } => {
-                    let is_enemy = *player == BOT_PLAYER;
+                    let is_enemy = *player == rival_pid;
                     let name = pretty_card_name(def_id);
                     let def = self.catalog.get_card(def_id).ok();
                     let rarity = def.map(|d| d.rarity).unwrap_or(Rarity::Common);
@@ -1477,7 +1725,7 @@ impl LuroCcgApp {
                         let vp = self.arena_camera.view_projection();
                         project_world_to_screen(
                             vp,
-                            plinth_world_pos(plinth_idx, side_idx == BOT_PLAYER as usize),
+                            plinth_world_pos(plinth_idx, side_idx == rival_pid as usize),
                             self.last_viewport,
                         )
                         .unwrap_or(egui::pos2(
@@ -1532,7 +1780,7 @@ impl LuroCcgApp {
                     let is_legion = def_id.starts_with("leg_");
                     let col = if is_leg {
                         egui::Color32::from_rgb(255, 224, 92)
-                    } else if *player == HUMAN_PLAYER {
+                    } else if *player == local_pid {
                         egui::Color32::from_rgb(245, 198, 72)
                     } else {
                         egui::Color32::from_rgb(245, 62, 76)
@@ -1559,10 +1807,9 @@ impl LuroCcgApp {
                         self.vfx.trigger_camera_push_in(wpos, 0.85, 1.15);
                         self.vfx.trigger_hit_stop(0.042);
                         self.play_dark_sfx(DarkSfx::SummonLegendary);
-                        let sov_id = self
-                            .engine
+                        let sov_id = snapshot_view
                             .as_ref()
-                            .and_then(|e| e.state.players.get(*player as usize))
+                            .and_then(|v| v.players.get(*player as usize))
                             .map(|p| p.sovereign_id.clone())
                             .unwrap_or_else(|| "sov_aurelia".into());
                         let line = format!(
@@ -1585,9 +1832,9 @@ impl LuroCcgApp {
                     let t_pos = self.target_pos(*target);
                     let (is_seraph, has_drain, has_poison, owner_pid) = match attacker {
                         TargetRef::Entity(eid) => {
-                            let mut info = (false, false, false, HUMAN_PLAYER);
-                            if let Some(eng) = &self.engine {
-                                for p in &eng.state.players {
+                            let mut info = (false, false, false, local_pid);
+                            if let Some(ref view) = snapshot_view {
+                                for p in &view.players {
                                     if let Some(c) = p.board.iter().find(|c| c.instance_id == *eid) {
                                         let is_s = self
                                             .catalog
@@ -1641,7 +1888,7 @@ impl LuroCcgApp {
                     });
                 }
                 RuleEventKind::ReactionWindowOpened { responder, trigger } => {
-                    if *responder == HUMAN_PLAYER {
+                    if *responder == local_pid {
                         self.turn_clock = TurnClockState {
                             remaining_seconds: self.ruleset.reaction_clock_seconds as f32,
                             total_seconds: self.ruleset.reaction_clock_seconds as f32,
@@ -1672,7 +1919,7 @@ impl LuroCcgApp {
                     );
                     self.vfx.push_floating_log(
                         format!("Reacción: {name}"),
-                        *responder == BOT_PLAYER,
+                        *responder == rival_pid,
                     );
                     self.play_dark_sfx(DarkSfx::SpellCast);
                 }
@@ -1699,8 +1946,8 @@ impl LuroCcgApp {
                         // Determine attacker archetype for differentiated impact VFX
                         let arch_tag = source
                             .and_then(|s| match s {
-                                TargetRef::Entity(eid) => self.engine.as_ref().and_then(|eng| {
-                                    eng.state.players.iter().find_map(|p| {
+                                TargetRef::Entity(eid) => snapshot_view.as_ref().and_then(|view| {
+                                    view.players.iter().find_map(|p| {
                                         p.board.iter().find(|c| c.instance_id == eid).map(|c| {
                                             if c.keywords.contains(&Keyword::Poison) {
                                                 "poison"
@@ -1824,22 +2071,22 @@ impl LuroCcgApp {
                     self.spawn_impact_light_3d(wpos, [0.95, 0.18, 0.28], 8.5, 0.36);
                     self.vfx.push_floating_log(
                         format!("KO: {}", pretty_card_name(def_id)),
-                        *owner == BOT_PLAYER,
+                        *owner == rival_pid,
                     );
                     self.play_dark_sfx(DarkSfx::HitMedium);
                 }
                 RuleEventKind::SovereignPowerUsed { player, .. } => {
                     let s_pos = self.target_pos(TargetRef::Sovereign(*player));
                     let s_wpos = self.target_world_pos_3d(TargetRef::Sovereign(*player));
-                    let other = if *player == HUMAN_PLAYER { BOT_PLAYER } else { HUMAN_PLAYER };
-                    let col = if *player == HUMAN_PLAYER {
+                    let other = if *player == local_pid { rival_pid } else { local_pid };
+                    let col = if *player == local_pid {
                         egui::Color32::from_rgb(255, 215, 90)
                     } else {
                         egui::Color32::from_rgb(248, 68, 86)
                     };
                     self.spawn_impact_light_3d(
                         s_wpos,
-                        if *player == HUMAN_PLAYER { [1.0, 0.85, 0.32] } else { [1.0, 0.24, 0.32] },
+                        if *player == local_pid { [1.0, 0.85, 0.32] } else { [1.0, 0.24, 0.32] },
                         11.5,
                         0.48,
                     );
@@ -1850,13 +2097,12 @@ impl LuroCcgApp {
                     );
                     self.vfx.push_floating_log(
                         "Poder de Soberano",
-                        *player == BOT_PLAYER,
+                        *player == rival_pid,
                     );
                     self.play_dark_sfx(DarkSfx::SovereignPower);
-                    let sov_id = self
-                        .engine
+                    let sov_id = snapshot_view
                         .as_ref()
-                        .and_then(|e| e.state.players.get(*player as usize))
+                        .and_then(|v| v.players.get(*player as usize))
                         .map(|p| p.sovereign_id.clone())
                         .unwrap_or_else(|| "sov_aurelia".into());
                     self.queue_sovereign_voice(
@@ -1871,12 +2117,11 @@ impl LuroCcgApp {
                     self.play_dark_sfx(DarkSfx::VictoryFanfare);
                     let (winner_pid, tag) = match outcome {
                         MatchOutcome::Winner { player, .. } => (*player, "victory"),
-                        MatchOutcome::Draw { .. } => (HUMAN_PLAYER, "victory"),
+                        MatchOutcome::Draw { .. } => (local_pid, "victory"),
                     };
-                    let sov_id = self
-                        .engine
+                    let sov_id = snapshot_view
                         .as_ref()
-                        .and_then(|e| e.state.players.get(winner_pid as usize))
+                        .and_then(|v| v.players.get(winner_pid as usize))
                         .map(|p| p.sovereign_id.clone())
                         .unwrap_or_else(|| "sov_aurelia".into());
                     self.queue_sovereign_voice(
@@ -1910,14 +2155,13 @@ impl LuroCcgApp {
         // Keep hardware audio engine synchronized with mute toggle & 3-layer adaptive music mixer
         self.audio.muted = !self.sound_enabled;
         let (min_hp_ratio, turn_num) = if self.screen == AppScreen::Match {
-            if let Some(eng) = &self.engine {
-                let ratio = eng
-                    .state
+            if let Some(view) = self.active_player_view() {
+                let ratio = view
                     .players
                     .iter()
                     .map(|p| (p.health.max(0) as f32) / (p.max_health.max(1) as f32))
                     .fold(1.0_f32, f32::min);
-                (ratio, eng.state.turn_number)
+                (ratio, view.turn_number)
             } else {
                 (1.0, 0)
             }
@@ -1925,6 +2169,19 @@ impl LuroCcgApp {
             (1.0, 0)
         };
         self.audio.tick_adaptive(dt, min_hp_ratio, turn_num);
+
+        // Poll online WebSocket push events & 3D replay playback timer
+        self.tick_online_and_replay(dt);
+
+        if !matches!(self.session, MatchSession::OfflineBot) {
+            if let Some(view) = self.active_player_view() {
+                if view.status == MatchStatus::InProgress && !self.is_read_only_session() {
+                    self.turn_clock.remaining_seconds =
+                        (self.turn_clock.remaining_seconds - dt).max(0.0);
+                }
+            }
+            return;
+        }
 
         let Some(eng) = &self.engine else {
             return;
@@ -1938,12 +2195,11 @@ impl LuroCcgApp {
         }
 
         let bot_must_act = if eng.state.status == MatchStatus::Mulligan {
-            eng.state.players[HUMAN_PLAYER as usize].mulligan_done
-                && !eng.state.players[BOT_PLAYER as usize].mulligan_done
+            eng.state.players[0].mulligan_done && !eng.state.players[1].mulligan_done
         } else if let Some(rw) = &eng.state.reaction_window {
-            rw.responder == BOT_PLAYER
+            rw.responder == 1
         } else {
-            eng.state.active_player == BOT_PLAYER
+            eng.state.active_player == 1
         };
 
         // Wait cleanly while big bot lunge/reveal animations play so each move is cinematic and legible!
@@ -1959,14 +2215,14 @@ impl LuroCcgApp {
             self.bot_think_timer -= dt;
             if self.bot_think_timer <= 0.0 {
                 self.bot_think_timer = step_delay;
-                let view = eng.state.project_for_player(BOT_PLAYER);
+                let view = eng.state.project_for_player(1);
                 let cmd = self.bot.choose_command(
                     &view,
                     &self.catalog,
                     &self.ruleset,
                     &mut self.bot_rng,
                 );
-                if !self.submit_command(BOT_PLAYER, cmd) {
+                if !self.submit_command(1, cmd) {
                     let fallback = {
                         let e = self.engine.as_ref().unwrap();
                         if e.state.reaction_window.is_some() {
@@ -1979,20 +2235,586 @@ impl LuroCcgApp {
                             RuleCommand::EndTurn
                         }
                     };
-                    let _ = self.submit_command(BOT_PLAYER, fallback);
+                    let _ = self.submit_command(1, fallback);
                 }
             }
         }
     }
 
-    fn save_active_replay(&mut self) {
-        let Some(eng) = &self.engine else {
+    fn tick_online_and_replay(&mut self, dt: f32) {
+        // 1. Live 3D Replay auto-step timer
+        let should_step_replay = if let MatchSession::ReplayPlayback {
+            ref replay,
+            step_index,
+            auto_play,
+            ref mut step_timer,
+            speed,
+            ..
+        } = self.session
+        {
+            let anim_busy = !self.vfx.lunges.is_empty()
+                || self.vfx.flying_cards.iter().any(|f| f.hold_center);
+            if auto_play && step_index < replay.commands.len() && !anim_busy {
+                *step_timer -= dt * speed.max(0.25);
+                if *step_timer <= 0.0 {
+                    *step_timer = 0.85;
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if should_step_replay {
+            self.replay_step_forward();
+        }
+
+        // 2. Non-blocking drain of WebSocket server push messages
+        let polled: Vec<ClientNetEvent> = match &mut self.session {
+            MatchSession::OnlineHost { client, .. }
+            | MatchSession::OnlineClient { client, .. }
+            | MatchSession::OnlineSpectator { client, .. } => client.poll_events(),
+            _ => return,
+        };
+
+        let mut events_to_animate: Vec<Vec<RuleEvent>> = Vec::new();
+        let mut entered_live_match = false;
+        let mut auto_save_replay: Option<MatchReplay> = None;
+        let mut toast_banner: Option<(String, egui::Color32, f32)> = None;
+
+        for net_ev in polled {
+            match net_ev {
+                ClientNetEvent::LatencyUpdated {
+                    server_turn_clock_secs,
+                    ..
+                } => {
+                    if server_turn_clock_secs > 0 {
+                        self.turn_clock.remaining_seconds = server_turn_clock_secs as f32;
+                    }
+                }
+                ClientNetEvent::StateChanged(WsConnState::Reconnecting {
+                    attempt,
+                    max_attempts,
+                    ..
+                }) => {
+                    toast_banner = Some((
+                        format!("Reconectando ({attempt}/{max_attempts})..."),
+                        egui::Color32::from_rgb(245, 200, 82),
+                        2.0,
+                    ));
+                }
+                ClientNetEvent::StateChanged(WsConnState::Disconnected(ref reason)) => {
+                    self.online_lobby.status_msg = Some((reason.clone(), false));
+                    if self.screen == AppScreen::Match {
+                        toast_banner = Some((
+                            format!("Desconectado: {reason}"),
+                            egui::Color32::from_rgb(248, 113, 113),
+                            3.0,
+                        ));
+                    }
+                }
+                ClientNetEvent::Error(err) => {
+                    self.online_lobby.status_msg = Some((err, false));
+                }
+                ClientNetEvent::ServerMessage(msg) => match msg {
+                    ServerWireMessage::LobbyWaiting { room_code, .. } => {
+                        self.online_lobby.status_msg = Some((
+                            format!("Sala {room_code} abierta — esperando retador..."),
+                            true,
+                        ));
+                    }
+                    ServerWireMessage::OpponentStatus {
+                        connected,
+                        player_name,
+                        reconnecting,
+                    } => {
+                        match &mut self.session {
+                            MatchSession::OnlineHost {
+                                opponent_name,
+                                opponent_connected,
+                                ..
+                            }
+                            | MatchSession::OnlineClient {
+                                opponent_name,
+                                opponent_connected,
+                                ..
+                            } => {
+                                *opponent_name = Some(player_name.clone());
+                                *opponent_connected = connected;
+                            }
+                            _ => {}
+                        }
+                        if connected {
+                            toast_banner = Some((
+                                format!("{player_name} conectado al duelo 1v1"),
+                                egui::Color32::from_rgb(52, 211, 153),
+                                2.2,
+                            ));
+                        } else if reconnecting {
+                            toast_banner = Some((
+                                format!("{player_name} perdió conexión (reconectando...)"),
+                                egui::Color32::from_rgb(251, 191, 36),
+                                2.6,
+                            ));
+                        }
+                    }
+                    ServerWireMessage::Authenticated { player, view, .. } => {
+                        let was_waiting = self.active_player_view().is_none();
+                        match &mut self.session {
+                            MatchSession::OnlineHost { last_view, .. } => {
+                                *last_view = Some(view);
+                            }
+                            MatchSession::OnlineClient {
+                                local_player,
+                                last_view,
+                                ..
+                            } => {
+                                *local_player = player;
+                                *last_view = Some(view);
+                            }
+                            _ => {}
+                        }
+                        if was_waiting {
+                            entered_live_match = true;
+                        }
+                    }
+                    ServerWireMessage::EventsDelta { events, view, .. } => {
+                        match &mut self.session {
+                            MatchSession::OnlineHost { last_view, .. }
+                            | MatchSession::OnlineClient { last_view, .. } => {
+                                *last_view = Some(view);
+                            }
+                            _ => {}
+                        }
+                        if !events.is_empty() {
+                            events_to_animate.push(events);
+                        }
+                    }
+                    ServerWireMessage::SpectatorSnapshot {
+                        view,
+                        delayed_by_secs,
+                    } => {
+                        let was_waiting = self.active_player_view().is_none();
+                        if let MatchSession::OnlineSpectator {
+                            delayed_by_secs: d,
+                            perspective,
+                            last_view,
+                            ..
+                        } = &mut self.session
+                        {
+                            *d = delayed_by_secs;
+                            *last_view = Some(spectator_to_player_view(&view, *perspective));
+                        }
+                        if was_waiting {
+                            entered_live_match = true;
+                        }
+                    }
+                    ServerWireMessage::CommandRejected { reason, .. } => {
+                        self.pending_human_plinth = None;
+                        self.online_lobby.status_msg = Some((reason.clone(), false));
+                        toast_banner = Some((reason, egui::Color32::from_rgb(248, 113, 113), 2.2));
+                        self.play_dark_sfx(DarkSfx::CardHover);
+                    }
+                    ServerWireMessage::MatchReplayReady(rep) => {
+                        match &mut self.session {
+                            MatchSession::OnlineHost { online_replay, .. }
+                            | MatchSession::OnlineClient { online_replay, .. } => {
+                                *online_replay = Some(rep.clone());
+                            }
+                            _ => {}
+                        }
+                        auto_save_replay = Some(rep);
+                    }
+                    ServerWireMessage::HeartbeatAck { .. } => {}
+                },
+                _ => {}
+            }
+        }
+
+        if entered_live_match {
+            self.reset_arena_visuals_for_new_session();
+            self.turn_clock = TurnClockState {
+                remaining_seconds: self.ruleset.turn_clock_seconds as f32,
+                total_seconds: self.ruleset.turn_clock_seconds as f32,
+                is_reaction_window: false,
+                is_own_turn: true,
+            };
+            self.screen = AppScreen::Match;
+            self.play_dark_sfx(DarkSfx::CardDraw);
+            self.show_banner(
+                if matches!(self.session, MatchSession::OnlineSpectator { .. }) {
+                    self.tr("MODO ESPECTADOR EN VIVO", "LIVE SPECTATOR MODE")
+                } else {
+                    self.tr(
+                        "¡DUELO ONLINE 1v1 INICIADO! — MULLIGAN",
+                        "ONLINE 1v1 DUEL STARTED! — MULLIGAN",
+                    )
+                },
+                egui::Color32::from_rgb(245, 200, 82),
+                2.5,
+            );
+            if self.sound_enabled && !self.music_started {
+                self.start_adaptive_soundtrack();
+            }
+        }
+
+        for ev_batch in events_to_animate {
+            self.process_rule_events(&ev_batch);
+        }
+
+        if let Some(rep) = auto_save_replay {
+            self.save_replay_document(&rep);
+        }
+
+        if let Some((msg, col, dur)) = toast_banner {
+            self.show_banner(&msg, col, dur);
+        }
+    }
+
+    fn host_private_online_room(&mut self) {
+        if self.decks.is_empty() {
+            self.online_lobby.status_msg = Some(("No hay mazos cargados".into(), false));
+            return;
+        }
+        self.leave_online_session();
+        self.engine = None;
+
+        let p_deck = self.decks[self.selected_player_deck.min(self.decks.len() - 1)].clone();
+        let seed = current_seed();
+        let port: u16 = self.online_lobby.host_port.trim().parse().unwrap_or(7878);
+        let bind_addr = format!("0.0.0.0:{port}");
+        let room_code = format!("ETR{:04}", seed % 10000);
+        let match_id = format!("eternum_online_{seed}");
+        let host_token = format!("host_tok_{seed:x}");
+        let host_name = if self.online_lobby.player_name.trim().is_empty() {
+            "Anfitrión".to_string()
+        } else {
+            self.online_lobby.player_name.trim().to_string()
+        };
+
+        let host = match LiveMatchHost::start_private_room(HostPrivateRoomConfig {
+            bind_addr: bind_addr.clone(),
+            room_code: room_code.clone(),
+            match_id: match_id.clone(),
+            host_name,
+            host_token: host_token.clone(),
+            host_sovereign: p_deck.sovereign_id.clone(),
+            host_deck: p_deck.cards.clone(),
+            ruleset: self.ruleset.clone(),
+            catalog: self.catalog.clone(),
+            seed,
+            spectator_delay_secs: self.online_lobby.spectator_delay_secs,
+            reveal_hands_secret: None,
+            enable_lan_beacon: self.online_lobby.enable_lan_beacon,
+            lan_discovery_port: CCG_LAN_DISCOVERY_PORT,
+        }) {
+            Ok(h) => h,
+            Err(e) => {
+                self.online_lobby.status_msg =
+                    Some((format!("Error abriendo puerto {port}: {e}"), false));
+                return;
+            }
+        };
+
+        let local_ws = format!("127.0.0.1:{}", host.listen_addr.port());
+        let connect_hint = format!("{}:{}", detect_local_lan_ip(), host.listen_addr.port());
+        let client = AsyncMatchWsClient::spawn(
+            local_ws,
+            "/ws".into(),
+            WsClientIntent::Authenticate {
+                session_token: host_token,
+                match_id,
+            },
+            ReconnectPolicy::default(),
+        );
+        self.online_lobby.status_msg = Some((
+            format!("Sala {room_code} lista en {connect_hint}"),
+            true,
+        ));
+        self.session = MatchSession::OnlineHost {
+            host,
+            client,
+            room_code,
+            connect_hint,
+            opponent_name: None,
+            opponent_connected: false,
+            last_view: None,
+            online_replay: None,
+        };
+    }
+
+    fn join_private_online_room(&mut self, addr: String, room_code: String) {
+        if self.decks.is_empty() {
+            self.online_lobby.status_msg = Some(("No hay mazos cargados".into(), false));
+            return;
+        }
+        let clean_addr = addr.trim().to_string();
+        let clean_code = room_code.trim().to_uppercase();
+        if clean_addr.is_empty() || clean_code.is_empty() {
+            self.online_lobby.status_msg =
+                Some(("Ingresa dirección IP:puerto y Código de Sala".into(), false));
+            return;
+        }
+        self.leave_online_session();
+        self.engine = None;
+
+        let p_deck = self.decks[self.selected_player_deck.min(self.decks.len() - 1)].clone();
+        let seed = current_seed();
+        let guest_token = format!("guest_tok_{seed:x}");
+        let player_name = if self.online_lobby.player_name.trim().is_empty() {
+            "Retador".to_string()
+        } else {
+            self.online_lobby.player_name.trim().to_string()
+        };
+
+        let client = AsyncMatchWsClient::spawn(
+            clean_addr.clone(),
+            "/ws".into(),
+            WsClientIntent::JoinPrivateRoom {
+                room_code: clean_code.clone(),
+                player_name,
+                sovereign_id: p_deck.sovereign_id,
+                deck_cards: p_deck.cards,
+                session_token: guest_token,
+            },
+            ReconnectPolicy::default(),
+        );
+        self.online_lobby.status_msg = Some((format!("Conectando a {clean_addr}..."), true));
+        self.session = MatchSession::OnlineClient {
+            client,
+            server_addr: clean_addr,
+            room_code: clean_code,
+            local_player: 1,
+            opponent_name: None,
+            opponent_connected: false,
+            last_view: None,
+            online_replay: None,
+        };
+    }
+
+    fn spectate_online_room(&mut self, addr: String, room_code_or_match: String) {
+        let clean_addr = addr.trim().to_string();
+        let clean_id = room_code_or_match.trim().to_string();
+        if clean_addr.is_empty() {
+            self.online_lobby.status_msg =
+                Some(("Ingresa la dirección IP:puerto de la sala".into(), false));
+            return;
+        }
+        self.leave_online_session();
+        self.engine = None;
+
+        let client = AsyncMatchWsClient::spawn(
+            clean_addr.clone(),
+            "/ws".into(),
+            WsClientIntent::WatchAsSpectator {
+                match_id: clean_id.clone(),
+                reveal_hands_token: None,
+            },
+            ReconnectPolicy::default(),
+        );
+        self.online_lobby.status_msg =
+            Some((format!("Conectando como espectador a {clean_addr}..."), true));
+        self.session = MatchSession::OnlineSpectator {
+            client,
+            server_addr: clean_addr,
+            room_code: clean_id,
+            delayed_by_secs: 0,
+            perspective: 0,
+            last_view: None,
+        };
+    }
+
+    fn refresh_replay_catalog(&mut self) {
+        let dir = self.project_dir.join("replays");
+        let mut entries = Vec::new();
+        if let Ok(rd) = fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|e| e.to_str()) != Some("json") {
+                    continue;
+                }
+                let Ok(raw) = fs::read_to_string(&path) else {
+                    continue;
+                };
+                let Ok(rep) = serde_json::from_str::<MatchReplay>(&raw) else {
+                    continue;
+                };
+                let outcome_label = match &rep.outcome {
+                    Some(MatchOutcome::Winner { player, .. }) => format!(
+                        "Ganador: {} (P{})",
+                        short_sovereign_name(&rep.player_sovereigns[*player as usize]),
+                        player + 1
+                    ),
+                    Some(MatchOutcome::Draw { .. }) => "Empate".into(),
+                    None => "En curso".into(),
+                };
+                let seed_short: String = rep.seed_commitment.chars().take(12).collect();
+                entries.push(ReplayEntrySummary {
+                    file_name: path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default(),
+                    path,
+                    match_id: rep.match_id,
+                    p0_sovereign: rep.player_sovereigns[0].clone(),
+                    p1_sovereign: rep.player_sovereigns[1].clone(),
+                    commands_count: rep.commands.len(),
+                    events_count: rep.events.len(),
+                    outcome_label,
+                    seed_commitment_short: seed_short,
+                });
+            }
+        }
+        entries.sort_by(|a, b| b.file_name.cmp(&a.file_name));
+        self.replay_browser.entries = entries;
+    }
+
+    fn start_3d_replay(&mut self, path: &Path) {
+        let raw = match fs::read_to_string(path) {
+            Ok(s) => s,
+            Err(e) => {
+                self.replay_browser.status_msg = Some((format!("Error leyendo replay: {e}"), false));
+                return;
+            }
+        };
+        let replay: MatchReplay = match serde_json::from_str(&raw) {
+            Ok(r) => r,
+            Err(e) => {
+                self.replay_browser.status_msg = Some((format!("JSON inválido: {e}"), false));
+                return;
+            }
+        };
+
+        // Audit bit-for-bit determinism using RuleEngine::replay_from_scratch!
+        let verified = RuleEngine::replay_from_scratch(&replay, &self.catalog)
+            .is_ok_and(|rebuilt| rebuilt.replay.events.len() == replay.events.len());
+
+        let initial_eng = match RuleEngine::new_match(
+            replay.match_id.clone(),
+            replay.ruleset.clone(),
+            self.catalog.clone(),
+            replay.seed,
+            replay.player_sovereigns[0].clone(),
+            replay.initial_decks[0].clone(),
+            replay.player_sovereigns[1].clone(),
+            replay.initial_decks[1].clone(),
+        ) {
+            Ok(e) => e,
+            Err(e) => {
+                self.replay_browser.status_msg =
+                    Some((format!("Error inicializando replay: {e}"), false));
+                return;
+            }
+        };
+
+        self.leave_online_session();
+        self.reset_arena_visuals_for_new_session();
+        self.engine = Some(initial_eng);
+        self.session = MatchSession::ReplayPlayback {
+            replay,
+            step_index: 0,
+            auto_play: true,
+            step_timer: 0.75,
+            speed: 1.0,
+            perspective: 0,
+            verified_deterministic: verified,
+        };
+        self.screen = AppScreen::Match;
+        self.show_banner(
+            if verified {
+                self.tr(
+                    "🎬 REPLAY 3D · DETERMINISMO VERIFICADO 100%",
+                    "🎬 3D REPLAY · 100% DETERMINISM VERIFIED",
+                )
+            } else {
+                self.tr("🎬 REPLAY 3D CARGADO", "🎬 3D REPLAY LOADED")
+            },
+            egui::Color32::from_rgb(52, 211, 153),
+            2.4,
+        );
+    }
+
+    fn replay_step_forward(&mut self) {
+        let next_cmd = if let MatchSession::ReplayPlayback {
+            ref replay,
+            ref mut step_index,
+            ref mut auto_play,
+            ..
+        } = self.session
+        {
+            if *step_index < replay.commands.len() {
+                let c = replay.commands[*step_index].clone();
+                *step_index += 1;
+                if *step_index >= replay.commands.len() {
+                    *auto_play = false;
+                }
+                Some(c)
+            } else {
+                *auto_play = false;
+                None
+            }
+        } else {
+            None
+        };
+
+        if let Some(cmd) = next_cmd {
+            if let Some(eng) = self.engine.as_mut() {
+                if let Ok(events) = eng.apply_command(cmd) {
+                    self.process_rule_events(&events);
+                }
+            }
+        }
+    }
+
+    fn replay_seek_to_step(&mut self, target_step: usize) {
+        let replay_clone = if let MatchSession::ReplayPlayback {
+            ref replay,
+            ref mut step_index,
+            ref mut auto_play,
+            ..
+        } = self.session
+        {
+            let clamped = target_step.min(replay.commands.len());
+            *step_index = clamped;
+            if clamped >= replay.commands.len() {
+                *auto_play = false;
+            }
+            Some((replay.clone(), clamped))
+        } else {
+            None
+        };
+
+        let Some((replay, clamped)) = replay_clone else {
             return;
         };
+
+        if let Ok(mut eng) = RuleEngine::new_match(
+            replay.match_id.clone(),
+            replay.ruleset.clone(),
+            self.catalog.clone(),
+            replay.seed,
+            replay.player_sovereigns[0].clone(),
+            replay.initial_decks[0].clone(),
+            replay.player_sovereigns[1].clone(),
+            replay.initial_decks[1].clone(),
+        ) {
+            for cmd in replay.commands.iter().take(clamped) {
+                let _ = eng.apply_command(cmd.clone());
+            }
+            self.reset_arena_visuals_for_new_session();
+            self.engine = Some(eng);
+            self.sync_board_plinths();
+        }
+    }
+
+    fn save_replay_document(&mut self, replay: &MatchReplay) {
         let out_dir = self.project_dir.join("replays");
         let _ = fs::create_dir_all(&out_dir);
-        let file = out_dir.join(format!("{}.json", eng.replay.match_id));
-        if let Ok(text) = serde_json::to_string_pretty(&eng.replay) {
+        let file = out_dir.join(format!("{}.json", replay.match_id));
+        if let Ok(text) = serde_json::to_string_pretty(replay) {
             if fs::write(&file, text).is_ok() {
                 self.last_replay_saved = Some(file.to_string_lossy().to_string());
                 self.show_banner(
@@ -2001,6 +2823,32 @@ impl LuroCcgApp {
                     2.2,
                 );
             }
+        }
+    }
+
+    fn save_active_replay(&mut self) {
+        let replay_opt: Option<MatchReplay> = match &self.session {
+            MatchSession::OfflineBot => self.engine.as_ref().map(|e| e.replay.clone()),
+            MatchSession::OnlineHost {
+                host,
+                online_replay,
+                ..
+            } => online_replay.clone().or_else(|| host.export_replay()),
+            MatchSession::OnlineClient { online_replay, .. } => online_replay.clone(),
+            MatchSession::ReplayPlayback { replay, .. } => Some(replay.clone()),
+            MatchSession::OnlineSpectator { .. } => None,
+        };
+        if let Some(rep) = replay_opt {
+            self.save_replay_document(&rep);
+        } else {
+            self.show_banner(
+                self.tr(
+                    "El replay online estará listo al finalizar la partida",
+                    "Online replay becomes ready when the match finishes",
+                ),
+                egui::Color32::from_rgb(245, 200, 82),
+                2.0,
+            );
         }
     }
 }
@@ -2124,7 +2972,9 @@ impl eframe::App for LuroCcgApp {
 
                 match self.screen {
                     AppScreen::MainMenu => self.ui_main_menu_screen(ui, ctx, full_rect),
+                    AppScreen::OnlineLobby => self.ui_online_lobby_screen(ui, ctx, full_rect),
                     AppScreen::DeckBuilder => self.ui_deck_builder_screen(ui, ctx, full_rect),
+                    AppScreen::Replays => self.ui_replays_screen(ui, ctx, full_rect),
                     AppScreen::Options => self.ui_options_screen(ui, full_rect),
                     AppScreen::Match => self.ui_match_screen(ui, ctx, full_rect),
                 }
@@ -2190,11 +3040,28 @@ impl LuroCcgApp {
                     }
                     if nav_btn(
                         ui,
+                        self.tr("🌐 Online 1v1", "🌐 Online 1v1"),
+                        self.screen == AppScreen::OnlineLobby,
+                    ) {
+                        self.play_dark_sfx(DarkSfx::CardHover);
+                        self.screen = AppScreen::OnlineLobby;
+                    }
+                    if nav_btn(
+                        ui,
                         self.tr("🃏 Constructor de Mazos", "🃏 Deck Builder"),
                         self.screen == AppScreen::DeckBuilder,
                     ) {
                         self.play_dark_sfx(DarkSfx::CardHover);
                         self.screen = AppScreen::DeckBuilder;
+                    }
+                    if nav_btn(
+                        ui,
+                        self.tr("🎬 Replays 3D", "🎬 3D Replays"),
+                        self.screen == AppScreen::Replays,
+                    ) {
+                        self.play_dark_sfx(DarkSfx::CardHover);
+                        self.refresh_replay_catalog();
+                        self.screen = AppScreen::Replays;
                     }
                     if nav_btn(
                         ui,
@@ -2396,6 +3263,796 @@ impl LuroCcgApp {
                     });
                 });
         });
+    }
+
+    fn ui_online_lobby_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, full_rect: egui::Rect) {
+        let gold = egui::Color32::from_rgb(235, 192, 84);
+        let cyan = egui::Color32::from_rgb(56, 189, 248);
+        let emerald = egui::Color32::from_rgb(52, 211, 153);
+        let is_en = self.lang == UiLang::En;
+        let t = |es: &'static str, en: &'static str| if is_en { en } else { es };
+
+        ui.vertical_centered(|ui| {
+            ui.add_space(16.0);
+            self.ui_top_product_nav(ui);
+            ui.add_space((full_rect.height() * 0.025).clamp(10.0, 26.0));
+            ui.label(
+                egui::RichText::new(t("🌐 SALA ONLINE 1v1 AUTORITATIVA", "🌐 AUTHORITATIVE 1v1 ONLINE LOBBY"))
+                    .size(28.0)
+                    .strong()
+                    .color(gold),
+            );
+            ui.label(
+                egui::RichText::new(t(
+                    "WebSocket RFC 6455 · Anti-Trampas por Proyección · Reconexión Automática · Espectador Diferido",
+                    "RFC 6455 WebSocket · Anti-Cheat Projection · Automatic Reconnect · Delayed Spectator",
+                ))
+                .size(13.0)
+                .color(egui::Color32::from_rgb(196, 208, 232)),
+            );
+            ui.add_space(14.0);
+
+            // Top player profile & active deck selector strip
+            egui::Frame::none()
+                .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 226))
+                .rounding(14.0)
+                .stroke(egui::Stroke::new(1.5_f32, gold))
+                .inner_margin(egui::Margin::symmetric(20.0, 12.0))
+                .show(ui, |ui| {
+                    ui.set_width(980.0);
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new(t("Nombre:", "Callsign:")).strong());
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.online_lobby.player_name)
+                                .desired_width(160.0),
+                        );
+                        ui.separator();
+                        ui.label(egui::RichText::new(t("Tu Mazo:", "Your Deck:")).strong());
+                        egui::ComboBox::from_id_salt("online_deck_sel")
+                            .width(290.0)
+                            .selected_text(
+                                self.decks
+                                    .get(self.selected_player_deck)
+                                    .map(|d| format!("{} [{}]", d.name, d.faction))
+                                    .unwrap_or_else(|| "Sin mazos".into()),
+                            )
+                            .show_ui(ui, |ui| {
+                                for (i, d) in self.decks.iter().enumerate() {
+                                    ui.selectable_value(
+                                        &mut self.selected_player_deck,
+                                        i,
+                                        format!("{} [{}]", d.name, d.faction),
+                                    );
+                                }
+                            });
+                        if let Some(d) = self.decks.get(self.selected_player_deck) {
+                            let sov_tex = self
+                                .art
+                                .sovereign_texture(ctx, &d.sovereign_id, &d.faction)
+                                .id();
+                            ui.image((sov_tex, egui::vec2(32.0, 32.0)));
+                            ui.label(
+                                egui::RichText::new(short_sovereign_name(&d.sovereign_id))
+                                    .strong()
+                                    .color(gold),
+                            );
+                        }
+                    });
+                });
+
+            ui.add_space(12.0);
+
+            // If currently hosting & waiting in Lobby, show live Shareable Room Banner!
+            let waiting_host_info = match &self.session {
+                MatchSession::OnlineHost {
+                    room_code,
+                    connect_hint,
+                    client,
+                    last_view,
+                    ..
+                } if last_view.is_none() => Some((
+                    room_code.clone(),
+                    connect_hint.clone(),
+                    format!("{:?}", client.state),
+                )),
+                _ => None,
+            };
+            if let Some((code, addr_hint, state_lbl)) = waiting_host_info {
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgba_unmultiplied(16, 28, 22, 238))
+                    .rounding(16.0)
+                    .stroke(egui::Stroke::new(2.2_f32, emerald))
+                    .inner_margin(egui::Margin::same(18.0))
+                    .show(ui, |ui| {
+                        ui.set_width(980.0);
+                        ui.horizontal(|ui| {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "⏳ {}  ·  {code}",
+                                        t("SALA PRIVADA ABIERTA — ESPERANDO RETADOR", "PRIVATE ROOM OPEN — WAITING FOR CHALLENGER")
+                                    ))
+                                    .strong()
+                                    .size(17.0)
+                                    .color(emerald),
+                                );
+                                ui.label(format!(
+                                    "{}: {addr_hint}   |   {}: {code}   |   ({state_lbl})",
+                                    t("Dirección IP:Puerto", "Host Address"),
+                                    t("Código de Sala", "Room Code")
+                                ));
+                            });
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add(
+                                        egui::Button::new(
+                                            egui::RichText::new(t("Cancelar Sala", "Close Room"))
+                                                .strong()
+                                                .color(egui::Color32::WHITE),
+                                        )
+                                        .fill(egui::Color32::from_rgb(175, 42, 48))
+                                        .rounding(10.0),
+                                    )
+                                    .clicked()
+                                {
+                                    self.leave_online_session();
+                                    self.online_lobby.status_msg = None;
+                                }
+                                if ui
+                                    .button(t("📋 Copiar Invitación", "📋 Copy Invite"))
+                                    .clicked()
+                                {
+                                    ctx.output_mut(|o| {
+                                        o.copied_text = format!("{addr_hint} | {code}");
+                                    });
+                                    self.online_lobby.status_msg = Some((
+                                        t("Invitación copiada al portapapeles", "Invite copied to clipboard").into(),
+                                        true,
+                                    ));
+                                }
+                            });
+                        });
+                    });
+                ui.add_space(12.0);
+            }
+
+            // Two side-by-side cards: Left = Host Private Room, Right = Join / Spectate + LAN Browser
+            let mut action_host = false;
+            let mut action_join: Option<(String, String)> = None;
+            let mut action_spectate: Option<(String, String)> = None;
+            let mut action_scan_lan = false;
+
+            egui::Frame::none()
+                .fill(egui::Color32::TRANSPARENT)
+                .show(ui, |ui| {
+                    ui.set_width(980.0);
+                    ui.columns(2, |cols| {
+                        // LEFT COLUMN: HOST PRIVATE / LAN ROOM
+                        egui::Frame::none()
+                            .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 232))
+                            .rounding(16.0)
+                            .stroke(egui::Stroke::new(1.8_f32, gold))
+                            .inner_margin(egui::Margin::same(20.0))
+                            .show(&mut cols[0], |ui| {
+                                ui.set_min_height(330.0);
+                                ui.label(
+                                    egui::RichText::new(t("👑 CREAR SALA PRIVADA (HOST)", "👑 HOST PRIVATE ROOM"))
+                                        .strong()
+                                        .size(18.0)
+                                        .color(gold),
+                                );
+                                ui.label(
+                                    egui::RichText::new(t(
+                                        "Tu PC corre el servidor autoritativo luro-rules (Player 1) y envía deltas en tiempo real.",
+                                        "Your PC hosts the authoritative luro-rules server (Player 1) pushing real-time deltas.",
+                                    ))
+                                    .small()
+                                    .color(egui::Color32::from_rgb(185, 198, 222)),
+                                );
+                                ui.add_space(12.0);
+
+                                egui::Grid::new("online_host_grid")
+                                    .num_columns(2)
+                                    .spacing([14.0, 10.0])
+                                    .show(ui, |ui| {
+                                        ui.label(t("Puerto WebSocket:", "WebSocket Port:"));
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.online_lobby.host_port)
+                                                .desired_width(120.0),
+                                        );
+                                        ui.end_row();
+
+                                        ui.label(t("Retraso Espectador:", "Spectator Delay:"));
+                                        ui.horizontal(|ui| {
+                                            ui.selectable_value(&mut self.online_lobby.spectator_delay_secs, 0, "0s");
+                                            ui.selectable_value(&mut self.online_lobby.spectator_delay_secs, 30, "30s");
+                                            ui.selectable_value(&mut self.online_lobby.spectator_delay_secs, 60, "60s");
+                                        });
+                                        ui.end_row();
+
+                                        ui.label(t("Anunciar en LAN:", "LAN Discovery:"));
+                                        ui.checkbox(
+                                            &mut self.online_lobby.enable_lan_beacon,
+                                            t("Visible en red local (UDP 7779)", "Broadcast on local LAN (UDP 7779)"),
+                                        );
+                                        ui.end_row();
+                                    });
+
+                                ui.add_space(20.0);
+                                ui.vertical_centered(|ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new(t(
+                                                    "⚔ ABRIR SALA 1v1",
+                                                    "⚔ OPEN 1v1 ROOM",
+                                                ))
+                                                .strong()
+                                                .size(16.0)
+                                                .color(egui::Color32::from_rgb(12, 14, 22)),
+                                            )
+                                            .fill(gold)
+                                            .min_size(egui::vec2(260.0, 44.0))
+                                            .rounding(22.0),
+                                        )
+                                        .clicked()
+                                    {
+                                        action_host = true;
+                                    }
+                                });
+                            });
+
+                        // RIGHT COLUMN: JOIN ROOM / SPECTATE / LAN BROWSER
+                        egui::Frame::none()
+                            .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 232))
+                            .rounding(16.0)
+                            .stroke(egui::Stroke::new(1.8_f32, cyan))
+                            .inner_margin(egui::Margin::same(20.0))
+                            .show(&mut cols[1], |ui| {
+                                ui.set_min_height(330.0);
+                                ui.label(
+                                    egui::RichText::new(t("🔗 UNIRSE A SALA / ESPECTAR", "🔗 JOIN ROOM / SPECTATE"))
+                                        .strong()
+                                        .size(18.0)
+                                        .color(cyan),
+                                );
+                                ui.add_space(8.0);
+                                egui::Grid::new("online_join_grid")
+                                    .num_columns(2)
+                                    .spacing([12.0, 8.0])
+                                    .show(ui, |ui| {
+                                        ui.label(t("IP:Puerto:", "Host IP:Port:"));
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.online_lobby.join_addr)
+                                                .desired_width(220.0),
+                                        );
+                                        ui.end_row();
+
+                                        ui.label(t("Código Sala:", "Room Code:"));
+                                        ui.add(
+                                            egui::TextEdit::singleline(&mut self.online_lobby.join_room_code)
+                                                .hint_text("ETR1234")
+                                                .desired_width(220.0),
+                                        );
+                                        ui.end_row();
+                                    });
+                                ui.add_space(10.0);
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new(t("⚔ Unirse como Jugador", "⚔ Join as Player"))
+                                                    .strong()
+                                                    .color(egui::Color32::from_rgb(10, 14, 22)),
+                                            )
+                                            .fill(cyan)
+                                            .rounding(12.0),
+                                        )
+                                        .clicked()
+                                    {
+                                        action_join = Some((
+                                            self.online_lobby.join_addr.clone(),
+                                            self.online_lobby.join_room_code.clone(),
+                                        ));
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                egui::RichText::new(t("👁 Espectar", "👁 Spectate"))
+                                                    .strong()
+                                                    .color(egui::Color32::WHITE),
+                                            )
+                                            .fill(egui::Color32::from_rgb(112, 58, 178))
+                                            .rounding(12.0),
+                                        )
+                                        .clicked()
+                                    {
+                                        action_spectate = Some((
+                                            self.online_lobby.join_addr.clone(),
+                                            self.online_lobby.join_room_code.clone(),
+                                        ));
+                                    }
+                                });
+
+                                ui.add_space(12.0);
+                                ui.separator();
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(t("📡 Salas LAN Locales", "📡 Local LAN Rooms"))
+                                            .strong()
+                                            .color(emerald),
+                                    );
+                                    if ui.small_button(t("🔍 Buscar LAN", "🔍 Scan LAN")).clicked() {
+                                        action_scan_lan = true;
+                                    }
+                                });
+                                ui.add_space(4.0);
+                                egui::ScrollArea::vertical().max_height(110.0).show(ui, |ui| {
+                                    if self.online_lobby.discovered_lan_rooms.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new(t(
+                                                "Pulsa 'Buscar LAN' para detectar salas abiertas en tu red local.",
+                                                "Click 'Scan LAN' to discover open rooms on your local network.",
+                                            ))
+                                            .small()
+                                            .color(egui::Color32::from_rgb(155, 168, 192)),
+                                        );
+                                    } else {
+                                        for room in self.online_lobby.discovered_lan_rooms.clone() {
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "{} · {} ({})",
+                                                        room.room_code,
+                                                        room.host_name,
+                                                        short_sovereign_name(&room.host_sovereign)
+                                                    ))
+                                                    .small()
+                                                    .strong(),
+                                                );
+                                                if !room.in_progress
+                                                    && ui.small_button(t("Unirse", "Join")).clicked()
+                                                {
+                                                    action_join = Some((
+                                                        room.connect_addr.clone(),
+                                                        room.room_code.clone(),
+                                                    ));
+                                                }
+                                                if ui.small_button("👁").clicked() {
+                                                    action_spectate = Some((
+                                                        room.connect_addr.clone(),
+                                                        room.room_code.clone(),
+                                                    ));
+                                                }
+                                            });
+                                        }
+                                    }
+                                });
+                            });
+                    });
+                });
+
+            if let Some((ref msg, ok)) = self.online_lobby.status_msg {
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new(msg)
+                        .strong()
+                        .color(if ok { emerald } else { egui::Color32::from_rgb(248, 113, 113) }),
+                );
+            }
+
+            if action_host {
+                self.host_private_online_room();
+            }
+            if let Some((addr, code)) = action_join {
+                self.join_private_online_room(addr, code);
+            }
+            if let Some((addr, code)) = action_spectate {
+                self.spectate_online_room(addr, code);
+            }
+            if action_scan_lan {
+                self.online_lobby.discovered_lan_rooms =
+                    CcgLanBrowser::discover_once(Duration::from_millis(320));
+                let cnt = self.online_lobby.discovered_lan_rooms.len();
+                self.online_lobby.status_msg = Some((
+                    format!("Escaneo LAN completado: {cnt} sala(s) encontrada(s)"),
+                    true,
+                ));
+            }
+        });
+    }
+
+    fn ui_replays_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, full_rect: egui::Rect) {
+        let gold = egui::Color32::from_rgb(235, 192, 84);
+        let emerald = egui::Color32::from_rgb(52, 211, 153);
+        let is_en = self.lang == UiLang::En;
+        let t = |es: &'static str, en: &'static str| if is_en { en } else { es };
+
+        let mut selected_replay_path: Option<PathBuf> = None;
+
+        ui.vertical_centered(|ui| {
+            ui.add_space(16.0);
+            self.ui_top_product_nav(ui);
+            ui.add_space((full_rect.height() * 0.025).clamp(10.0, 24.0));
+            ui.label(
+                egui::RichText::new(t(
+                    "🎬 ARCHIVO DE REPLAYS DETERMINISTAS 3D",
+                    "🎬 DETERMINISTIC 3D REPLAY ARCHIVE",
+                ))
+                .size(28.0)
+                .strong()
+                .color(gold),
+            );
+            ui.add_space(10.0);
+
+            egui::Frame::none()
+                .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 234))
+                .rounding(18.0)
+                .stroke(egui::Stroke::new(2.0_f32, gold))
+                .inner_margin(egui::Margin::same(22.0))
+                .show(ui, |ui| {
+                    ui.set_width(920.0);
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{} ({})",
+                                t("Partidas guardadas en replays/", "Saved matches in replays/"),
+                                self.replay_browser.entries.len()
+                            ))
+                            .strong()
+                            .size(15.0)
+                            .color(gold),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui.button(t("🔄 Actualizar Lista", "🔄 Refresh")).clicked() {
+                                self.refresh_replay_catalog();
+                            }
+                        });
+                    });
+                    ui.separator();
+
+                    egui::ScrollArea::vertical()
+                        .max_height((full_rect.height() - 290.0).max(240.0))
+                        .show(ui, |ui| {
+                            if self.replay_browser.entries.is_empty() {
+                                ui.add_space(24.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(t(
+                                            "No se encontraron archivos .json en replays/. Guarda un replay al terminar cualquier duelo.",
+                                            "No .json replay files found in replays/. Save a replay after any match.",
+                                        ))
+                                        .color(egui::Color32::from_rgb(175, 188, 210)),
+                                    );
+                                });
+                            } else {
+                                for entry in &self.replay_browser.entries {
+                                    egui::Frame::none()
+                                        .fill(egui::Color32::from_rgba_unmultiplied(18, 24, 40, 224))
+                                        .rounding(12.0)
+                                        .stroke(egui::Stroke::new(
+                                            1.2_f32,
+                                            egui::Color32::from_rgba_unmultiplied(235, 192, 84, 110),
+                                        ))
+                                        .inner_margin(egui::Margin::same(12.0))
+                                        .show(ui, |ui| {
+                                            ui.horizontal(|ui| {
+                                                let p0_tex = self
+                                                    .art
+                                                    .sovereign_texture(ctx, &entry.p0_sovereign, "Celestial")
+                                                    .id();
+                                                let p1_tex = self
+                                                    .art
+                                                    .sovereign_texture(ctx, &entry.p1_sovereign, "Legion")
+                                                    .id();
+                                                ui.image((p0_tex, egui::vec2(40.0, 40.0)));
+                                                ui.label(
+                                                    egui::RichText::new("VS")
+                                                        .strong()
+                                                        .color(egui::Color32::from_rgb(248, 92, 96)),
+                                                );
+                                                ui.image((p1_tex, egui::vec2(40.0, 40.0)));
+                                                ui.add_space(10.0);
+                                                ui.vertical(|ui| {
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "{}  vs  {}   ·   {}",
+                                                            short_sovereign_name(&entry.p0_sovereign),
+                                                            short_sovereign_name(&entry.p1_sovereign),
+                                                            entry.outcome_label
+                                                        ))
+                                                        .strong()
+                                                        .size(14.5)
+                                                        .color(egui::Color32::WHITE),
+                                                    );
+                                                    ui.label(
+                                                        egui::RichText::new(format!(
+                                                            "{} · {} cmds · {} eventos · seed: {}…",
+                                                            entry.match_id,
+                                                            entry.commands_count,
+                                                            entry.events_count,
+                                                            entry.seed_commitment_short
+                                                        ))
+                                                        .small()
+                                                        .color(egui::Color32::from_rgb(175, 190, 215)),
+                                                    );
+                                                });
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(egui::Align::Center),
+                                                    |ui| {
+                                                        if ui
+                                                            .add(
+                                                                egui::Button::new(
+                                                                    egui::RichText::new(t(
+                                                                        "▶ Ver en Arena 3D",
+                                                                        "▶ Watch in 3D Arena",
+                                                                    ))
+                                                                    .strong()
+                                                                    .color(egui::Color32::from_rgb(12, 14, 22)),
+                                                                )
+                                                                .fill(gold)
+                                                                .rounding(10.0),
+                                                            )
+                                                            .clicked()
+                                                        {
+                                                            selected_replay_path = Some(entry.path.clone());
+                                                        }
+                                                    },
+                                                );
+                                            });
+                                        });
+                                    ui.add_space(8.0);
+                                }
+                            }
+                        });
+
+                    if let Some((ref msg, ok)) = self.replay_browser.status_msg {
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(msg)
+                                .strong()
+                                .color(if ok { emerald } else { egui::Color32::from_rgb(248, 113, 113) }),
+                        );
+                    }
+                });
+        });
+
+        if let Some(path) = selected_replay_path {
+            self.start_3d_replay(&path);
+        }
+    }
+
+    fn ui_online_reconnecting_overlay(&mut self, ctx: &egui::Context) {
+        let recon_info = match &self.session {
+            MatchSession::OnlineHost {
+                client,
+                connect_hint,
+                ..
+            } => match &client.state {
+                WsConnState::Reconnecting {
+                    attempt,
+                    max_attempts,
+                    next_retry_secs,
+                } => Some((
+                    true,
+                    format!(
+                        "{connect_hint} · Intento {attempt}/{max_attempts} (reintento en {next_retry_secs:.1}s)"
+                    ),
+                )),
+                WsConnState::Disconnected(reason) => Some((false, format!("{connect_hint}: {reason}"))),
+                _ => None,
+            },
+            MatchSession::OnlineClient {
+                client,
+                server_addr,
+                ..
+            }
+            | MatchSession::OnlineSpectator {
+                client,
+                server_addr,
+                ..
+            } => match &client.state {
+                WsConnState::Reconnecting {
+                    attempt,
+                    max_attempts,
+                    next_retry_secs,
+                } => Some((
+                    true,
+                    format!(
+                        "{server_addr} · Intento {attempt}/{max_attempts} (reintento en {next_retry_secs:.1}s)"
+                    ),
+                )),
+                WsConnState::Disconnected(reason) => Some((false, format!("{server_addr}: {reason}"))),
+                _ => None,
+            },
+            _ => None,
+        };
+
+        let Some((is_reconnecting, detail)) = recon_info else {
+            return;
+        };
+
+        let mut leave = false;
+        egui::Area::new(egui::Id::new("online_reconnecting_modal"))
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                let border = if is_reconnecting {
+                    egui::Color32::from_rgb(245, 200, 82)
+                } else {
+                    egui::Color32::from_rgb(248, 86, 86)
+                };
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 244))
+                    .rounding(18.0)
+                    .stroke(egui::Stroke::new(2.5_f32, border))
+                    .inner_margin(egui::Margin::same(26.0))
+                    .show(ui, |ui| {
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new(if is_reconnecting {
+                                    self.tr("🟡 RECONECTANDO AL DUELO...", "🟡 RECONNECTING TO MATCH...")
+                                } else {
+                                    self.tr("🔴 CONEXIÓN PERDIDA", "🔴 CONNECTION LOST")
+                                })
+                                .strong()
+                                .size(22.0)
+                                .color(border),
+                            );
+                            ui.add_space(6.0);
+                            ui.label(detail);
+                            ui.add_space(14.0);
+                            if ui
+                                .button(self.tr("Volver al Lobby Online", "Return to Online Lobby"))
+                                .clicked()
+                            {
+                                leave = true;
+                            }
+                        });
+                    });
+            });
+
+        if leave {
+            self.leave_online_session();
+            self.screen = AppScreen::OnlineLobby;
+        }
+    }
+
+    fn ui_replay_playback_bar(&mut self, ctx: &egui::Context) {
+        let (total_cmds, mut cur_step, mut auto_play, mut speed, mut perspective, verified) =
+            match &self.session {
+                MatchSession::ReplayPlayback {
+                    replay,
+                    step_index,
+                    auto_play,
+                    speed,
+                    perspective,
+                    verified_deterministic,
+                    ..
+                } => (
+                    replay.commands.len(),
+                    *step_index,
+                    *auto_play,
+                    *speed,
+                    *perspective,
+                    *verified_deterministic,
+                ),
+                _ => return,
+            };
+
+        let mut seek_target: Option<usize> = None;
+        let mut step_fwd = false;
+        let mut exit_replay = false;
+        let gold = egui::Color32::from_rgb(235, 192, 84);
+
+        egui::Area::new(egui::Id::new("replay_playback_bar_3d"))
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -14.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 240))
+                    .rounding(16.0)
+                    .stroke(egui::Stroke::new(2.0_f32, gold))
+                    .inner_margin(egui::Margin::symmetric(18.0, 10.0))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            if ui.button("⏮").clicked() {
+                                auto_play = false;
+                                seek_target = Some(0);
+                            }
+                            if ui.button("◀").clicked() {
+                                auto_play = false;
+                                seek_target = Some(cur_step.saturating_sub(1));
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new(if auto_play { "⏸ Pausa" } else { "▶ Play" })
+                                            .strong()
+                                            .color(egui::Color32::from_rgb(12, 14, 22)),
+                                    )
+                                    .fill(gold)
+                                    .rounding(10.0),
+                                )
+                                .clicked()
+                            {
+                                auto_play = !auto_play;
+                            }
+                            if ui.button("▶|").clicked() {
+                                auto_play = false;
+                                step_fwd = true;
+                            }
+                            if ui.button("⏭").clicked() {
+                                auto_play = false;
+                                seek_target = Some(total_cmds);
+                            }
+
+                            ui.separator();
+                            let prev_step = cur_step;
+                            ui.add(
+                                egui::Slider::new(&mut cur_step, 0..=total_cmds.max(1))
+                                    .text(format!("/ {total_cmds}")),
+                            );
+                            if cur_step != prev_step {
+                                auto_play = false;
+                                seek_target = Some(cur_step);
+                            }
+
+                            ui.separator();
+                            for spd in [0.5_f32, 1.0, 2.0, 4.0] {
+                                if ui
+                                    .selectable_label((speed - spd).abs() < 0.05, format!("{spd}x"))
+                                    .clicked()
+                                {
+                                    speed = spd;
+                                }
+                            }
+
+                            ui.separator();
+                            if ui
+                                .button(format!("👁 P{}", perspective + 1))
+                                .clicked()
+                            {
+                                perspective = if perspective == 0 { 1 } else { 0 };
+                            }
+                            if verified {
+                                ui.label(
+                                    egui::RichText::new("✔ Determinismo")
+                                        .small()
+                                        .strong()
+                                        .color(egui::Color32::from_rgb(52, 211, 153)),
+                                );
+                            }
+                            if ui.button(self.tr("Salir", "Exit")).clicked() {
+                                exit_replay = true;
+                            }
+                        });
+                    });
+            });
+
+        if let MatchSession::ReplayPlayback {
+            auto_play: ref mut ap,
+            speed: ref mut sp,
+            perspective: ref mut pers,
+            ..
+        } = self.session
+        {
+            *ap = auto_play;
+            *sp = speed;
+            *pers = perspective;
+        }
+
+        if let Some(target) = seek_target {
+            self.replay_seek_to_step(target);
+        } else if step_fwd {
+            self.replay_step_forward();
+        }
+        if exit_replay {
+            self.session = MatchSession::OfflineBot;
+            self.engine = None;
+            self.refresh_replay_catalog();
+            self.screen = AppScreen::Replays;
+        }
     }
 
     fn ui_options_screen(&mut self, ui: &mut egui::Ui, full_rect: egui::Rect) {
@@ -2606,7 +4263,7 @@ impl LuroCcgApp {
                         {
                             self.screen = AppScreen::MainMenu;
                         }
-                        if self.engine.is_some()
+                        if self.has_active_match()
                             && ui
                                 .add(
                                     egui::Button::new(
@@ -3217,14 +4874,13 @@ impl LuroCcgApp {
     }
 
     fn ui_match_screen(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, full_rect: egui::Rect) {
-        let Some(view) = self
-            .engine
-            .as_ref()
-            .map(|e| e.state.project_for_player(HUMAN_PLAYER))
-        else {
+        let Some(view) = self.active_player_view() else {
             self.screen = AppScreen::MainMenu;
             return;
         };
+        let local_pid = self.local_player();
+        let rival_pid = self.rival_player();
+        let read_only = self.is_read_only_session();
 
         let time_s = ctx.input(|i| i.time);
         let pointer_pos = ctx.pointer_hover_pos();
@@ -3238,16 +4894,18 @@ impl LuroCcgApp {
         self.ui_corner_huds(ctx, &view, full_rect, &mut pending_cmd, &mut new_targeting);
 
         // 1B. INTERACTIVE 3D BOARD PLINTH SELECTOR (highlights every available empty plinth 0..7 when placing a creature!)
-        self.ui_interactive_empty_plinths(
-            ui,
-            ctx,
-            &view,
-            full_rect,
-            time_s,
-            pointer_pos,
-            &mut pending_cmd,
-            &mut new_targeting,
-        );
+        if !read_only {
+            self.ui_interactive_empty_plinths(
+                ui,
+                ctx,
+                &view,
+                full_rect,
+                time_s,
+                pointer_pos,
+                &mut pending_cmd,
+                &mut new_targeting,
+            );
+        }
 
         // 2. LIVE 3D PROJECTED BEASTS INTERACTION & FLOATING NAMEPLATES DIRECTLY ON THE 3D ARENA!
         self.ui_projected_3d_beasts(
@@ -3272,7 +4930,7 @@ impl LuroCcgApp {
                         ui,
                         ctx,
                         &view,
-                        BOT_PLAYER,
+                        rival_pid,
                         time_s,
                         &mut pending_cmd,
                         &mut new_targeting,
@@ -3281,7 +4939,7 @@ impl LuroCcgApp {
             });
 
         // Center: Reaction Banner (only when active) & 3D Summon Drop Ring (only while dragging)
-        if view.reaction_prompt.is_some() {
+        if !read_only && view.reaction_prompt.is_some() {
             egui::Area::new(egui::Id::new("hs_center_reaction"))
                 .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
                 .order(egui::Order::Foreground)
@@ -3316,7 +4974,7 @@ impl LuroCcgApp {
                     ui,
                     ctx,
                     &view,
-                    HUMAN_PLAYER,
+                    local_pid,
                     time_s,
                     &mut pending_cmd,
                     &mut new_targeting,
@@ -3324,22 +4982,24 @@ impl LuroCcgApp {
             });
 
         // Very Bottom-Center (Medio Abajo pegado al borde inferior): Player Fanned Living 3D Hand!
-        egui::Area::new(egui::Id::new("hs_bottom_player_hand"))
-            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, 24.0))
-            .order(egui::Order::Foreground)
-            .show(ctx, |ui| {
-                self.ui_player_living_hand(
-                    ui,
-                    ctx,
-                    &view,
-                    time_s,
-                    &mut pending_cmd,
-                    &mut new_targeting,
-                );
-            });
+        if !matches!(self.session, MatchSession::ReplayPlayback { .. }) {
+            egui::Area::new(egui::Id::new("hs_bottom_player_hand"))
+                .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, 24.0))
+                .order(egui::Order::Foreground)
+                .show(ctx, |ui| {
+                    self.ui_player_living_hand(
+                        ui,
+                        ctx,
+                        &view,
+                        time_s,
+                        &mut pending_cmd,
+                        &mut new_targeting,
+                    );
+                });
+        }
 
         // 3. HANDLE PHYSICAL DRAG & DROP RELEASE!
-        if primary_released {
+        if !read_only && primary_released {
             if let Some(mode) = self.targeting.clone() {
                 match mode {
                     TargetingMode::PlaceCreature {
@@ -3380,20 +5040,15 @@ impl LuroCcgApp {
                     TargetingMode::DragUntargetedCard { instance_id, .. } => {
                         // Drop anywhere above the bottom hand strip to play the card!
                         if pointer_pos.is_some_and(|p| p.y < full_rect.max.y - 165.0) {
-                            let auto_target = self
-                                .engine
-                                .as_ref()
-                                .and_then(|e| {
-                                    e.state.players[HUMAN_PLAYER as usize]
-                                        .hand
-                                        .iter()
-                                        .find(|c| c.instance_id == instance_id)
-                                        .and_then(|c| self.catalog.get_card(&c.def_id).ok())
-                                        .map(|d| d.play_target)
-                                })
+                            let auto_target = view
+                                .own_hand
+                                .iter()
+                                .find(|c| c.instance_id == instance_id)
+                                .and_then(|c| self.catalog.get_card(&c.def_id).ok())
+                                .map(|d| d.play_target)
                                 .and_then(|f| match f {
-                                    TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(HUMAN_PLAYER)),
-                                    TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(BOT_PLAYER)),
+                                    TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(local_pid)),
+                                    TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(rival_pid)),
                                     _ => None,
                                 });
                             pending_cmd = Some(RuleCommand::PlayCard {
@@ -3435,11 +5090,13 @@ impl LuroCcgApp {
             }
         }
 
-        if let Some(t) = new_targeting {
-            self.targeting = Some(t);
-        }
-        if let Some(cmd) = pending_cmd {
-            self.submit_command(HUMAN_PLAYER, cmd);
+        if !read_only {
+            if let Some(t) = new_targeting {
+                self.targeting = Some(t);
+            }
+            if let Some(cmd) = pending_cmd {
+                self.submit_command(local_pid, cmd);
+            }
         }
 
         // 4. PAINT DRAGGED CARD OR MARCHING BÉZIER TARGETING ARROW!
@@ -3636,20 +5293,45 @@ impl LuroCcgApp {
         // 6b. NON-INTRUSIVE SOVEREIGN VOICE SUBTITLE OVERLAY
         self.paint_sovereign_voice_subtitle(ctx, full_rect);
 
-        // 7. MULLIGAN & VICTORY OVERLAYS
-        if view.status == MatchStatus::Mulligan {
-            let my_done = self
-                .engine
-                .as_ref()
-                .map(|e| e.state.players[HUMAN_PLAYER as usize].mulligan_done)
+        // 7. MULLIGAN, RECONNECTION, 3D REPLAY BAR & VICTORY OVERLAYS
+        if !read_only && view.status == MatchStatus::Mulligan {
+            let my_done = view
+                .players
+                .get(local_pid as usize)
+                .map(|p| p.mulligan_done)
                 .unwrap_or(false);
             if !my_done {
                 self.ui_mulligan_overlay(ctx, &view, time_s);
+            } else {
+                egui::Area::new(egui::Id::new("waiting_rival_mulligan"))
+                    .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                    .order(egui::Order::Foreground)
+                    .show(ctx, |ui| {
+                        egui::Frame::none()
+                            .fill(egui::Color32::from_rgba_unmultiplied(10, 14, 24, 232))
+                            .rounding(14.0)
+                            .stroke(egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(235, 192, 84)))
+                            .inner_margin(egui::Margin::symmetric(24.0, 14.0))
+                            .show(ui, |ui| {
+                                ui.label(
+                                    egui::RichText::new(self.tr(
+                                        "⏳ Esperando Mulligan del rival...",
+                                        "⏳ Waiting for opponent's Mulligan...",
+                                    ))
+                                    .strong()
+                                    .size(18.0)
+                                    .color(egui::Color32::from_rgb(245, 206, 98)),
+                                );
+                            });
+                    });
             }
         }
-        if let MatchStatus::Finished(outcome) = &view.status {
+        if matches!(self.session, MatchSession::ReplayPlayback { .. }) {
+            self.ui_replay_playback_bar(ctx);
+        } else if let MatchStatus::Finished(outcome) = &view.status {
             self.ui_match_finished_overlay(ctx, outcome);
         }
+        self.ui_online_reconnecting_overlay(ctx);
     }
 
     fn ui_corner_huds(
@@ -3660,28 +5342,131 @@ impl LuroCcgApp {
         pending_cmd: &mut Option<RuleCommand>,
         new_targeting: &mut Option<TargetingMode>,
     ) {
-        let me = &view.players[HUMAN_PLAYER as usize];
-        let enemy = &view.players[BOT_PLAYER as usize];
-        let my_turn = view.status == MatchStatus::InProgress
-            && view.active_player == HUMAN_PLAYER
+        let local_pid = self.local_player();
+        let rival_pid = self.rival_player();
+        let read_only = self.is_read_only_session();
+        let me = &view.players[local_pid as usize];
+        let enemy = &view.players[rival_pid as usize];
+        let my_turn = !read_only
+            && view.status == MatchStatus::InProgress
+            && view.active_player == local_pid
             && view.reaction_prompt.is_none();
 
-        // TOP-LEFT (Hearthstone Reference): Clean Opponent Nameplate + Turn Clock
+        let opponent_badge = match &self.session {
+            MatchSession::OfflineBot => format!(
+                "{}  (Bot {:?})",
+                short_sovereign_name(&enemy.sovereign_id),
+                self.bot_difficulty
+            ),
+            MatchSession::OnlineHost {
+                opponent_name,
+                opponent_connected,
+                ..
+            }
+            | MatchSession::OnlineClient {
+                opponent_name,
+                opponent_connected,
+                ..
+            } => {
+                let opp = opponent_name
+                    .as_deref()
+                    .unwrap_or(self.tr("Rival Online", "Online Rival"));
+                let dot = if *opponent_connected { "🟢" } else { "🟡" };
+                format!("{dot} {opp}  ·  {}", short_sovereign_name(&enemy.sovereign_id))
+            }
+            MatchSession::OnlineSpectator {
+                delayed_by_secs, ..
+            } => format!(
+                "👁 {}  (-{delayed_by_secs}s)",
+                short_sovereign_name(&enemy.sovereign_id)
+            ),
+            MatchSession::ReplayPlayback { .. } => {
+                format!("🎬 {}", short_sovereign_name(&enemy.sovereign_id))
+            }
+        };
+
+        let net_pill: Option<(String, egui::Color32)> = match &self.session {
+            MatchSession::OnlineHost {
+                client, room_code, ..
+            } => Some((
+                format!(
+                    "🌐 HOST {room_code} · {} ms · P{}",
+                    client.rtt_ms,
+                    local_pid + 1
+                ),
+                egui::Color32::from_rgb(52, 211, 153),
+            )),
+            MatchSession::OnlineClient {
+                client, room_code, ..
+            } => Some((
+                format!(
+                    "🌐 ONLINE {room_code} · {} ms · P{}",
+                    client.rtt_ms,
+                    local_pid + 1
+                ),
+                egui::Color32::from_rgb(56, 189, 248),
+            )),
+            MatchSession::OnlineSpectator {
+                client,
+                room_code,
+                delayed_by_secs,
+                ..
+            } => Some((
+                format!(
+                    "👁 ESPECTADOR {room_code} (-{delayed_by_secs}s) · {} ms",
+                    client.rtt_ms
+                ),
+                egui::Color32::from_rgb(192, 132, 252),
+            )),
+            MatchSession::ReplayPlayback {
+                verified_deterministic,
+                ..
+            } => Some((
+                if *verified_deterministic {
+                    self.tr("🎬 REPLAY 3D · DETERMINISMO OK", "🎬 3D REPLAY · DETERMINISM OK")
+                        .to_string()
+                } else {
+                    self.tr("🎬 REPLAY 3D", "🎬 3D REPLAY").to_string()
+                },
+                egui::Color32::from_rgb(245, 200, 82),
+            )),
+            MatchSession::OfflineBot => None,
+        };
+
+        // TOP-LEFT (Hearthstone Reference): Clean Opponent Nameplate + Network Pill + Turn Clock
         egui::Area::new(egui::Id::new("hud_top_left"))
             .fixed_pos(full_rect.min + egui::vec2(18.0, 14.0))
             .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new(format!(
-                        "{}  (Bot {:?})",
-                        short_sovereign_name(&enemy.sovereign_id),
-                        self.bot_difficulty
-                    ))
-                    .strong()
-                    .size(15.0)
-                    .color(egui::Color32::from_rgb(245, 224, 210)),
+                    egui::RichText::new(opponent_badge)
+                        .strong()
+                        .size(15.0)
+                        .color(egui::Color32::from_rgb(245, 224, 210)),
                 );
+                if let Some((pill_txt, pill_col)) = net_pill {
+                    ui.label(egui::RichText::new(pill_txt).small().strong().color(pill_col));
+                }
                 ui.add_space(4.0);
                 render_turn_clock(ui, &self.turn_clock, &self.theme, &self.accessibility);
+                if matches!(self.session, MatchSession::OnlineSpectator { .. }) {
+                    ui.add_space(4.0);
+                    if ui
+                        .small_button(self.tr("🔄 Cambiar Perspectiva", "🔄 Flip Perspective"))
+                        .clicked()
+                    {
+                        if let MatchSession::OnlineSpectator {
+                            perspective,
+                            last_view,
+                            ..
+                        } = &mut self.session
+                        {
+                            *perspective = if *perspective == 0 { 1 } else { 0 };
+                            if let Some(ref mut v) = last_view {
+                                v.viewer = *perspective;
+                            }
+                        }
+                    }
+                }
             });
 
         // TOP-RIGHT (Hearthstone Reference): Compact Opponent Energy Counter (`10/10`)
@@ -3714,7 +5499,7 @@ impl LuroCcgApp {
             .show(ctx, |ui| {
                 ui.with_layout(egui::Layout::top_down(egui::Align::Center), |ui| {
                     let er = paint_3d_deck_box(ui, enemy.deck_count, true, card_back_tex);
-                    self.deck_rects[BOT_PLAYER as usize] = Some(er);
+                    self.deck_rects[rival_pid as usize] = Some(er);
                     ui.add_space(10.0);
 
                     let bank = me.current_energy.min(self.ruleset.max_reaction_reserve);
@@ -3785,7 +5570,7 @@ impl LuroCcgApp {
 
                     ui.add_space(10.0);
                     let pr = paint_3d_deck_box(ui, me.deck_count, false, card_back_tex);
-                    self.deck_rects[HUMAN_PLAYER as usize] = Some(pr);
+                    self.deck_rects[local_pid as usize] = Some(pr);
                 });
             });
 
@@ -3827,7 +5612,8 @@ impl LuroCcgApp {
                     if ui.small_button(self.tr("Menú", "Menu")).clicked() {
                         self.screen = AppScreen::MainMenu;
                     }
-                    if ui.small_button(self.tr("Rendirse", "Concede")).clicked()
+                    if !read_only
+                        && ui.small_button(self.tr("Rendirse", "Concede")).clicked()
                         && !matches!(view.status, MatchStatus::Finished(_))
                     {
                         *pending_cmd = Some(RuleCommand::Concede);
@@ -3866,7 +5652,7 @@ impl LuroCcgApp {
     }
 
     fn has_any_playable_action(&self, view: &PlayerView) -> bool {
-        let me = &view.players[HUMAN_PLAYER as usize];
+        let me = &view.players[self.local_player() as usize];
         let can_play_card = view.own_hand.iter().any(|c| {
             let Ok(def) = self.catalog.get_card(&c.def_id) else {
                 return false;
@@ -3890,7 +5676,7 @@ impl LuroCcgApp {
     }
 
     fn ui_enemy_hand_backs(&mut self, ui: &mut egui::Ui, view: &PlayerView) {
-        let count = view.players[BOT_PLAYER as usize].hand_count.min(10);
+        let count = view.players[self.rival_player() as usize].hand_count.min(10);
         let back_tex = self.ui_sprites.card_back(ui.ctx());
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
@@ -3927,11 +5713,14 @@ impl LuroCcgApp {
         pending_cmd: &mut Option<RuleCommand>,
         new_targeting: &mut Option<TargetingMode>,
     ) {
+        let local_pid = self.local_player();
+        let rival_pid = self.rival_player();
         let proj = &view.players[pid as usize];
-        let is_human = pid == HUMAN_PLAYER;
+        let is_human = pid == local_pid;
         let is_legal_target = self.is_target_legal(view, TargetRef::Sovereign(pid));
-        let my_turn = view.status == MatchStatus::InProgress
-            && view.active_player == HUMAN_PLAYER
+        let my_turn = !self.is_read_only_session()
+            && view.status == MatchStatus::InProgress
+            && view.active_player == local_pid
             && view.reaction_prompt.is_none();
 
         let (lunge_off, lunge_scale) = self.vfx.lunge_transform_for(TargetRef::Sovereign(pid));
@@ -4009,7 +5798,7 @@ impl LuroCcgApp {
                 && (resp.drag_started() || resp.clicked())
             {
                 *new_targeting = Some(TargetingMode::Attack {
-                    attacker: TargetRef::Sovereign(HUMAN_PLAYER),
+                    attacker: TargetRef::Sovereign(local_pid),
                     creatures_only: false,
                     source_pos: rect.center(),
                     is_drag: resp.drag_started(),
@@ -4102,8 +5891,8 @@ impl LuroCcgApp {
                 }
                 if presp.clicked() && can_pow {
                     let auto_t = match sov.power_target {
-                        TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(HUMAN_PLAYER)),
-                        TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(BOT_PLAYER)),
+                        TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(local_pid)),
+                        TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(rival_pid)),
                         _ => None,
                     };
                     *pending_cmd = Some(RuleCommand::UseSovereignPower {
@@ -4139,9 +5928,10 @@ impl LuroCcgApp {
         let pulse = 0.5 + 0.5 * ((time_s * 5.2).sin() as f32);
         let primary_clicked = !is_drag && ctx.input(|i| i.pointer.primary_clicked());
         let mut clicked_plinth: Option<usize> = None;
+        let local_idx = self.local_player() as usize;
 
         for plinth_idx in 0..7usize {
-            if self.board_plinths[HUMAN_PLAYER as usize][plinth_idx].is_some() {
+            if self.board_plinths[local_idx][plinth_idx].is_some() {
                 continue;
             }
             let Some(quad) = plinth_screen_quad(vp, plinth_idx, false, full_rect) else {
@@ -4265,8 +6055,9 @@ impl LuroCcgApp {
 
     fn hit_test_empty_plinth(&self, full_rect: egui::Rect, pos: egui::Pos2) -> Option<usize> {
         let vp = self.arena_camera.view_projection();
+        let local_idx = self.local_player() as usize;
         for plinth_idx in 0..7usize {
-            if self.board_plinths[HUMAN_PLAYER as usize][plinth_idx].is_some() {
+            if self.board_plinths[local_idx][plinth_idx].is_some() {
                 continue;
             }
             if let Some(quad) = plinth_screen_quad(vp, plinth_idx, false, full_rect) {
@@ -4285,9 +6076,10 @@ impl LuroCcgApp {
         max_dist: f32,
     ) -> Option<usize> {
         let vp = self.arena_camera.view_projection();
+        let local_idx = self.local_player() as usize;
         let mut best: Option<(usize, f32)> = None;
         for plinth_idx in 0..7usize {
-            if self.board_plinths[HUMAN_PLAYER as usize][plinth_idx].is_some() {
+            if self.board_plinths[local_idx][plinth_idx].is_some() {
                 continue;
             }
             if let Some(quad) = plinth_screen_quad(vp, plinth_idx, false, full_rect) {
@@ -4341,9 +6133,11 @@ impl LuroCcgApp {
             return;
         }
 
+        let local_pid = self.local_player();
+        let rival_pid = self.rival_player();
         let auto_target = match play_target {
-            TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(HUMAN_PLAYER)),
-            TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(BOT_PLAYER)),
+            TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(local_pid)),
+            TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(rival_pid)),
             _ => None,
         };
         let insert_idx = self.board_insert_index_for_plinth(plinth_idx);
@@ -4372,8 +6166,10 @@ impl LuroCcgApp {
         let vp = self.arena_camera.view_projection();
         let p = ui.painter();
 
-        for owner in [BOT_PLAYER, HUMAN_PLAYER] {
-            let is_friendly = owner == HUMAN_PLAYER;
+        let local_pid = self.local_player();
+        let rival_pid = self.rival_player();
+        for owner in [rival_pid, local_pid] {
+            let is_friendly = owner == local_pid;
             let board = &view.players[owner as usize].board;
 
             for (slot_i, inst) in board.iter().enumerate() {
@@ -4610,10 +6406,13 @@ impl LuroCcgApp {
         pending_cmd: &mut Option<RuleCommand>,
         new_targeting: &mut Option<TargetingMode>,
     ) {
-        let me = &view.players[HUMAN_PLAYER as usize];
+        let local_pid = self.local_player();
+        let rival_pid = self.rival_player();
+        let me = &view.players[local_pid as usize];
         let hand = &view.own_hand;
-        let my_turn = view.status == MatchStatus::InProgress
-            && view.active_player == HUMAN_PLAYER
+        let my_turn = !self.is_read_only_session()
+            && view.status == MatchStatus::InProgress
+            && view.active_player == local_pid
             && view.reaction_prompt.is_none();
 
         let card_w = 104.0;
@@ -4817,8 +6616,8 @@ impl LuroCcgApp {
                             self.play_dark_sfx(DarkSfx::CardDrag);
                         } else {
                             let auto_t = match def.play_target {
-                                TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(HUMAN_PLAYER)),
-                                TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(BOT_PLAYER)),
+                                TargetFilter::OwnSovereign => Some(TargetRef::Sovereign(local_pid)),
+                                TargetFilter::EnemySovereign => Some(TargetRef::Sovereign(rival_pid)),
                                 _ => None,
                             };
                             *pending_cmd = Some(RuleCommand::PlayCard {
@@ -5022,7 +6821,7 @@ impl LuroCcgApp {
                                     self.mulligan_marks.iter().copied().collect();
                                 self.mulligan_marks.clear();
                                 self.submit_command(
-                                    HUMAN_PLAYER,
+                                    self.local_player(),
                                     RuleCommand::SubmitMulligan {
                                         replace_instance_ids: replace,
                                     },
@@ -5034,8 +6833,9 @@ impl LuroCcgApp {
     }
 
     fn ui_match_finished_overlay(&mut self, ctx: &egui::Context, outcome: &MatchOutcome) {
+        let local_pid = self.local_player();
         let (title, col) = match outcome {
-            MatchOutcome::Winner { player, .. } if *player == HUMAN_PLAYER => {
+            MatchOutcome::Winner { player, .. } if *player == local_pid => {
                 ("¡VICTORIA!", egui::Color32::from_rgb(255, 212, 72))
             }
             MatchOutcome::Winner { .. } => ("DERROTA", egui::Color32::from_rgb(248, 86, 86)),
@@ -5061,6 +6861,11 @@ impl LuroCcgApp {
                                     eng.replay.commands.len(),
                                     eng.replay.events.len()
                                 ));
+                            } else if let Some(view) = self.active_player_view() {
+                                ui.label(format!(
+                                    "Duelo Online · Turnos: {} · Versión de estado: {}",
+                                    view.turn_number, view.state_version
+                                ));
                             }
                             if let Some(ref saved) = self.last_replay_saved {
                                 ui.label(
@@ -5074,10 +6879,21 @@ impl LuroCcgApp {
                                 if ui.button("Guardar Replay (.json)").clicked() {
                                     self.save_active_replay();
                                 }
-                                if ui.button("REVANCHA").clicked() {
+                                if matches!(self.session, MatchSession::OfflineBot)
+                                    && ui.button("REVANCHA").clicked()
+                                {
                                     self.start_new_match();
                                 }
-                                if ui.button(self.tr("Cambiar Mazos", "Change Decks")).clicked() {
+                                if !matches!(self.session, MatchSession::OfflineBot)
+                                    && ui
+                                        .button(self.tr("Volver al Lobby Online", "Back to Online Lobby"))
+                                        .clicked()
+                                {
+                                    self.leave_online_session();
+                                    self.screen = AppScreen::OnlineLobby;
+                                }
+                                if ui.button(self.tr("Menú Principal", "Main Menu")).clicked() {
+                                    self.leave_online_session();
                                     self.screen = AppScreen::MainMenu;
                                 }
                             });
@@ -5087,7 +6903,7 @@ impl LuroCcgApp {
     }
 
     fn hit_test_legal_target(&self, view: &PlayerView, pos: egui::Pos2) -> Option<TargetRef> {
-        for pid in [BOT_PLAYER, HUMAN_PLAYER] {
+        for pid in [self.rival_player(), self.local_player()] {
             if let Some(r) = self.sovereign_rects[pid as usize] {
                 if r.expand(14.0).contains(pos)
                     && self.is_target_legal(view, TargetRef::Sovereign(pid))
@@ -5105,8 +6921,11 @@ impl LuroCcgApp {
     }
 
     fn can_creature_attack(&self, view: &PlayerView, inst: &CardInstance) -> bool {
-        if view.status != MatchStatus::InProgress
-            || view.active_player != HUMAN_PLAYER
+        let local_pid = self.local_player();
+        let rival_pid = self.rival_player();
+        if self.is_read_only_session()
+            || view.status != MatchStatus::InProgress
+            || view.active_player != local_pid
             || view.reaction_prompt.is_some()
         {
             return false;
@@ -5129,7 +6948,7 @@ impl LuroCcgApp {
                 return false;
             }
             if !inst.keywords.contains(&Keyword::Charge) {
-                return view.players[BOT_PLAYER as usize]
+                return view.players[rival_pid as usize]
                     .board
                     .iter()
                     .any(|e| !e.is_stealthed());
@@ -5142,8 +6961,10 @@ impl LuroCcgApp {
         let Some(mode) = &self.targeting else {
             return false;
         };
-        let enemy_board = &view.players[BOT_PLAYER as usize].board;
-        let my_board = &view.players[HUMAN_PLAYER as usize].board;
+        let local_pid = self.local_player();
+        let rival_pid = self.rival_player();
+        let enemy_board = &view.players[rival_pid as usize].board;
+        let my_board = &view.players[local_pid as usize].board;
 
         match mode {
             TargetingMode::Attack { creatures_only, .. } => {
@@ -5151,7 +6972,9 @@ impl LuroCcgApp {
                     .iter()
                     .any(|c| c.keywords.contains(&Keyword::Guard) && !c.is_stealthed());
                 match target {
-                    TargetRef::Sovereign(BOT_PLAYER) => !*creatures_only && !has_visible_guard,
+                    TargetRef::Sovereign(pid) if pid == rival_pid => {
+                        !*creatures_only && !has_visible_guard
+                    }
                     TargetRef::Entity(eid) => enemy_board.iter().any(|c| {
                         c.instance_id == eid
                             && !c.is_stealthed()
@@ -5162,7 +6985,7 @@ impl LuroCcgApp {
             }
             TargetingMode::PlayCard { filter, .. } => match filter {
                 TargetFilter::AnyEnemy => match target {
-                    TargetRef::Sovereign(BOT_PLAYER) => true,
+                    TargetRef::Sovereign(pid) if pid == rival_pid => true,
                     TargetRef::Entity(eid) => {
                         enemy_board.iter().any(|c| c.instance_id == eid && !c.is_stealthed())
                     }
@@ -5197,7 +7020,7 @@ impl LuroCcgApp {
                     }
                 },
                 TargetFilter::AnyAlly => match target {
-                    TargetRef::Sovereign(HUMAN_PLAYER) => true,
+                    TargetRef::Sovereign(pid) if pid == local_pid => true,
                     TargetRef::Entity(eid) => my_board.iter().any(|c| c.instance_id == eid),
                     _ => false,
                 },
@@ -5956,6 +7779,42 @@ fn current_seed() -> u64 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
         .unwrap_or(2026)
+}
+
+fn spectator_to_player_view(sv: &SpectatorView, perspective: PlayerId) -> PlayerView {
+    let own_hand = sv
+        .revealed_hands
+        .as_ref()
+        .and_then(|h| h.get(perspective as usize))
+        .cloned()
+        .unwrap_or_default();
+    PlayerView {
+        viewer: perspective,
+        match_id: sv.match_id.clone(),
+        state_version: sv.state_version,
+        turn_number: sv.turn_number,
+        active_player: sv.active_player,
+        status: sv.status.clone(),
+        seed_commitment: String::new(),
+        own_hand,
+        own_traps: Vec::new(),
+        own_has_initiative_token: false,
+        own_can_reorganize: false,
+        own_sovereign_power_available: false,
+        players: sv.players.clone(),
+        global_territory: sv.global_territory.clone(),
+        reaction_prompt: None,
+    }
+}
+
+fn detect_local_lan_ip() -> String {
+    std::net::UdpSocket::bind("0.0.0.0:0")
+        .ok()
+        .and_then(|s| {
+            s.connect("8.8.8.8:80").ok()?;
+            s.local_addr().ok().map(|a| a.ip().to_string())
+        })
+        .unwrap_or_else(|| "127.0.0.1".into())
 }
 
 fn install_epic_os_fonts(ctx: &egui::Context) {

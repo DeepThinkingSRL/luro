@@ -5,12 +5,15 @@
 
 use crate::NetError;
 use luro_rules::{
-    MatchReplay, PlayerId, PlayerView, RuleCommandEnvelope, RuleEvent, SpectatorView,
+    CardDefId, MatchReplay, PlayerId, PlayerView, RuleCommandEnvelope, RuleEvent, SpectatorView,
 };
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::net::TcpStream;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
@@ -52,6 +55,14 @@ pub enum ClientWireMessage {
         match_id: String,
         reveal_hands_token: Option<String>,
     },
+    /// Joins an open private/LAN match lobby as Guest (Player 1) with their own Sovereign & Deck.
+    JoinPrivateRoom {
+        room_code: String,
+        player_name: String,
+        sovereign_id: String,
+        deck_cards: Vec<CardDefId>,
+        session_token: String,
+    },
     /// Lightweight keepalive ping with client timestamp in ms for RTT/p95 tracking.
     Heartbeat { client_time_ms: u64 },
 }
@@ -59,6 +70,19 @@ pub enum ClientWireMessage {
 /// Authoritative responses pushed from `AuthoritativeMatchServer` to connected clients.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ServerWireMessage {
+    /// Host or guest waiting inside an open private/LAN room before the match starts.
+    LobbyWaiting {
+        room_code: String,
+        match_id: String,
+        host_name: String,
+        host_sovereign: String,
+    },
+    /// Live opponent connection status update (joined, dropped, reconnected).
+    OpponentStatus {
+        connected: bool,
+        player_name: String,
+        reconnecting: bool,
+    },
     Authenticated {
         player: PlayerId,
         match_id: String,
@@ -226,6 +250,76 @@ pub fn decode_ws_frame<R: Read>(reader: &mut R) -> Result<WsFrame, NetError> {
     Ok(WsFrame { opcode, payload })
 }
 
+/// Non-corrupting short-timeout WebSocket frame decoder for responsive full-duplex loops.
+/// Returns `Ok(None)` if no frame starts within `poll_timeout`; once byte 0 is read, reads the
+/// complete frame with a generous timeout so frames are never partially consumed.
+pub fn decode_ws_frame_try(
+    stream: &mut TcpStream,
+    poll_timeout: Duration,
+) -> Result<Option<WsFrame>, NetError> {
+    let _ = stream.set_read_timeout(Some(poll_timeout));
+    let mut first = [0u8; 1];
+    match stream.read(&mut first) {
+        Ok(0) => return Err(NetError::InvalidAddress("websocket closed by peer".into())),
+        Ok(_) => {}
+        Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+            return Ok(None);
+        }
+        Err(e) => return Err(NetError::Io(e)),
+    }
+
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut second = [0u8; 1];
+    stream.read_exact(&mut second)?;
+    let opcode = match first[0] & 0x0F {
+        0x1 => WsOpcode::Text,
+        0x2 => WsOpcode::Binary,
+        0x8 => WsOpcode::Close,
+        0x9 => WsOpcode::Ping,
+        0xA => WsOpcode::Pong,
+        other => {
+            return Err(NetError::InvalidAddress(format!(
+                "unsupported ws opcode 0x{other:x}"
+            )));
+        }
+    };
+    let masked = (second[0] & 0x80) != 0;
+    let len_code = second[0] & 0x7F;
+    let payload_len: usize = match len_code {
+        0..=125 => len_code as usize,
+        126 => {
+            let mut b = [0u8; 2];
+            stream.read_exact(&mut b)?;
+            u16::from_be_bytes(b) as usize
+        }
+        _ => {
+            let mut b = [0u8; 8];
+            stream.read_exact(&mut b)?;
+            u64::from_be_bytes(b) as usize
+        }
+    };
+    if payload_len > 4 * 1024 * 1024 {
+        return Err(NetError::InvalidAddress(
+            "ws frame exceeds 4 MiB limit".into(),
+        ));
+    }
+    let mask_key = if masked {
+        let mut k = [0u8; 4];
+        stream.read_exact(&mut k)?;
+        k
+    } else {
+        [0u8; 4]
+    };
+    let mut payload = vec![0u8; payload_len];
+    stream.read_exact(&mut payload)?;
+    if masked {
+        for (i, b) in payload.iter_mut().enumerate() {
+            *b ^= mask_key[i & 3];
+        }
+    }
+    Ok(Some(WsFrame { opcode, payload }))
+}
+
 /// Synchronous RFC 6455 WebSocket client for connecting to an `AuthoritativeMatchServer`.
 pub struct MatchWsClient {
     stream: TcpStream,
@@ -318,6 +412,403 @@ impl MatchWsClient {
             }
         }
     }
+}
+
+/// Live connection status reported by `AsyncMatchWsClient`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WsConnState {
+    Connecting,
+    LobbyWaiting {
+        room_code: String,
+    },
+    Connected {
+        player: Option<PlayerId>,
+        match_id: String,
+    },
+    Reconnecting {
+        attempt: u32,
+        max_attempts: u32,
+        next_retry_secs: f32,
+    },
+    Disconnected(String),
+}
+
+/// Initial handshake intent for `AsyncMatchWsClient`.
+#[derive(Debug, Clone)]
+pub enum WsClientIntent {
+    Authenticate {
+        session_token: String,
+        match_id: String,
+    },
+    JoinPrivateRoom {
+        room_code: String,
+        player_name: String,
+        sovereign_id: String,
+        deck_cards: Vec<CardDefId>,
+        session_token: String,
+    },
+    WatchAsSpectator {
+        match_id: String,
+        reveal_hands_token: Option<String>,
+    },
+}
+
+/// Non-blocking events drained by the UI/game loop each frame from `AsyncMatchWsClient`.
+#[derive(Debug, Clone)]
+pub enum ClientNetEvent {
+    StateChanged(WsConnState),
+    ServerMessage(ServerWireMessage),
+    LatencyUpdated {
+        rtt_ms: u32,
+        server_turn_clock_secs: u32,
+    },
+    Error(String),
+}
+
+/// Background-threaded RFC 6455 WebSocket match client with zero UI blocking,
+/// automatic `ReconnectPolicy` exponential backoff, and live Heartbeat RTT measurement.
+pub struct AsyncMatchWsClient {
+    tx_out: Sender<ClientWireMessage>,
+    rx_in: Receiver<ClientNetEvent>,
+    shutdown: Arc<AtomicBool>,
+    pub state: WsConnState,
+    pub rtt_ms: u32,
+    pub server_turn_clock_secs: u32,
+}
+
+impl AsyncMatchWsClient {
+    pub fn spawn(
+        server_addr: String,
+        path: String,
+        intent: WsClientIntent,
+        reconnect_policy: ReconnectPolicy,
+    ) -> Self {
+        let (tx_out, rx_out) = mpsc::channel::<ClientWireMessage>();
+        let (tx_in, rx_in) = mpsc::channel::<ClientNetEvent>();
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let run_flag = Arc::clone(&shutdown);
+
+        std::thread::spawn(move || {
+            run_async_ws_worker(
+                server_addr,
+                path,
+                intent,
+                reconnect_policy,
+                rx_out,
+                tx_in,
+                run_flag,
+            );
+        });
+
+        Self {
+            tx_out,
+            rx_in,
+            shutdown,
+            state: WsConnState::Connecting,
+            rtt_ms: 0,
+            server_turn_clock_secs: 0,
+        }
+    }
+
+    /// Queues an authoritative gameplay command or wire message without blocking the render thread.
+    pub fn send(&self, msg: ClientWireMessage) -> bool {
+        self.tx_out.send(msg).is_ok()
+    }
+
+    /// Drains all incoming server messages & connection state updates ready on this frame.
+    pub fn poll_events(&mut self) -> Vec<ClientNetEvent> {
+        let mut out = Vec::new();
+        while let Ok(ev) = self.rx_in.try_recv() {
+            match &ev {
+                ClientNetEvent::StateChanged(st) => self.state = st.clone(),
+                ClientNetEvent::LatencyUpdated {
+                    rtt_ms,
+                    server_turn_clock_secs,
+                } => {
+                    self.rtt_ms = *rtt_ms;
+                    self.server_turn_clock_secs = *server_turn_clock_secs;
+                }
+                _ => {}
+            }
+            out.push(ev);
+        }
+        out
+    }
+
+    pub fn disconnect(&self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for AsyncMatchWsClient {
+    fn drop(&mut self) {
+        self.shutdown.store(true, Ordering::SeqCst);
+    }
+}
+
+fn now_epoch_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+fn run_async_ws_worker(
+    server_addr: String,
+    path: String,
+    intent: WsClientIntent,
+    mut policy: ReconnectPolicy,
+    rx_out: Receiver<ClientWireMessage>,
+    tx_in: Sender<ClientNetEvent>,
+    shutdown: Arc<AtomicBool>,
+) {
+    let mut authed_session: Option<(String, String, Option<PlayerId>)> = None; // (token, match_id, player)
+    let mut has_ever_authenticated = false;
+    let mut mask_counter: u32 = 0x2468_ACE1;
+
+    while !shutdown.load(Ordering::SeqCst) {
+        if !has_ever_authenticated {
+            let _ = tx_in.send(ClientNetEvent::StateChanged(WsConnState::Connecting));
+        }
+
+        let conn_res = MatchWsClient::connect(&server_addr, &path);
+        let mut client = match conn_res {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = tx_in.send(ClientNetEvent::Error(format!("Connect error: {e}")));
+                if let Some(delay) = policy.next_backoff_secs() {
+                    let _ = tx_in.send(ClientNetEvent::StateChanged(WsConnState::Reconnecting {
+                        attempt: policy.attempts,
+                        max_attempts: policy.max_attempts,
+                        next_retry_secs: delay,
+                    }));
+                    if !sleep_interruptible(Duration::from_secs_f32(delay), &shutdown) {
+                        break;
+                    }
+                    continue;
+                } else {
+                    let _ = tx_in.send(ClientNetEvent::StateChanged(WsConnState::Disconnected(
+                        format!("Could not reach {server_addr}: {e}"),
+                    )));
+                    break;
+                }
+            }
+        };
+
+        // Send initial handshake or seamless Reconnect delta request!
+        let init_msg = if has_ever_authenticated {
+            if let Some((ref tok, ref mid, Some(_))) = authed_session {
+                policy.build_reconnect_message(tok, mid)
+            } else {
+                build_intent_message(&intent)
+            }
+        } else {
+            build_intent_message(&intent)
+        };
+
+        if let Err(e) = client.send_message(&init_msg) {
+            let _ = tx_in.send(ClientNetEvent::Error(format!("Handshake send failed: {e}")));
+            continue;
+        }
+
+        let mut last_heartbeat = Instant::now();
+        let mut disconnect_reason = String::new();
+
+        while !shutdown.load(Ordering::SeqCst) {
+            // 1. Drain outbound gameplay commands immediately
+            let mut write_failed = false;
+            while let Ok(out_msg) = rx_out.try_recv() {
+                if let Err(e) = client.send_message(&out_msg) {
+                    disconnect_reason = format!("Send failed: {e}");
+                    write_failed = true;
+                    break;
+                }
+            }
+            if write_failed {
+                break;
+            }
+
+            // 2. Periodic Heartbeat every 2.0s for live RTT ms & turn clock sync
+            if last_heartbeat.elapsed() >= Duration::from_secs(2) {
+                last_heartbeat = Instant::now();
+                if let Err(e) = client.send_message(&ClientWireMessage::Heartbeat {
+                    client_time_ms: now_epoch_ms(),
+                }) {
+                    disconnect_reason = format!("Heartbeat failed: {e}");
+                    break;
+                }
+            }
+
+            // 3. Poll incoming server frames (25ms slice, zero corruption)
+            match decode_ws_frame_try(&mut client.stream, Duration::from_millis(25)) {
+                Ok(None) => {}
+                Ok(Some(frame)) => match frame.opcode {
+                    WsOpcode::Text => match serde_json::from_slice::<ServerWireMessage>(&frame.payload) {
+                        Ok(msg) => {
+                            match &msg {
+                                ServerWireMessage::LobbyWaiting { room_code, .. } => {
+                                    policy.attempts = 0;
+                                    let _ = tx_in.send(ClientNetEvent::StateChanged(
+                                        WsConnState::LobbyWaiting {
+                                            room_code: room_code.clone(),
+                                        },
+                                    ));
+                                }
+                                ServerWireMessage::Authenticated {
+                                    player,
+                                    match_id,
+                                    last_event_seq,
+                                    ..
+                                } => {
+                                    policy.record_connected(*last_event_seq);
+                                    has_ever_authenticated = true;
+                                    let tok = intent_token(&intent).unwrap_or_default();
+                                    authed_session = Some((tok, match_id.clone(), Some(*player)));
+                                    let _ = tx_in.send(ClientNetEvent::StateChanged(
+                                        WsConnState::Connected {
+                                            player: Some(*player),
+                                            match_id: match_id.clone(),
+                                        },
+                                    ));
+                                }
+                                ServerWireMessage::EventsDelta { events, .. } => {
+                                    if let Some(last) = events.last() {
+                                        policy.record_connected(last.seq);
+                                    }
+                                }
+                                ServerWireMessage::SpectatorSnapshot { view, .. } => {
+                                    policy.attempts = 0;
+                                    has_ever_authenticated = true;
+                                    let _ = tx_in.send(ClientNetEvent::StateChanged(
+                                        WsConnState::Connected {
+                                            player: None,
+                                            match_id: view.match_id.clone(),
+                                        },
+                                    ));
+                                }
+                                ServerWireMessage::HeartbeatAck {
+                                    client_time_ms,
+                                    server_turn_clock_secs,
+                                } => {
+                                    let rtt = now_epoch_ms().saturating_sub(*client_time_ms) as u32;
+                                    let _ = tx_in.send(ClientNetEvent::LatencyUpdated {
+                                        rtt_ms: rtt.min(9999),
+                                        server_turn_clock_secs: *server_turn_clock_secs,
+                                    });
+                                    continue;
+                                }
+                                _ => {}
+                            }
+                            let _ = tx_in.send(ClientNetEvent::ServerMessage(msg));
+                        }
+                        Err(e) => {
+                            let _ = tx_in.send(ClientNetEvent::Error(format!("JSON decode error: {e}")));
+                        }
+                    },
+                    WsOpcode::Ping => {
+                        mask_counter = mask_counter.wrapping_mul(1664525).wrapping_add(1013904223);
+                        let pong = encode_ws_frame(
+                            WsOpcode::Pong,
+                            &frame.payload,
+                            true,
+                            mask_counter.to_be_bytes(),
+                        );
+                        let _ = client.stream.write_all(&pong);
+                        let _ = client.stream.flush();
+                    }
+                    WsOpcode::Close => {
+                        disconnect_reason = "Server closed connection".into();
+                        break;
+                    }
+                    _ => {}
+                },
+                Err(e) => {
+                    disconnect_reason = format!("{e}");
+                    break;
+                }
+            }
+        }
+
+        if shutdown.load(Ordering::SeqCst) {
+            let close = encode_ws_frame(WsOpcode::Close, &[], true, [7, 8, 9, 10]);
+            let _ = client.stream.write_all(&close);
+            let _ = tx_in.send(ClientNetEvent::StateChanged(WsConnState::Disconnected(
+                "Disconnected".into(),
+            )));
+            break;
+        }
+
+        if let Some(delay) = policy.next_backoff_secs() {
+            let _ = tx_in.send(ClientNetEvent::StateChanged(WsConnState::Reconnecting {
+                attempt: policy.attempts,
+                max_attempts: policy.max_attempts,
+                next_retry_secs: delay,
+            }));
+            if !sleep_interruptible(Duration::from_secs_f32(delay), &shutdown) {
+                break;
+            }
+        } else {
+            let _ = tx_in.send(ClientNetEvent::StateChanged(WsConnState::Disconnected(
+                if disconnect_reason.is_empty() {
+                    "Reconnection attempts exhausted".into()
+                } else {
+                    disconnect_reason
+                },
+            )));
+            break;
+        }
+    }
+}
+
+fn build_intent_message(intent: &WsClientIntent) -> ClientWireMessage {
+    match intent {
+        WsClientIntent::Authenticate {
+            session_token,
+            match_id,
+        } => ClientWireMessage::Authenticate {
+            session_token: session_token.clone(),
+            match_id: match_id.clone(),
+        },
+        WsClientIntent::JoinPrivateRoom {
+            room_code,
+            player_name,
+            sovereign_id,
+            deck_cards,
+            session_token,
+        } => ClientWireMessage::JoinPrivateRoom {
+            room_code: room_code.clone(),
+            player_name: player_name.clone(),
+            sovereign_id: sovereign_id.clone(),
+            deck_cards: deck_cards.clone(),
+            session_token: session_token.clone(),
+        },
+        WsClientIntent::WatchAsSpectator {
+            match_id,
+            reveal_hands_token,
+        } => ClientWireMessage::WatchAsSpectator {
+            match_id: match_id.clone(),
+            reveal_hands_token: reveal_hands_token.clone(),
+        },
+    }
+}
+
+fn intent_token(intent: &WsClientIntent) -> Option<String> {
+    match intent {
+        WsClientIntent::Authenticate { session_token, .. }
+        | WsClientIntent::JoinPrivateRoom { session_token, .. } => Some(session_token.clone()),
+        WsClientIntent::WatchAsSpectator { .. } => None,
+    }
+}
+
+fn sleep_interruptible(dur: Duration, shutdown: &AtomicBool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < dur {
+        if shutdown.load(Ordering::SeqCst) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(40));
+    }
+    !shutdown.load(Ordering::SeqCst)
 }
 
 /// Performs server-side RFC 6455 HTTP Upgrade handshake on an accepted `TcpStream`.

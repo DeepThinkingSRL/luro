@@ -1,8 +1,8 @@
 # Luro Engine — Session Handoff (Checkpoint de Progreso)
 
-> **Última actualización:** 2026-12-07  
+> **Última actualización:** 2026-12-08  
 > **Rama base:** `main`  
-> **Estado del workspace:** Limpio, compila con 0 warnings, `110/110` tests en verde (`cargo test --workspace`), **16 crates Rust**, **Planes Maestros v1.0–v5.0 COMPLETADOS AL 100% ✅ (8/8 Sprints v5.0)**: `luro-rules`, `luro-ui`, `luro-stdlib::tabletop`, shaders de cartas, `luro-audio` v2, `luro-net` v2, `.lpak` v3 CDN streaming, `Rules & Cards Studio` en `luro-editor`, `luro-mcp` (22 tools), y **Vertical Slice verificado E2E de *Eternum* (`examples/eternum_vertical_slice/`)** (60 cartas, 2 Soberanos, 47%/53% balance verificado en 100 partidas con P0=49%, arena 2.5D/3D PBR QA `A+`, online 1v1 autoritativo y `.lpak` v3).
+> **Estado del workspace:** Limpio, compila con 0 warnings, `117/117` tests en verde (`cargo test --workspace`), **16 crates Rust**, **Planes Maestros v1.0–v6.0 COMPLETADOS AL 100% ✅ (incluye Etapa 3 Online 1v1 + Replays 3D)**: `luro-rules`, `luro-ui`, `luro-stdlib::tabletop`, shaders de cartas, `luro-audio` v2 (banco dark-fantasy + música adaptativa 3 capas), `luro-net` v2 (`LiveMatchHost` WebSocket full-duplex push 2P, salas privadas/LAN, `AsyncMatchWsClient` con reconexión automática), `.lpak` v3 CDN streaming, `Rules & Cards Studio`, `luro-mcp` (22 tools), y **Vertical Slice AAA de *Eternum* (`luro-ccg`)** con UI esculpida, tablero PBR MSAA 4x/Bloom/SSAO, bestias 3D articuladas GPU-skinned + `.glb`, constructor `LURO1-...`, Lobby Online 1v1, Espectador diferido y Visor de Replays 3D determinista.
 
 ---
 
