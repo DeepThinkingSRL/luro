@@ -1,0 +1,3 @@
+# False positive: the RFC 6455 sample Sec-WebSocket-Key nonce ("the sample nonce" in base64),
+# a public value from the WebSocket spec used by the match client handshake. Not a credential.
+516ee91489bdfc4867dcb7ef489d361f2a35c56a:crates/luro-net/src/ws.rs:generic-api-key:241
