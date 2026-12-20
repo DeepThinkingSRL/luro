@@ -47,9 +47,9 @@ slice in `examples/eternum_vertical_slice`. It has no hosted service and no cust
   `GENERATIVE_ARCHITECTURE.md` (design notes for the Vault and "Resolve-Before-Generate").
 - **Branch model:** `main` only. There is no dev or prod environment and nothing is deployed.
 - **CI and release (`.github/workflows/`):**
-  - `ci.yml` runs on every pull request and on push to `main`: gitleaks, a format and lint report,
-    and build, test and CLI smoke on Linux, Windows and macOS, plus a `wasm32` check. It publishes
-    nothing.
+  - `ci.yml` runs on every pull request and on push to `main`: gitleaks,
+    build, test and CLI smoke on Linux, Windows and macOS (blocking), plus a `wasm32` check,
+    `cargo audit`, rustfmt and clippy (not blocking yet). It publishes nothing.
   - `release.yml` runs only on a `v*` tag push or a manual run. It builds `luro-editor` and `luro`
     in release mode on three OSes and uploads the archives as **workflow artifacts**. It does not
     create a GitHub Release and does not publish crates.
@@ -102,8 +102,12 @@ Known debt).
 - 2026-12-20 — **Clippy:** `cargo clippy --workspace --all-targets` reports about 80 distinct
   warnings in 11 crates (most in `luro-editor` and `luro-render`); with `-D warnings` it stops at
   `luro-rules`. CI reports it without blocking until it is clean.
-- 2026-12-20 — **Dependency audit:** `cargo audit` had never run here. CI now runs it without
-  blocking; no baseline was measured locally. No `cargo deny` (licenses, sources).
+- 2026-12-20 — **Dependency audit:** `cargo audit` (first run, in CI) reports 9 vulnerabilities in
+  `serde_json` and `zip`, plus 15 warnings (unsound `heapless`, yanked `serde`/`ttf-parser` versions, unmaintained
+  `paste`). CI reports it without blocking; upgrade in a separate PR. No `cargo deny`.
+- 2026-12-20 — **wasm32 check fails:** `cargo check -p luro-core -p luro-input --target
+  wasm32-unknown-unknown` fails because `uuid` has no randomness feature for that target. It has
+  failed on `main` since at least 2026-12-07; CI runs it without blocking.
 - 2026-12-20 — **Toolchain not pinned:** no `rust-toolchain.toml`; CI and release use floating
   `stable`.
 - 2026-12-20 — **Workflows:** `release.yml` uses `actions/checkout@v4` and `upload-artifact@v4`
