@@ -4,12 +4,34 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  gitleaks:
+    name: Secrets (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Full history. Its one finding on 2026-12-20 was a false positive, allowlisted by
+      # fingerprint in .gitleaksignore (CONTEXT.md, Security history).
+      - name: gitleaks (full history, values redacted)
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git /repo --redact --no-banner --verbose \
+            --gitleaks-ignore-path /repo/.gitleaksignore
+
   check-and-test:
     name: Build, Test & Smoke (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
@@ -18,7 +40,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
 
@@ -43,10 +65,54 @@ jobs:
     name: Verify WASM32 WebGPU Core Targets
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - name: Check core & input crates for wasm32-unknown-unknown
         run: cargo check -p luro-core -p luro-input --target wasm32-unknown-unknown
+
+  fmt:
+    name: Format (rustfmt, not blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Reports but does not block yet: 71 files predate the standard (CONTEXT.md, Known debt).
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all -- --check
+
+  clippy:
+    name: Lint (clippy, not blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Reports but does not block yet: existing warnings predate the standard (CONTEXT.md, Known debt).
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Linux audio & windowing dev libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libasound2-dev libxkbcommon-dev libwayland-dev libx11-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+  audit:
+    name: Dependency audit (cargo-audit, not blocking)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Never run on this repo before 2026-12-20; reports until a baseline exists (CONTEXT.md, Known debt).
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v7
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+      - run: cargo audit

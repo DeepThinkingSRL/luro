@@ -20,3 +20,15 @@ Thumbs.db
 luango
 luengo
 luro.exe
+
+# Secrets (DeepThinking standard, golden rule 1). Only .env.example is tracked.
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+credentials*.json
+token*.json
+*secrets*.json
+kubeconfig*
