@@ -1,90 +1,91 @@
-# Luro Engine MCP Server (`luro-mcp`) — Guía de Conexión
+# Luro Engine MCP server (`luro-mcp`) — connection guide
 
-Conecta **Antigravity**, **Claude Desktop**, **Claude Code**, **Cursor** o **ChatGPT** directamente a **Luro Engine** mediante **Model Context Protocol (MCP · JSON-RPC 2.0 sobre `stdio`)** para diseñar, esculpir, programar, inspeccionar visualmente (capturas PNG reales en GPU), probar y exportar juegos 2D/3D completos sin reinventar el motor.
+`luro-mcp` exposes Luro Engine to AI clients (Claude Code, Claude Desktop, Cursor and any other MCP
+client) over the Model Context Protocol: JSON-RPC 2.0 on `stdio`. Clients can create and edit
+scenes, render real GPU screenshots, run QA and export builds.
 
----
-
-## 1. Instalación rápida (1 comando)
-
-Compila el binario optimizado de `luro-mcp` una sola vez:
+## 1. Build
 
 ```bash
 cargo build --release -p luro-mcp
 ```
 
-El binario quedará en:
-- Windows: `C:\projects\luro\target\release\luro-mcp.exe`
-- Linux/macOS: `./target/release/luro-mcp`
+The binary is `target/release/luro-mcp` (`luro-mcp.exe` on Windows). You can also start it through
+the CLI: `cargo run -p luro-cli -- mcp`.
 
-También puedes invocarlo vía CLI con `luro mcp` (`cargo run -p luro-cli -- mcp`).
+## 2. Client configuration
 
----
-
-## 2. Configuración para tu cliente IA
-
-Copia esto en la configuración MCP de **Antigravity**, **Claude Desktop** (`claude_desktop_config.json`), **Claude Code** (`.mcp.json`) o **Cursor** (`.cursor/mcp.json`):
+Add this to your client's MCP config (for example `.mcp.json` for Claude Code,
+`claude_desktop_config.json` for Claude Desktop, `.cursor/mcp.json` for Cursor), with the absolute
+path of your clone:
 
 ```json
 {
   "mcpServers": {
     "luro-engine": {
-      "command": "C:/projects/luro/target/release/luro-mcp.exe"
+      "command": "<path-to-luro>/target/release/luro-mcp"
     }
   }
 }
 ```
 
-*(O usando `cargo run` como en [`mcp_config.example.json`](../mcp_config.example.json).)*
+Or run it through `cargo`, as in [`mcp_config.example.json`](../mcp_config.example.json) (set `cwd`
+to your clone).
 
----
+## 3. Live-Link with the editor
 
-## 3. Modo Live-Link con el Editor 3D
+1. Open the editor: `cargo run -p luro-editor`.
+2. The top bar shows **`MCP: ON`**; the editor listens on `127.0.0.1:7799`.
+3. Save manual changes with **Ctrl+S** before editing via MCP. The server edits the file on
+   disk. Reloading the same scene preserves the camera, selection of surviving objects and
+   undo history. Save again to persist an undo. Opening a different project resets history.
+4. Stop **Play** before live editing. If a tool returns `editor_live_synced: false` during play,
+   reopen the saved scene after stopping.
+5. With the editor closed, the server works directly on project files.
 
-1. Abre el Editor visual normalmente:
-   ```bash
-   cargo run -p luro-editor
-   ```
-2. Verás el indicador **`MCP: ON`** en la barra superior (escuchando en `127.0.0.1:7799`).
-3. Guarda primero los cambios manuales con **Ctrl+S**. El MCP edita el archivo en disco. Al recargar la misma escena en modo de edición, el visor mantiene el encuadre, la selección de objetos existentes y el historial de **Ctrl+Z**. Para conservar en disco lo que deshagas, vuelve a guardar. Un proyecto distinto inicia su propio historial.
-4. Detén **Play** antes de editar en vivo. Si el editor está jugando, el servidor puede guardar cambios en disco y devolver `editor_live_synced: false`. Reabre la escena tras detener la partida.
-5. Si el Editor está cerrado, `luro-mcp` funciona igualmente en modo **headless** directo sobre los archivos del proyecto.
+## 4. Create a 3D game in two calls
 
----
+Ask your agent to preview a neon FPS with seed 42 and create a new project after you pick
+a variant. The server recognizes English and Spanish keywords and can build the world offline.
 
-## 4. Crear un juego 3D en dos llamadas
-
-Pídele a tu agente «Muéstrame un FPS de neón con semilla 42. Cuando elija la variante, crea un proyecto nuevo». El servidor entiende palabras clave en español e inglés. No necesita descargar modelos ni llamar a una API para generar el mundo.
-
-**Primero**, llama a `luro_preview_3d` con estos argumentos. Recibirás una imagen PNG de 960 × 540 renderizada en wgpu y los ajustes del mundo. La vista previa no guarda el proyecto ni modifica el editor.
+Call `luro_preview_3d` to render a 960 × 540 PNG with wgpu and inspect the world settings
+without saving or modifying the editor.
 
 ```json
 {"prompt":"FPS de neón","name":"Umbral","seed":42}
 ```
 
-**Después**, llama a `luro_create_game_3d` con los mismos argumentos y una carpeta nueva. También puedes ir directamente a este paso si no tienes un adaptador gráfico compatible.
+Call `luro_create_game_3d` with the same settings and a fresh folder. You can skip preview
+if you lack a compatible graphics adapter.
 
 ```json
 {"prompt":"FPS de neón","name":"Umbral","seed":42,"project_dir":"juegos/umbral"}
 ```
 
-| Parámetro | Uso |
+| Parameter | Meaning |
 | --- | --- |
-| `prompt` | Frase obligatoria. Por defecto se elige aventura en un bosque, o neón si se pide FPS sin ambiente. |
-| `style` | `forest`, `oasis`, `alpine` o `neon`. Tiene prioridad sobre el texto. |
-| `gameplay` | `adventure` o `fps`. Tiene prioridad sobre el texto. |
-| `seed` | Entero de 0 a 4294967295. Si se omite, se deriva de la frase. Una misma combinación de estilo, modo y semilla reproduce el relieve y la distribución. Los identificadores se crean de nuevo. |
-| `name` | Título opcional. |
-| `project_dir` | Solo para crear. Si la ruta ya existe, la herramienta se detiene sin sobrescribirla. |
+| `prompt` | Required. Defaults to forest adventure or neon for an FPS without an environment. |
+| `style` | Overrides the prompt. Choose `forest`, `oasis`, `alpine` or `neon`. |
+| `gameplay` | Overrides the prompt. Choose `adventure` or `fps`. |
+| `seed` | Integer from 0 to 4294967295, derived from the prompt if omitted. Reuse the style, mode and seed to reproduce terrain and layout with new IDs. |
+| `name` | Optional title. |
+| `project_dir` | Required for creation. Existing paths are never overwritten. |
 
-La creación incluye una auditoría y 60 fotogramas de simulación. Devuelve rutas, controles, ajustes y resultado de la auditoría. Para revisar el proyecto guardado, usa `luro_render_screenshot` con `scene_path` y `view: "player"`. La vista de aventura en la previsualización encuadra el conjunto y la de jugador sigue al héroe. Las capturas muestran el mundo sin el HUD del runtime.
+Creation includes a 60-frame simulation and returns paths, controls, settings and audit results.
+Use `luro_render_screenshot` with `scene_path` and `view: "player"` to follow the hero instead
+of seeing the adventure overview. Screenshots omit the runtime HUD.
 
-La escena queda disponible para editar en Live-Link. Puedes reutilizar los modelos con `luro_spawn_entity` mediante `builtin://halo_gate`, `builtin://spire`, `builtin://basalt`, `builtin://summit`, `builtin://desert_palm` y `builtin://meadow`. Su origen está a nivel del suelo. Para modificar una escena existente usa las herramientas de edición.
+Use Live-Link to edit the new scene. Reuse meshes with `luro_spawn_entity` and
+`builtin://halo_gate`, `builtin://spire`, `builtin://basalt`, `builtin://summit`,
+`builtin://desert_palm` or `builtin://meadow`. Their origins are at ground level.
 
-### Arte 3D con Blender
+### 3D art with Blender
 
-Para generar modelos instala Blender. En Windows el servidor busca en `Program Files/Blender Foundation`, en macOS busca en Aplicaciones y también admite el comando `blender` en el PATH. Puedes indicar la ruta del ejecutable con `LURO_BLENDER` al iniciar el MCP. La prueba local usó Blender 5.0. El editor y el jugador leen los GLB directamente.
+For model creation, install Blender in its standard Windows or macOS location, put `blender`
+on PATH or set `LURO_BLENDER` to the executable before launching MCP. The editor and player
+load GLBs directly.
 
-1. Llama a `luro_model_3d` en un proyecto existente con `luro.toml`. Por ejemplo, para crear una baliza de dos metros usa esta receta.
+1. Call `luro_model_3d` in a project containing `luro.toml`. This recipe builds a two-meter beacon.
 
 ```json
 {
@@ -99,82 +100,103 @@ Para generar modelos instala Blender. En Windows el servidor busca en `Program F
 }
 ```
 
-Cada pieza usa el centro como origen, XYZ en metros con Y hacia arriba, `rotation_deg` en grados y color sRGB. Se admiten `box`, `cylinder`, `cone`, `torus`, `gem` y `sphere`. `repeat` distribuye copias alrededor de Y. Se aceptan hasta 96 piezas y 256 objetos en total. Para generar un personaje, usa `rig: "humanoid"` y asigna un `bone` a cada pieza. Obtén una receta completa con `luro_library_3d` y `{"op":"recipe","id":"kaze"}`. Guarda una revisión nueva en `art/blender` con el .blend y la receta, y un GLB en `assets/models`. Para reutilizar una [receta del santuario](../examples/world3d/sanctuary/art/blender), añade `project_dir` al JSON.
+Each part uses its center as origin, XYZ in meters with Y up, `rotation_deg` in degrees and
+sRGB color. Supported shapes are `box`, `cylinder`, `cone`, `torus`, `gem` and `sphere`.
+Use `repeat` for radial copies around Y. Limits are 96 parts and 256 total objects.
+For characters, set `rig: "humanoid"` and give each part a `bone`. Request a complete recipe
+from `luro_library_3d` with `{"op":"recipe","id":"kaze"}`. Each revision stores the Blender
+source and recipe in `art/blender` and a GLB in `assets/models`. Add `project_dir` to reuse
+a [sanctuary recipe](../examples/world3d/sanctuary/art/blender).
 
-2. Usa el valor exacto de `mesh_uri` devuelto en el paso anterior al llamar a `luro_place_model_3d`. Prueba primero con `preview` y después cambia a `false` para guardar.
+2. Pass the returned `mesh_uri` to `luro_place_model_3d`. Preview first and set `preview` to
+   `false` to save.
 
 ```json
 {"scene_path":"projects/valle/scenes/main.lscene","mesh_uri":"assets/models/Baliza_ID.glb","name":"Baliza","height":2,"points":[[-3,4],[3,4]],"preview":true}
 ```
 
-Las coordenadas son pares [x,z]. La base se adapta a la altura del terreno, con giro opcional `yaw_deg`. Cada instancia queda seleccionable en el visor. Puedes colocar tanto decoración como actores. Añade los movimientos de estos últimos con `luro_direct_3d` o cambia el protagonista jugable con `luro_set_character_3d`.
+Each [x,z] point follows the terrain with optional `yaw_deg`. You can select each instance
+in the viewport. Animate actors with `luro_direct_3d` or replace the hero with
+`luro_set_character_3d`.
 
-3. Llama a `luro_review_3d` con una escena o un paquete .lpak. Compara la cámara del jugador, una vista general y un mapa cenital. El mapa desactiva niebla, viñeta y desenfoque para facilitar la lectura. Revisa `model_errors` y `issues` además de las imágenes.
+3. Call `luro_review_3d` with a scene or .lpak. Compare player, overview and overhead views.
+   The overhead map disables fog, vignette and blur. Check `model_errors` and `issues`.
 
 ```json
 {"scene_path":"projects/valle/scenes/main.lscene","look":"golden","post_process":{"exposure":0.85,"contrast":1.04}}
 ```
 
-La revisión no escribe en disco. Para aplicar el resultado envía los mismos argumentos a `luro_set_environment` sobre el .lscene. Puedes elegir `cinematic`, `golden`, `neon`, `noir` o `fantasy` y ajustar los controles del visor. Para reencuadrar una aventura usa `luro_edit_entity` en el jugador con los parámetros del controlador. Por ejemplo, esta es la cámara del santuario.
+Review is read-only. Pass the same arguments to `luro_set_environment` on a .lscene to apply
+them. Choose `cinematic`, `golden`, `neon`, `noir` or `fantasy` and fine-tune the settings.
+To reframe an adventure, call `luro_edit_entity` with player controller parameters.
+The sanctuary uses these settings.
 
 ```json
 {"scene_path":"projects/valle/scenes/main.lscene","target_name":"HeroPlayer","attach_script":"luro.movement.tps_3d","script_params":{"camera_shoulder":1.35,"camera_height":1.5,"camera_distance":6,"camera_focus":1.75,"camera_lead":10.5}}
 ```
 
-4. Ejecuta `luro_run_qa_and_smoke`, exporta localmente con `luro_export_game` y revisa `game.lpak` con `luro_review_3d`. Los GLB referenciados bajo `assets/models/` se incluyen una sola vez. Los originales .blend se quedan en el proyecto.
+4. Run `luro_run_qa_and_smoke`, export locally with `luro_export_game` and review `game.lpak`
+   with `luro_review_3d`. The package includes each referenced GLB under `assets/models/`
+   once. Blender sources stay in the project.
 
-## 5. Las 34 herramientas MCP
+## 5. Tools (34)
 
-Consulta la [guía de personajes, combate y cine](STUDIO_3D.md) para probar el flujo completo.
+See the [3D studio](STUDIO_3D.md) and [audio studio](ESTUDIO_AUDIO.md) guides for workflows.
 
-| Tool | Qué hace |
+| Tool | What it does |
 | :--- | :--- |
-| `luro_library_3d` | Busca modelos, devuelve recetas y comparte GLB entre proyectos |
-| `luro_set_character_3d` | Cambia el personaje de una aventura y comprueba sus acciones |
-| `luro_preview_animation_3d` | Inspecciona el esqueleto y devuelve hasta cuatro imágenes del clip |
-| `luro_playtest_3d` | Simula controles y devuelve poses, puntuación, recargas y capturas |
-| `luro_direct_3d` | Edita la secuencia de cámara, actores y efectos o devuelve hasta seis fotogramas de prueba |
-| `luro_score_3d` | [Genera voces, doblaje y mezcla estéreo](ESTUDIO_AUDIO.md). Permite escuchar un WAV de prueba |
-| `luro_export_video` | Renderiza la secuencia en MP4 con diálogo, música, ambiente y efectos |
-| `luro_model_3d` | Construye modelos en Blender y devuelve una revisión editable y un GLB |
-| `luro_place_model_3d` | Previsualiza o coloca hasta 64 instancias de un GLB sobre el terreno |
-| `luro_review_3d` | Revisa modelos, auditoría y tres imágenes de la escena o del paquete |
-| `luro_preview_3d` | Genera una vista previa en memoria de una aventura o un FPS |
-| `luro_create_game_3d` | Crea un proyecto jugable nuevo y devuelve su auditoría y controles |
-| `luro_new_project` | Crea proyecto nuevo (`luro.toml` + `scenes/main.lscene`) desde 7 plantillas jugables |
-| `luro_inspect_scene` | Lee toda la escena (entidades, scripts, clima, terreno, UI) en JSON estructurado |
-| `luro_spawn_entity` | Crea entidades 3D/2D con mesh/sprite, PBR, física Rapier, luces, partículas GPU y scripts |
-| `luro_edit_entity` | Modifica transform, material PBR, tag o scripts de una entidad existente |
-| `luro_delete_entities` | Elimina entidades por nombre, tag o subcadena |
-| `luro_apply_ai_tools` | Ejecuta un lote de `AiToolCall` (`dress_biome`, `sculpt_terrain`, `spawn_water`, etc.) |
-| `luro_sculpt_or_paint_terrain` | Esculpe colinas/valles o pinta caminos/piedra/pasto/nieve (Splatmap 4 capas) |
-| `luro_set_environment` | Guarda el aspecto visual, hora solar (0–24h), clima GPU (`clear`/`rain`/`snow`/`embers`) y ciclo día/noche |
-| `luro_create_material` | Crea un material PBR `.lmat` reutilizable y lo aplica opcionalmente |
-| `luro_create_blueprint` | Genera un Blueprint visual `.lblueprint`, lo compila a Luau `--!strict` validado y lo adjunta |
-| `luro_write_luau_script` | Valida un script Luau `--!strict` en sandbox, lo guarda y lo adjunta |
-| `luro_validate_wgsl` | Valida shaders WGSL personalizados o presets de `ShaderGraph` con `naga` |
-| `luro_search_vault_and_stdlib` | Busca mecánicas ya existentes en `Luro Vault` y `luro-stdlib` (0 código extra) |
-| `luro_render_screenshot` | Renderiza la escena en GPU (`wgpu` PBR / 2D) a PNG y devuelve la imagen al chat |
-| `luro_generate_2d_sprite` | Sintetiza sprites 2D estilo caricatura en PNG transparente (`prehistoric_bg`, `flintstone_cart`, `stone_wheel`, `cannon_barrel`, `dino_egg`, `bomb`, `bird_sheet`, `cloud`) |
-| `luro_run_qa_and_smoke` | Ejecuta auditoría AI QA + simulación headless determinista de 60+ frames |
-| `luro_export_game` | Cocina `.lpak` v2 y exporta build listo para `steam-windows`, `steam-linux`, `steam-macos`, `android`, `ios` o `web` (itch.io) |
-| `luro_rules_define_card` | Define una carta |
-| `luro_rules_validate_catalog` | Valida un catálogo de cartas |
-| `luro_rules_simulate_matches` | Simula partidas para comprobar el balance |
-| `luro_rules_inspect_replay` | Inspecciona la repetición de una partida |
-| `luro_ui_generate_screen` | Genera una pantalla de interfaz |
+| `luro_library_3d` | Searches models, returns recipes and shares GLBs across projects |
+| `luro_set_character_3d` | Changes an adventure character and checks available actions |
+| `luro_preview_animation_3d` | Inspects a skeleton and returns up to four clip frames |
+| `luro_playtest_3d` | Simulates input and returns poses, score, cooldowns and screenshots |
+| `luro_direct_3d` | Edits cameras, actors and effects or previews up to six frames |
+| `luro_score_3d` | Generates speech, dubbing and stereo mixes with optional WAV preview |
+| `luro_export_video` | Renders MP4 with dialogue, music, ambience and effects |
+| `luro_model_3d` | Creates editable Blender sources and a GLB |
+| `luro_place_model_3d` | Previews or places up to 64 instances on terrain |
+| `luro_review_3d` | Checks models and returns an audit and three scene or package views |
+| `luro_preview_3d` | Previews an adventure or FPS in memory |
+| `luro_create_game_3d` | Creates a playable project and returns its audit and controls |
+| `luro_new_project` | Creates a project (`luro.toml` + `scenes/main.lscene`) from a playable template |
+| `luro_inspect_scene` | Returns the whole scene (entities, scripts, weather, terrain, UI) as JSON |
+| `luro_spawn_entity` | Creates 2D/3D entities with mesh or sprite, PBR, Rapier physics, lights, GPU particles and scripts |
+| `luro_edit_entity` | Changes an entity's transform, PBR material, tag or scripts |
+| `luro_delete_entities` | Deletes entities by name, tag or substring |
+| `luro_apply_ai_tools` | Runs a batch of `AiToolCall` (`dress_biome`, `sculpt_terrain`, `spawn_water`, …) |
+| `luro_sculpt_or_paint_terrain` | Sculpts hills and valleys or paints the 4-layer splat map |
+| `luro_set_environment` | Sets the visual look, post-processing, sun hour (0–24), GPU weather (`clear`/`rain`/`snow`/`embers`) and day/night cycle |
+| `luro_create_material` | Creates a reusable PBR `.lmat` material and optionally applies it |
+| `luro_create_blueprint` | Creates a visual `.lblueprint`, compiles it to validated `--!strict` Luau and attaches it |
+| `luro_write_luau_script` | Validates a `--!strict` Luau script in the sandbox, saves it and attaches it |
+| `luro_validate_wgsl` | Validates custom WGSL shaders or `ShaderGraph` presets with `naga` |
+| `luro_search_vault_and_stdlib` | Searches existing mechanics in the Luro Vault and `luro-stdlib` |
+| `luro_render_screenshot` | Renders the scene on the GPU to PNG and returns the image |
+| `luro_generate_2d_sprite` | Synthesizes cartoon-style 2D sprites as transparent PNG |
+| `luro_run_qa_and_smoke` | Runs the AI QA audit and a deterministic headless simulation of 60+ frames |
+| `luro_export_game` | Cooks the `.lpak` and exports for `steam-windows`, `steam-linux`, `steam-macos`, `android`, `ios` or `web` |
+| `luro_rules_define_card` | Creates or updates a card (and optionally a Sovereign) in a `luro-rules` catalog and validates it |
+| `luro_rules_validate_catalog` | Audits a card catalog: structure, cross-references, missing art, balance, deck legality |
+| `luro_rules_simulate_matches` | Runs deterministic bot-vs-bot balance simulations and returns a matchup matrix |
+| `luro_rules_inspect_replay` | Steps through a match replay and can verify bit-for-bit determinism |
+| `luro_ui_generate_screen` | Creates or updates a declarative `luro-ui` screen from widgets or a preset |
 
-### Recursos MCP (`resources/read`)
-- `luro://stdlib/capabilities` — Lista completa de scripts nativos `luro.*` y sus parámetros.
-- `luro://vault/catalog` — Catálogo del Luro Vault local.
-- `luro://templates/list` — Plantillas jugables disponibles.
-- `luro://editor/status` — Estado en vivo del puente Live-Link del Editor.
+### Resources (`resources/read`)
 
----
+- `luro://stdlib/capabilities` — every built-in `luro.*` script and its parameters.
+- `luro://vault/catalog` — the local Luro Vault catalog.
+- `luro://templates/list` — available playable templates.
+- `luro://editor/status` — live status of the editor Live-Link bridge.
 
-## 6. Estándares de Calidad para Futuros Proyectos (2D y 3D)
+## 6. Conventions for new projects
 
-1. **Proyectos 100% limpios y aislados:** Para crear desde cero, elige `blank_2d` (2D) o `blank_3d` (3D) dentro de su propia carpeta (`luro.toml` + `scenes/main.lscene` + `assets/sprites/` o `assets/models/`). El Editor detecta automáticamente el modo 2D/3D, aísla el Content Browser al proyecto abierto y oculta herramientas del modo contrario.
-2. **Encuadre 2D exacto y cámara fija en Play Mode:** El lienzo ortográfico 2D estándar 16:9 cubre `x ∈ [-7.11, +7.11]` y `y ∈ [-4.0, +4.0]` (`ortho_size = 8.0`). Para juegos 2D de pantalla fija, etiqueta una entidad con `FixedCamera` (o usa controladores arcade como `luro.arcade.cannon_defense_2d`) para que Play Mode mantenga la cámara centrada en `(0, 0)` con auto-encuadre 16:9 sin seguir al jugador.
-3. **Capas 2D deterministas (`sorting_layer`):** Asigna siempre `sorting_layer` explícito (fondo `-10`, decoración `-5`, entidades `2..7`) y guarda los sprites PNG en `<proyecto>/assets/sprites/`.
-4. **Verificación obligatoria antes de entregar:** Renderiza siempre una captura real en GPU con `luro_render_screenshot`, inspecciónala visualmente y valida `luro_run_qa_and_smoke` + `luro_export_game` (`web` / `steam-windows` / móvil).
+1. **One clean folder per project.** Start from `blank_2d` or `blank_3d` (`luro.toml` +
+   `scenes/main.lscene` + `assets/sprites/` or `assets/models/`). The editor detects 2D or 3D,
+   scopes the Content Browser to the open project and hides the other mode's tools.
+2. **2D framing.** The standard 16:9 orthographic canvas covers `x ∈ [-7.11, +7.11]` and
+   `y ∈ [-4.0, +4.0]` (`ortho_size = 8.0`). For fixed-screen games, tag an entity `FixedCamera` (or
+   use an arcade controller such as `luro.arcade.cannon_defense_2d`) so Play Mode keeps the camera
+   at `(0, 0)`.
+3. **2D layers.** Always set `sorting_layer` explicitly (background `-10`, decoration `-5`,
+   entities `2..7`) and keep sprite PNGs in `<project>/assets/sprites/`.
+4. **Verify before delivering.** Render a real GPU screenshot with `luro_render_screenshot`, check
+   it, then run `luro_run_qa_and_smoke` and `luro_export_game`.

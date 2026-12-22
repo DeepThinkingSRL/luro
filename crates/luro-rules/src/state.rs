@@ -212,6 +212,8 @@ pub struct PublicPlayerProjection {
     pub weapon: Option<WeaponState>,
     pub artifacts: Vec<CardInstance>,
     pub sovereign_statuses: Vec<StatusKind>,
+    #[serde(default)]
+    pub mulligan_done: bool,
 }
 
 /// Anti-cheat partial projection tailored strictly for `viewer` (no enemy hand, no traps, no RNG seed).
@@ -269,6 +271,7 @@ impl MatchState {
             weapon: p.weapon.clone(),
             artifacts: p.artifacts.clone(),
             sovereign_statuses: p.sovereign_statuses.clone(),
+            mulligan_done: p.mulligan_done,
         }
     }
 

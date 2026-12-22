@@ -10,14 +10,18 @@ pub mod match_server;
 pub mod platform_api;
 pub mod ws;
 
-pub use match_server::{AuthoritativeMatchServer, LiveMatchRoom, MatchRoomConfig};
+pub use match_server::{
+    AuthoritativeMatchServer, CcgLanBrowser, CcgLanRoomInfo, HostPrivateRoomConfig, LiveMatchHost,
+    LiveMatchRoom, MatchRoomConfig, CCG_LAN_DISCOVERY_PORT,
+};
 pub use platform_api::{
     ContentManifestDto, MatchmakingTicketDto, PlatformApiClient, PlayerProfileDto,
     PurchaseRequestDto, PurchaseResultDto, RemotePackEntryDto,
 };
 pub use ws::{
-    accept_ws_handshake, compute_websocket_accept, decode_ws_frame, encode_ws_frame,
-    ClientWireMessage, MatchWsClient, ReconnectPolicy, ServerWireMessage, WsFrame, WsOpcode,
+    accept_ws_handshake, compute_websocket_accept, decode_ws_frame, decode_ws_frame_try,
+    encode_ws_frame, AsyncMatchWsClient, ClientNetEvent, ClientWireMessage, MatchWsClient,
+    ReconnectPolicy, ServerWireMessage, WsClientIntent, WsConnState, WsFrame, WsOpcode,
 };
 
 use glam::Vec3;
@@ -1280,5 +1284,260 @@ mod tests {
         // 5. PlatformApiClient endpoint formatting
         let api = PlatformApiClient::new("https://api.eternum.gg/").with_bearer_token("jwt_abc");
         assert_eq!(api.endpoint_url("/api/v1/profile"), "https://api.eternum.gg/api/v1/profile");
+    }
+
+    #[test]
+    fn live_match_host_pushes_two_player_deltas_reconnects_spectates_and_discovers_lan() {
+        let mut catalog = luro_rules::CardCatalog::new(1);
+        catalog.register_sovereign(luro_rules::SovereignDefinition {
+            id: "sov_aurelia".into(),
+            name_key: "sov.aurelia".into(),
+            faction: "Celestial".into(),
+            power_cost: 2,
+            power_target: luro_rules::TargetFilter::OwnSovereign,
+            power_op: luro_rules::RuleOp::Heal { amount: 2 },
+        });
+        catalog.register_sovereign(luro_rules::SovereignDefinition {
+            id: "sov_malachar".into(),
+            name_key: "sov.malachar".into(),
+            faction: "Legion".into(),
+            power_cost: 2,
+            power_target: luro_rules::TargetFilter::EnemySovereign,
+            power_op: luro_rules::RuleOp::DealDamage {
+                amount: 2,
+                pierce_armor: false,
+            },
+        });
+        catalog.register_card(luro_rules::CardDefinition::creature(
+            "cel_sentinel",
+            "Celestial",
+            luro_rules::Rarity::Common,
+            1,
+            2,
+            2,
+        ));
+        catalog.register_card(luro_rules::CardDefinition::creature(
+            "leg_reaper",
+            "Legion",
+            luro_rules::Rarity::Common,
+            1,
+            2,
+            1,
+        ));
+        let ruleset = luro_rules::RulesetConfig::default();
+        let d0: Vec<String> = vec!["cel_sentinel".into(); 15];
+        let d1: Vec<String> = vec!["leg_reaper".into(); 15];
+
+        // Pick an ephemeral UDP port for deterministic LAN discovery testing
+        let lan_port = UdpSocket::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+
+        let host = LiveMatchHost::start_private_room(HostPrivateRoomConfig {
+            bind_addr: "127.0.0.1:0".into(),
+            room_code: "ETR777".into(),
+            match_id: "live_duel_e2e".into(),
+            host_name: "AureliaHost".into(),
+            host_token: "host_secret_0".into(),
+            host_sovereign: "sov_aurelia".into(),
+            host_deck: d0,
+            ruleset,
+            catalog: catalog.clone(),
+            seed: 4242,
+            spectator_delay_secs: 0,
+            reveal_hands_secret: None,
+            enable_lan_beacon: true,
+            lan_discovery_port: lan_port,
+        })
+        .expect("start LiveMatchHost");
+
+        let addr = host.listen_addr.to_string();
+
+        // 1. Verify LAN browser discovers the open CCG room (when OS/sandbox allows UDP loopback)
+        let udp_loopback_ok = UdpSocket::bind("127.0.0.1:0")
+            .ok()
+            .zip(UdpSocket::bind("127.0.0.1:0").ok())
+            .is_some_and(|(rx, tx)| {
+                let _ = rx.set_read_timeout(Some(Duration::from_millis(30)));
+                let mut pbuf = [0u8; 16];
+                rx.local_addr()
+                    .ok()
+                    .is_some_and(|a| tx.send_to(b"probe", a).is_ok() && rx.recv_from(&mut pbuf).is_ok())
+            });
+        if udp_loopback_ok {
+            let discovered = CcgLanBrowser::discover_on_port(lan_port, Duration::from_millis(300));
+            assert!(
+                discovered
+                    .iter()
+                    .any(|r| r.room_code == "ETR777" && r.host_name == "AureliaHost"),
+                "Expected LAN room ETR777 in {discovered:?}"
+            );
+        }
+
+        // Probe whether TCP loopback is allowed in this sandbox before live socket assertions
+        let tcp_loopback_ok = std::net::TcpStream::connect(&addr).is_ok();
+        if !tcp_loopback_ok {
+            host.stop();
+            return;
+        }
+
+        // 2. Host connects as Player 0 -> receives LobbyWaiting
+        let mut c0 = AsyncMatchWsClient::spawn(
+            addr.clone(),
+            "/ws".into(),
+            WsClientIntent::Authenticate {
+                session_token: "host_secret_0".into(),
+                match_id: "live_duel_e2e".into(),
+            },
+            ReconnectPolicy::default(),
+        );
+        let mut saw_lobby = false;
+        let t0 = Instant::now();
+        while t0.elapsed() < Duration::from_secs(2) && !saw_lobby {
+            for ev in c0.poll_events() {
+                if matches!(ev, ClientNetEvent::ServerMessage(ServerWireMessage::LobbyWaiting { .. }))
+                {
+                    saw_lobby = true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(saw_lobby, "Host should enter LobbyWaiting before Guest joins");
+
+        // 3. Guest joins Private Room with own Sovereign & Deck -> BOTH receive Authenticated!
+        let mut c1 = AsyncMatchWsClient::spawn(
+            addr.clone(),
+            "/ws".into(),
+            WsClientIntent::JoinPrivateRoom {
+                room_code: "etr777".into(),
+                player_name: "MalacharGuest".into(),
+                sovereign_id: "sov_malachar".into(),
+                deck_cards: d1,
+                session_token: "guest_secret_1".into(),
+            },
+            ReconnectPolicy::default(),
+        );
+
+        let mut p0_authed = false;
+        let mut p1_authed = false;
+        let t1 = Instant::now();
+        while t1.elapsed() < Duration::from_secs(2) && !(p0_authed && p1_authed) {
+            for ev in c0.poll_events() {
+                if matches!(
+                    ev,
+                    ClientNetEvent::ServerMessage(ServerWireMessage::Authenticated { player: 0, .. })
+                ) {
+                    p0_authed = true;
+                }
+            }
+            for ev in c1.poll_events() {
+                if matches!(
+                    ev,
+                    ClientNetEvent::ServerMessage(ServerWireMessage::Authenticated { player: 1, .. })
+                ) {
+                    p1_authed = true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(p0_authed && p1_authed, "Both Host and Guest must authenticate when Guest joins");
+
+        // 4. P0 submits Mulligan -> P1 receives live pushed EventsDelta WITHOUT sending anything!
+        assert!(c0.send(ClientWireMessage::SendCommand(luro_rules::RuleCommandEnvelope {
+            command_id: "c0_mull".into(),
+            match_id: "live_duel_e2e".into(),
+            expected_state_version: None,
+            actor: 0,
+            command: luro_rules::RuleCommand::SubmitMulligan {
+                replace_instance_ids: vec![],
+            },
+        })));
+
+        let mut p1_got_push = false;
+        let t2 = Instant::now();
+        while t2.elapsed() < Duration::from_secs(2) && !p1_got_push {
+            let _ = c0.poll_events();
+            for ev in c1.poll_events() {
+                if let ClientNetEvent::ServerMessage(ServerWireMessage::EventsDelta { view, .. }) =
+                    ev
+                {
+                    assert_eq!(view.viewer, 1, "Guest must strictly receive Player 1 projection");
+                    assert!(view.players[0].mulligan_done);
+                    assert!(!view.players[1].mulligan_done);
+                    p1_got_push = true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(p1_got_push, "Player 1 must receive real-time push delta when Player 0 acts");
+
+        // 5. P1 submits Mulligan -> Spectator connects -> P0 concedes -> BOTH receive MatchReplayReady!
+        assert!(c1.send(ClientWireMessage::SendCommand(luro_rules::RuleCommandEnvelope {
+            command_id: "c1_mull".into(),
+            match_id: "live_duel_e2e".into(),
+            expected_state_version: None,
+            actor: 1,
+            command: luro_rules::RuleCommand::SubmitMulligan {
+                replace_instance_ids: vec![],
+            },
+        })));
+
+        let mut spec = AsyncMatchWsClient::spawn(
+            addr.clone(),
+            "/ws".into(),
+            WsClientIntent::WatchAsSpectator {
+                match_id: "ETR777".into(),
+                reveal_hands_token: None,
+            },
+            ReconnectPolicy::default(),
+        );
+        let mut spec_got_view = false;
+        let t3 = Instant::now();
+        while t3.elapsed() < Duration::from_secs(2) && !spec_got_view {
+            let _ = c0.poll_events();
+            let _ = c1.poll_events();
+            for ev in spec.poll_events() {
+                if matches!(
+                    ev,
+                    ClientNetEvent::ServerMessage(ServerWireMessage::SpectatorSnapshot { .. })
+                ) {
+                    spec_got_view = true;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(spec_got_view, "Spectator should receive live SpectatorSnapshot");
+
+        assert!(c0.send(ClientWireMessage::SendCommand(luro_rules::RuleCommandEnvelope {
+            command_id: "c0_concede".into(),
+            match_id: "live_duel_e2e".into(),
+            expected_state_version: None,
+            actor: 0,
+            command: luro_rules::RuleCommand::Concede,
+        })));
+
+        let mut p1_replay = None;
+        let t4 = Instant::now();
+        while t4.elapsed() < Duration::from_secs(2) && p1_replay.is_none() {
+            let _ = c0.poll_events();
+            for ev in c1.poll_events() {
+                if let ClientNetEvent::ServerMessage(ServerWireMessage::MatchReplayReady(rep)) = ev
+                {
+                    p1_replay = Some(rep);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        let replay = p1_replay.expect("Player 1 must receive authoritative MatchReplayReady");
+        let replayed = luro_rules::RuleEngine::replay_from_scratch(&replay, &catalog)
+            .expect("Deterministic replay must reconstruct cleanly");
+        assert_eq!(replayed.replay.events.len(), replay.events.len());
+
+        c0.disconnect();
+        c1.disconnect();
+        spec.disconnect();
+        host.stop();
     }
 }

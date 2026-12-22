@@ -101,8 +101,8 @@
             tag: Some("MainCamera"),
             parent: None,
             transform: (
-                position: (0.0, 4.0, 8.0),
-                rotation: (0.0, 0.0, 0.0, 1.0),
+                position: (0.0, 6.6, 10.6),
+                rotation: (-0.2639, 0.0, 0.0, 0.9645),
                 scale: (1.0, 1.0, 1.0),
             ),
             sprite: None,
@@ -110,7 +110,7 @@
             camera: Some((
                 active: true,
                 projection: Perspective(
-                    fov_degrees: 60.0,
+                    fov_degrees: 42.0,
                 ),
                 near: 0.1,
                 far: 500.0,

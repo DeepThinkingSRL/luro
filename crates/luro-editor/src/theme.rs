@@ -426,36 +426,70 @@ pub(crate) fn draw_ui_widget_visual(
     }
 }
 
-pub(crate) fn load_recent_projects() -> Vec<(String, String)> {
-    if let Ok(raw) = std::fs::read_to_string(".luro/recent_projects.json") {
-        if let Ok(list) = serde_json::from_str::<Vec<(String, String)>>(&raw) {
-            if !list.is_empty() {
-                return list;
-            }
+pub(crate) const ETERNUM_SCENE_PATH: &str = "examples/eternum_vertical_slice/scenes/main.lscene";
+pub(crate) const ETERNUM_CATALOG_PATH: &str = "examples/eternum_vertical_slice/rules/catalog.json";
+
+/// Detects the CCG project directory corresponding to a `.lscene` path (if `rules/catalog.json` exists).
+pub(crate) fn ccg_project_dir_for_scene(scene_path: &str) -> Option<String> {
+    let p = std::path::Path::new(scene_path);
+    let candidate = p.parent().and_then(|s| {
+        if s.file_name().and_then(|n| n.to_str()) == Some("scenes") {
+            s.parent()
+        } else {
+            Some(s)
         }
+    })?;
+    if candidate.join("rules/catalog.json").is_file() {
+        return Some(candidate.to_string_lossy().replace('\\', "/"));
     }
-    vec![
-        (
-            "Picapiedras Egg Defense (2D · MCP)".into(),
-            "examples/picapiedras_egg_defense/scenes/main.lscene".into(),
-        ),
-        (
-            "Luro Chronicles — Nivel 1 (Valle)".into(),
-            "examples/luro_chronicles/scenes/level1_valley.lscene".into(),
-        ),
-        (
-            "Luro Chronicles — Nivel 2 (Ciudadela Boss)".into(),
-            "examples/luro_chronicles/scenes/level2_citadel.lscene".into(),
-        ),
-        (
-            "Aventura RPG 3D (Demo)".into(),
-            "examples/adventure_3d/scenes/main.lscene".into(),
-        ),
-        (
-            "Plataformas 2D (Demo)".into(),
-            "examples/platformer_2d/scenes/main.lscene".into(),
-        ),
-    ]
+    None
+}
+
+pub(crate) fn load_recent_projects() -> Vec<(String, String)> {
+    let mut list = if let Ok(raw) = std::fs::read_to_string(".luro/recent_projects.json") {
+        serde_json::from_str::<Vec<(String, String)>>(&raw).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if list.is_empty() {
+        list = vec![
+            (
+                "Eternum: The War of Realms (CCG 3D)".into(),
+                ETERNUM_SCENE_PATH.into(),
+            ),
+            (
+                "Picapiedras Egg Defense (2D · MCP)".into(),
+                "examples/picapiedras_egg_defense/scenes/main.lscene".into(),
+            ),
+            (
+                "Luro Chronicles — Nivel 1 (Valle)".into(),
+                "examples/luro_chronicles/scenes/level1_valley.lscene".into(),
+            ),
+            (
+                "Luro Chronicles — Nivel 2 (Ciudadela Boss)".into(),
+                "examples/luro_chronicles/scenes/level2_citadel.lscene".into(),
+            ),
+            (
+                "Aventura RPG 3D (Demo)".into(),
+                "examples/adventure_3d/scenes/main.lscene".into(),
+            ),
+            (
+                "Plataformas 2D (Demo)".into(),
+                "examples/platformer_2d/scenes/main.lscene".into(),
+            ),
+        ];
+    } else if std::path::Path::new(ETERNUM_SCENE_PATH).is_file()
+        && !list.iter().any(|(_, p)| p == ETERNUM_SCENE_PATH)
+    {
+        list.insert(
+            0,
+            (
+                "Eternum: The War of Realms (CCG 3D)".into(),
+                ETERNUM_SCENE_PATH.into(),
+            ),
+        );
+    }
+    list
 }
 
 pub(crate) fn record_recent_project(list: &mut Vec<(String, String)>, name: &str, path: &str) {

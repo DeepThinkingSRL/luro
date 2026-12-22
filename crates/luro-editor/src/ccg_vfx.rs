@@ -1347,10 +1347,12 @@ impl CcgVfxEngine {
         let shard_tex = sprites.as_deref().and_then(|a| a.sprite_id(ParticleSpriteKind::Shard));
         let flash_tex = sprites.as_deref().and_then(|a| a.sprite_id(ParticleSpriteKind::Flash));
 
-        let fg = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Foreground,
-            egui::Id::new("luro_ccg_vfx_layer"),
-        ));
+        let fg = ctx
+            .layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("luro_ccg_vfx_layer"),
+            ))
+            .with_clip_rect(viewport);
 
         // 1. Epic Vertical Summon Pillars & Rising Rotating Runic Portals
         for sr in &self.summon_rituals {
@@ -1544,34 +1546,52 @@ impl CcgVfxEngine {
             }
         }
 
-        // 5. Floating Action Log on Right Edge (Mythic-Cards Style Auto-Fade!)
-        let log_x = viewport.max.x - 210.0;
-        let mut log_y = viewport.center().y - (self.floating_log.len() as f32 * 16.0);
+        // 5. Floating Action History Rail on LEFT Edge Center (Hearthstone-style Auto-Fade!)
+        let log_x = viewport.min.x + 16.0;
+        let mut log_y = viewport.center().y - (self.floating_log.len() as f32 * 16.5);
         for item in &self.floating_log {
             let fade_in = (item.elapsed / 0.25).clamp(0.0, 1.0);
             let fade_out = ((item.lifetime - item.elapsed) / 0.8).clamp(0.0, 1.0);
-            let alpha = (fade_in.min(fade_out) * 220.0) as u8;
-            let slide = (1.0 - fade_in) * 24.0;
-            let r = Rect::from_min_size(Pos2::new(log_x + slide, log_y), Vec2::new(196.0, 26.0));
+            let alpha = (fade_in.min(fade_out) * 232.0) as u8;
+            let slide = (1.0 - fade_in) * 26.0;
+            let r = Rect::from_min_size(Pos2::new(log_x - slide, log_y), Vec2::new(214.0, 28.0));
             let stripe = if item.is_enemy {
                 Color32::from_rgba_unmultiplied(239, 68, 68, alpha)
             } else {
-                Color32::from_rgba_unmultiplied(234, 179, 8, alpha)
+                Color32::from_rgba_unmultiplied(235, 192, 84, alpha)
             };
-            fg.rect_filled(r, 5.0, Color32::from_rgba_unmultiplied(8, 12, 20, (alpha as f32 * 0.78) as u8));
             fg.rect_filled(
-                Rect::from_min_size(r.min, Vec2::new(3.5, r.height())),
-                2.0,
+                r,
+                7.0,
+                Color32::from_rgba_unmultiplied(10, 14, 24, (alpha as f32 * 0.84) as u8),
+            );
+            fg.rect_stroke(
+                r,
+                7.0,
+                Stroke::new(
+                    1.0_f32,
+                    Color32::from_rgba_unmultiplied(
+                        stripe.r(),
+                        stripe.g(),
+                        stripe.b(),
+                        (alpha as f32 * 0.45) as u8,
+                    ),
+                ),
+            );
+            fg.rect_filled(
+                Rect::from_min_size(r.min, Vec2::new(4.0, r.height())),
+                3.0,
                 stripe,
             );
+            fg.circle_filled(Pos2::new(r.min.x + 13.0, r.center().y), 3.2, stripe);
             fg.text(
-                r.min + Vec2::new(10.0, r.height() * 0.5),
+                r.min + Vec2::new(22.0, r.height() * 0.5),
                 egui::Align2::LEFT_CENTER,
                 &item.text,
-                egui::FontId::proportional(11.5),
-                Color32::from_rgba_unmultiplied(235, 228, 210, alpha),
+                egui::FontId::proportional(12.0),
+                Color32::from_rgba_unmultiplied(240, 234, 218, alpha),
             );
-            log_y += 30.0;
+            log_y += 32.0;
         }
 
         // 6. Floating Damage/Heal/Shield Popups with Thick Outline
