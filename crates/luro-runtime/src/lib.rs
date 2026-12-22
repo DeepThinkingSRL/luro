@@ -99,6 +99,7 @@ pub struct LuroRuntime {
     pub events: EventBus,
     pub physics: PhysicsWorld,
     pub terrain: EditableTerrain,
+    terrain_dirty: bool,
     pub input: InputState,
     pub gamepad: HardwareGamepadPoller,
     pub audio: AudioEngine,
@@ -118,20 +119,7 @@ impl LuroRuntime {
     pub fn from_scene(doc: &SceneDocument, fixed_hz: u32) -> Self {
         let world = LuroWorld::from_scene(doc);
         let mut physics = PhysicsWorld::new(doc.mode);
-        let mut terrain = EditableTerrain::default_valley(64, 48.0);
-        if let Some(td) = &doc.terrain_data {
-            let gs = td.grid_size as usize;
-            if gs >= 4 && td.heights.len() == gs * gs {
-                terrain.grid_size = gs;
-                terrain.world_size = td.world_size;
-                terrain.heights = td.heights.clone();
-                terrain.splat_weights = if td.splat_weights.len() == gs * gs {
-                    td.splat_weights.clone()
-                } else {
-                    vec![[0.0; 4]; gs * gs]
-                };
-            }
-        }
+        let terrain = EditableTerrain::from_data(doc.terrain_data.as_ref(), 64);
         if doc.mode == SceneMode::D3 {
             physics.sync_terrain_heightfield(terrain.grid_size, terrain.world_size, &terrain.heights);
         }
@@ -156,6 +144,7 @@ impl LuroRuntime {
             events: EventBus::new(),
             physics,
             terrain,
+            terrain_dirty: false,
             input: InputState::new(input_map),
             gamepad: HardwareGamepadPoller::new(),
             audio: AudioEngine::new_silent(),
@@ -478,7 +467,10 @@ impl LuroRuntime {
             "sfx:enemy_hit" | "sfx:enemy_defeated" => Some((ProceduralSfxPreset::EnemyHit, 0.62)),
             "sfx:player_hurt" => Some((ProceduralSfxPreset::PlayerHurt, 0.65)),
             "sfx:victory" => Some((ProceduralSfxPreset::VictoryFanfare, 0.72)),
-            "sfx:parry" => Some((ProceduralSfxPreset::ShieldParry, 0.70)),
+            "sfx:nova" => Some((ProceduralSfxPreset::Nova, 0.70)),
+                "sfx:lightning" => Some((ProceduralSfxPreset::Lightning, 0.61)),
+                "sfx:dash" => Some((ProceduralSfxPreset::Dash, 0.58)),
+                "sfx:parry" => Some((ProceduralSfxPreset::ShieldParry, 0.70)),
             "sfx:crate_break" => Some((ProceduralSfxPreset::CrateBreak, 0.62)),
             _ => None,
         };
@@ -560,6 +552,8 @@ impl LuroRuntime {
                 self.world = LuroWorld::from_scene(&next_doc);
                 self.physics.reset(next_doc.mode);
                 if next_doc.mode == SceneMode::D3 {
+                    self.terrain = EditableTerrain::from_data(next_doc.terrain_data.as_ref(), 64);
+                    self.terrain_dirty = true;
                     self.physics.sync_terrain_heightfield(
                         self.terrain.grid_size,
                         self.terrain.world_size,
@@ -587,13 +581,15 @@ impl LuroRuntime {
         // Directed Cinematic Sequencer playback (overrides camera until finished or skipped with Space)
         let dt_f = (dt as f32).clamp(0.0, 0.05);
         let mut cinematic_active = false;
+        self.world.cinematic_cursor = None;
         if let Some(t) = self.cinematic_time {
             if self.input.is_action_just_pressed("jump") {
                 self.cinematic_time = None;
                 self.cinematic_subtitle = None;
             } else if let Some(track) = &self.world.cinematic_track {
-                let next_t = t + dt_f;
+                let next_t = luro_render::soundstage::sync(&mut self.audio,track,t,dt_f);
                 if let Some(sample) = track.sample(next_t) {
+                    self.world.cinematic_cursor = Some(next_t);
                     self.camera.position = Vec3::from_array(sample.camera_pos);
                     self.camera.target = Vec3::from_array(sample.camera_target);
                     self.camera.fov_degrees = sample.fov_degrees;
@@ -636,6 +632,12 @@ impl LuroRuntime {
                 if tag.0 == "Player" {
                     match self.world.mode {
                         SceneMode::D3 => {
+                            if let Some((eye, target)) = self.world.ecs.get::<&luro_core::ScriptList>(_e)
+                                .ok().and_then(|s| luro_stdlib::first_person_view(t, &s)) {
+                                self.camera.position = eye + shake_vec;
+                                self.camera.target = target + shake_vec;
+                                break;
+                            }
                             let (desired_target, desired_pos) = if let Some(tp) = locked_pos {
                                 let to_target = Vec3::new(tp.x - t.position.x, 0.0, tp.z - t.position.z).normalize_or_zero();
                                 let back = if to_target.length_squared() > 0.01 { -to_target } else { Vec3::Z };
@@ -644,10 +646,9 @@ impl LuroRuntime {
                                     t.position + back * 8.6 + Vec3::new(0.0, 4.9, 0.0) + shake_vec,
                                 )
                             } else {
-                                (
-                                    t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec,
-                                    t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec,
-                                )
+                                let scripts = self.world.ecs.get::<&luro_core::ScriptList>(_e).ok();
+                                let (eye, target) = luro_stdlib::third_person_view(t, scripts.as_deref());
+                                (target + shake_vec, eye + shake_vec)
                             };
                             let smooth = 1.0 - (-dt_f * 8.5).exp();
                             self.camera.target = self.camera.target.lerp(desired_target, smooth);
@@ -679,7 +680,8 @@ impl LuroRuntime {
 
         self.world.propagate_transforms();
         let _ = self.events.drain();
-        self.input.begin_frame();
+        if !cinematic_active {self.audio.stop_movie();}
+        if fixed_steps > 0 { self.input.begin_frame(); }
         Ok(())
     }
 
@@ -704,11 +706,42 @@ impl LuroRuntime {
     }
 }
 
+/// Resolve each required project GLB once before opening the destination archive.
+/// An invalid reference must not truncate a previous working build.
+fn project_models<'a>(
+    scene: &'a SceneDocument,
+    fallback: Option<&Path>,
+) -> Result<std::collections::BTreeMap<&'a str, Vec<u8>>, RuntimeError> {
+    let root = scene.asset_root.as_deref().or(fallback).unwrap_or(Path::new("."));
+    let mut models = std::collections::BTreeMap::new();
+    for mesh in scene.entities.iter().filter_map(|e| e.mesh.as_ref()) {
+        let uri = mesh.mesh_uri.as_str();
+        if !uri.starts_with("assets/models/") || !uri.ends_with(".glb") || models.contains_key(uri) {
+            continue;
+        }
+        if uri.contains('\\') || !Path::new(uri).components().all(|p| matches!(p, std::path::Component::Normal(_))) {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("Invalid model path {uri}")).into());
+        }
+        let data = if root.extension().is_some_and(|e| e == "lpak") {
+            let mut archive = ZipArchive::new(File::open(root)?)?;
+            let mut bytes = Vec::new();
+            archive.by_name(uri)?.read_to_end(&mut bytes)?;
+            bytes
+        } else {
+            std::fs::read(root.join(uri))
+                .map_err(|e| std::io::Error::new(e.kind(), format!("Cannot pack {uri}: {e}")))?
+        };
+        models.insert(uri, data);
+    }
+    Ok(models)
+}
+
 /// Packs a scene (and optional project metadata) into a compressed `.lpak` game bundle with SHA-256.
 pub fn pack_scene_to_lpak(
     scene: &SceneDocument,
     out_path: impl AsRef<Path>,
 ) -> Result<String, RuntimeError> {
+    let models = project_models(scene, None)?;
     let scene_ron = scene.to_ron_pretty()?;
     let mut hasher = Sha256::new();
     hasher.update(scene_ron.as_bytes());
@@ -721,6 +754,10 @@ pub fn pack_scene_to_lpak(
     zip.start_file("main.lscene", opts)?;
     zip.write_all(scene_ron.as_bytes())?;
 
+    for (uri, bytes) in models {
+        zip.start_file(uri, opts)?;
+        zip.write_all(&bytes)?;
+    }
     zip.start_file("bundle.sha256", opts)?;
     zip.write_all(sha.as_bytes())?;
     zip.finish()?;
@@ -729,11 +766,14 @@ pub fn pack_scene_to_lpak(
 
 /// Loads a `SceneDocument` back from a `.lpak` game bundle.
 pub fn load_scene_from_lpak(path: impl AsRef<Path>) -> Result<SceneDocument, RuntimeError> {
+    let path = path.as_ref();
     let file = File::open(path)?;
     let mut archive = ZipArchive::new(file)?;
     let mut scene_ron = String::new();
     archive.by_name("main.lscene")?.read_to_string(&mut scene_ron)?;
-    Ok(SceneDocument::from_ron_str(&scene_ron)?)
+    let mut doc = SceneDocument::from_ron_str(&scene_ron)?;
+    doc.asset_root = Some(path.to_owned());
+    Ok(doc)
 }
 
 /// Launches a standalone native `winit` + `wgpu` window (zero editor overhead) to play a scene.
@@ -919,6 +959,9 @@ impl ApplicationHandler for StandaloneApp {
                         KeyCode::KeyQ => Some("Q"),
                         KeyCode::KeyC => Some("C"),
                         KeyCode::KeyV => Some("V"),
+                        KeyCode::KeyR => Some("R"),
+                        KeyCode::KeyX => Some("X"),
+                        KeyCode::KeyZ => Some("Z"),
                         KeyCode::Tab => Some("Tab"),
                         KeyCode::Digit1 => Some("1"),
                         KeyCode::Digit2 => Some("2"),
@@ -1096,6 +1139,10 @@ impl ApplicationHandler for StandaloneApp {
                 }
 
                 if let Some(gpu) = &mut self.gpu {
+                    if self.runtime.terrain_dirty {
+                        gpu.renderer.upload_mesh(&gpu.device, "procedural://terrain", &self.runtime.terrain.build_mesh());
+                        self.runtime.terrain_dirty = false;
+                    }
                     if let Ok(frame) = gpu.surface.get_current_texture() {
                         let view = frame
                             .texture
@@ -1112,6 +1159,7 @@ impl ApplicationHandler for StandaloneApp {
                                 show_grid: false,
                                 show_colliders: false,
                                 selected_entity: None,
+                                post_process: self.runtime.world.post_process,
                                 ..RenderOverlayOptions::default()
                             },
                         );
@@ -1143,6 +1191,8 @@ impl ApplicationHandler for StandaloneApp {
                             }
                         };
                         let hud_state = StandaloneHudState {
+                            skills: (self.runtime.world.mode==SceneMode::D3 && self.runtime.world.ecs.query::<&luro_core::ScriptList>().iter()
+                                .any(|(_,s)|s.0.iter().any(|a|a.script_uri=="luro.movement.tps_3d"))).then_some(self.runtime.world.cooldowns),
                             player_hp: self.runtime.stdlib.player_hp,
                             player_max_hp: self.runtime.stdlib.player_max_hp,
                             score: self.runtime.stdlib.score,
@@ -1227,6 +1277,41 @@ impl ApplicationHandler for StandaloneApp {
 mod tests {
     use super::*;
     use luro_core::SceneMode;
+
+    #[test]
+    fn player_animation_follows_simulation_and_combat() {
+        use luro_core::Action;
+        use luro_input::InputSource;
+        let mut doc = luro_stdlib::procedural::generate_3d_adventure_scene("Motion", 17);
+        doc.set_character("builtin://kaze", Some(3.1)).unwrap();
+        doc.entities.retain(|e| e.tag.as_deref() == Some("Player"));
+        let mut rt = LuroRuntime::from_scene(&doc, 60);
+        let step = |rt: &mut LuroRuntime, keys: &[&str]| {
+            rt.input.begin_frame();
+            for key in ["W", "Shift", "Space", "V", "F", "C"] {
+                rt.input.set_source(InputSource::Key(key.into()), keys.contains(&key));
+            }
+            rt.step_simulation(1.0 / 60.0).unwrap();
+            rt.world.player_motion.action
+        };
+        for _ in 0..24 { step(&mut rt, &[]); }
+        assert_eq!(step(&mut rt, &[]), Action::Idle);
+        assert_eq!(step(&mut rt, &["W"]), Action::Walk);
+        assert_eq!(step(&mut rt, &["W","Shift"]), Action::Run);
+        assert_eq!(step(&mut rt, &["Space"]), Action::Jump);
+        let states: Vec<_> = (0..75).map(|_| step(&mut rt,&[])).collect();
+        assert!(states.contains(&Action::Land));
+        assert_eq!(states.last(), Some(&Action::Idle));
+        assert_eq!(step(&mut rt, &["V"]), Action::Guard);
+        for hit in [Action::Slash, Action::Backslash, Action::Finisher] {
+            assert_eq!(step(&mut rt, &["F"]), hit);
+            for _ in 0..22 { step(&mut rt,&[]); }
+        }
+        assert_eq!(step(&mut rt, &["C"]), Action::Dodge);
+        rt.stdlib.game_status = luro_stdlib::GamePlayStatus::Defeated;
+        assert_eq!(step(&mut rt, &[]), Action::Death);
+        assert_eq!(step(&mut rt, &["Space"]), Action::Idle);
+    }
 
     #[test]
     fn headless_smoke_test_and_lpak_roundtrip_pass() {

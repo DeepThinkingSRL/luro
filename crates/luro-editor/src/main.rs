@@ -142,6 +142,7 @@ enum LiveAiAction {
     SculptTerrain(TerrainAiOp),
     SpawnEntity(EntityBlueprint),
     SetAmbient([f32; 4]),
+    BeginWorld(SceneDocument),
     ApplyFinalScene(SceneDocument),
 }
 
@@ -186,6 +187,7 @@ struct LiveAiSession {
     prompt: String,
     before_scene: SceneDocument,
     before_terrain: EditableTerrain,
+    before_camera: ViewportCamera,
     steps: Vec<LiveAiStep>,
     completed_labels: Vec<String>,
     next_index: usize,
@@ -340,6 +342,8 @@ struct LuroEditorApp {
     // Skeletal Animation Engine & State Machine (GPU Hardware Skinning)
     skinned_rig: SkinnedAsset,
     skinned_rig_dirty: bool,
+    motion_preview_playing: bool,
+    motion_preview_rate: f32,
     anim_clip_idx: usize,
     anim_time: f32,
     anim_crossfade: AnimCrossFadeState,
@@ -388,7 +392,6 @@ struct LuroEditorApp {
     enable_particles: bool,
     msaa_4x: bool,
     graphics_quality: GraphicsQuality,
-    post_process: PostProcessSettings,
     hdri_preset: HdriPreset,
     pending_hdri_preset: Option<HdriPreset>,
     pending_hdri_file: Option<PathBuf>,
@@ -436,6 +439,9 @@ struct LuroEditorApp {
     recent_projects: Vec<(String, String)>,
     hub_new_project_name: String,
     hub_new_project_template: usize,
+    hub_brief: String,
+    hub_seed: u32,
+    hub_character: String,
 
     // Collapsible Hierarchy Tree & Reparenting state
     collapsed_entities: HashSet<uuid::Uuid>,
@@ -496,6 +502,12 @@ struct LuroEditorApp {
     saved_glb_models: Vec<(String, String)>,
     prefab_name_input: String,
     asset_filter: String,
+    library_open: bool,
+    library_category: String,
+    personal_models: Vec<String>,
+    movie_tab: bool,
+    voice_job: Option<std::thread::JoinHandle<Result<CinematicTrack,String>>>,
+    movie_job: Option<std::thread::JoinHandle<Result<String,String>>>,
     asset_thumbnails: HashMap<String, (wgpu::Texture, egui::TextureId)>,
     pre_play_camera: Option<ViewportCamera>,
     needs_initial_2d_fit: bool,
@@ -522,7 +534,6 @@ impl LuroEditorApp {
             wgpu::TextureFormat::Rgba8UnormSrgb,
         );
 
-        let terrain = EditableTerrain::default_valley(64, 48.0);
         let starter_scene = procedural::generate_3d_adventure_scene("LuroValley3D", 42);
         let mut active_world = LuroWorld::from_scene(&starter_scene);
         let mut active_camera = ViewportCamera::default();
@@ -560,6 +571,7 @@ impl LuroEditorApp {
             }
         }
 
+        let terrain = EditableTerrain::from_data(active_world.terrain_data.as_ref(), 64);
         let mode = active_world.mode;
         let shader_graph = ShaderGraph::preset_lava();
         let shader_wgsl_preview = shader_graph.compile_to_wgsl();
@@ -575,8 +587,8 @@ impl LuroEditorApp {
         } else {
             vec![ChatEntry {
                 is_user: false,
-                text: "¡Hola! Estás en **Luro Pro** con docking libre estilo Unreal 5.\nPídeme editar el mundo en vivo (con Ctrl+Z atómico y 0 tokens por el Vault):\n- \"crea 3 montañas y un lago de agua\"\n- \"agrega un bosque de 8 árboles y una aldea de 3 casas\"\n- \"pon noche neon y agrega una luz dorada\"\n- También prueba las pestañas **Shader Graph**, **Animador .glb** y **Gen IA (PBR/3D)** abajo!".into(),
-                badge: Some("Unreal-5 Tier | 0 Tokens Base".into()),
+                text: "Crea una escena en Proyectos o prueba una variante con Nuevo 3D.\n\nPara modificar el mundo actual, prueba «agrega un bosque de 8 árboles» o «pon noche y agrega una luz dorada».\n\nPulsa Play para probar y Stop para volver a editar. Usa Ctrl+Z para deshacer cambios.".into(),
+                badge: Some("Copiloto 3D".into()),
             }]
         };
 
@@ -585,7 +597,21 @@ impl LuroEditorApp {
         let behavior_luau_preview = behavior_graph.compile_to_luau();
         let behavior_status = "OK · Blueprint compilado a Luau --!strict (0 tokens)".to_string();
 
-        let initial_dock = if mode == SceneMode::D2 {
+        let studio=mode==SceneMode::D3 && std::env::args().skip(2).any(|s|s=="--studio");
+        let initial_dock = if studio {
+            if let Some(s)=active_world.cinematic_track.as_ref().and_then(|t|t.sample(0.)){
+                active_camera.position=Vec3::from_array(s.camera_pos);
+                active_camera.target=Vec3::from_array(s.camera_target);
+                active_camera.fov_degrees=s.fov_degrees;
+                active_world.cinematic_cursor=Some(0.);
+            }
+            let mut dock=DockState::new(vec![EditorTab::Viewport]);
+            let surface=dock.main_surface_mut();
+            let [top,_]=surface.split_below(NodeIndex::root(),0.57,vec![EditorTab::Animator,EditorTab::Assets,EditorTab::Console]);
+            let [_,center]=surface.split_left(top,0.16,vec![EditorTab::Hierarchy]);
+            surface.split_right(center,0.74,vec![EditorTab::Inspector,EditorTab::AiCopilot,EditorTab::Export]);
+            dock
+        } else if mode == SceneMode::D2 {
             ai_studio_2d_dock_state()
         } else {
             ai_studio_dock_state()
@@ -603,7 +629,7 @@ impl LuroEditorApp {
             renderer,
             viewport_target: None,
             terrain,
-            terrain_dirty: false,
+            terrain_dirty: mode == SceneMode::D3,
             physics: PhysicsWorld::new(mode),
             stdlib: StdlibRuntimeState::default(),
             scripts: ScriptHost::new(SandboxPolicy::default()),
@@ -615,6 +641,8 @@ impl LuroEditorApp {
             vault,
             skinned_rig: SkinnedAsset::procedural_rigged_hero(),
             skinned_rig_dirty: true,
+            motion_preview_playing: true,
+            motion_preview_rate: 1.0,
             anim_clip_idx: 0,
             anim_time: 0.0,
             anim_crossfade: AnimCrossFadeState::default(),
@@ -655,7 +683,6 @@ impl LuroEditorApp {
             enable_particles: true,
             msaa_4x: false,
             graphics_quality: GraphicsQuality::HighDesktop,
-            post_process: PostProcessSettings::default(),
             hdri_preset: HdriPreset::ProceduralSky,
             pending_hdri_preset: None,
             pending_hdri_file: None,
@@ -697,7 +724,10 @@ impl LuroEditorApp {
             show_project_hub: false,
             recent_projects: load_recent_projects(),
             hub_new_project_name: "MyLuroGame".into(),
-            hub_new_project_template: 0,
+            hub_new_project_template: 6,
+            hub_brief: "Aventura en un bosque con cristales".into(),
+            hub_seed: 42,
+            hub_character: "Kaze".into(),
             collapsed_entities: HashSet::new(),
             collapsed_categories: HashSet::new(),
             hierarchy_group_by_category: true,
@@ -744,6 +774,12 @@ impl LuroEditorApp {
             saved_glb_models: initial_glbs,
             prefab_name_input: String::new(),
             asset_filter: String::new(),
+            library_open: false,
+            library_category: "personajes".into(),
+            personal_models: Vec::new(),
+            movie_tab: studio,
+            voice_job: None,
+            movie_job: None,
             asset_thumbnails: HashMap::new(),
             pre_play_camera: None,
             needs_initial_2d_fit: mode == SceneMode::D2,
@@ -806,6 +842,9 @@ impl LuroEditorApp {
         self.sculpt_mode = false;
         self.foliage_mode = false;
         self.tilemap_mode = false;
+        self.cinematic_time = 0.0;
+        self.cinematic_playing = false;
+        self.cinematic_subtitle = None;
         self.camera = match doc.mode {
             SceneMode::D2 => ViewportCamera::default_2d(),
             SceneMode::D3 => ViewportCamera::default(),
@@ -820,20 +859,7 @@ impl LuroEditorApp {
         }
         self.needs_initial_2d_fit = doc.mode == SceneMode::D2;
         if doc.mode == SceneMode::D3 {
-            self.terrain = EditableTerrain::default_valley(48, 48.0);
-            if let Some(td) = &doc.terrain_data {
-                let gs = td.grid_size as usize;
-                if gs >= 4 && td.heights.len() == gs * gs {
-                    self.terrain.grid_size = gs;
-                    self.terrain.world_size = td.world_size;
-                    self.terrain.heights = td.heights.clone();
-                    self.terrain.splat_weights = if td.splat_weights.len() == gs * gs {
-                        td.splat_weights.clone()
-                    } else {
-                        vec![[0.0; 4]; gs * gs]
-                    };
-                }
-            }
+            self.terrain = EditableTerrain::from_data(doc.terrain_data.as_ref(), 48);
             self.terrain_dirty = true;
         }
         self.physics.reset(doc.mode);
@@ -1016,6 +1042,9 @@ impl LuroEditorApp {
                 "sfx:enemy_hit" | "sfx:enemy_defeated" => Some((ProceduralSfxPreset::EnemyHit, 0.62)),
                 "sfx:player_hurt" => Some((ProceduralSfxPreset::PlayerHurt, 0.65)),
                 "sfx:victory" => Some((ProceduralSfxPreset::VictoryFanfare, 0.72)),
+                "sfx:nova" => Some((ProceduralSfxPreset::Nova, 0.70)),
+                "sfx:lightning" => Some((ProceduralSfxPreset::Lightning, 0.61)),
+                "sfx:dash" => Some((ProceduralSfxPreset::Dash, 0.58)),
                 "sfx:parry" => Some((ProceduralSfxPreset::ShieldParry, 0.70)),
                 "sfx:crate_break" => Some((ProceduralSfxPreset::CrateBreak, 0.62)),
                 _ => None,
@@ -1064,6 +1093,8 @@ impl LuroEditorApp {
                     self.world = LuroWorld::from_scene(&next_doc);
                     self.physics.reset(next_doc.mode);
                     if next_doc.mode == SceneMode::D3 {
+                        self.terrain = EditableTerrain::from_data(next_doc.terrain_data.as_ref(), 64);
+                        self.terrain_dirty = true;
                         self.physics.sync_terrain_heightfield(
                             self.terrain.grid_size,
                             self.terrain.world_size,
@@ -1109,6 +1140,12 @@ impl LuroEditorApp {
                 if tag.0 == "Player" {
                     match self.world.mode {
                         SceneMode::D3 => {
+                            if let Some((eye, target)) = self.world.ecs.get::<&luro_core::ScriptList>(_e)
+                                .ok().and_then(|s| luro_stdlib::first_person_view(t, &s)) {
+                                self.camera.position = eye + shake_vec;
+                                self.camera.target = target + shake_vec;
+                                break;
+                            }
                             let (desired_target, desired_pos) = if let Some(tp) = locked_pos {
                                 let to_target = Vec3::new(tp.x - t.position.x, 0.0, tp.z - t.position.z).normalize_or_zero();
                                 let back = if to_target.length_squared() > 0.01 { -to_target } else { Vec3::Z };
@@ -1116,10 +1153,9 @@ impl LuroEditorApp {
                                 let cam_p = t.position + back * 8.6 + Vec3::new(0.0, 4.9, 0.0) + shake_vec;
                                 (mid, cam_p)
                             } else {
-                                (
-                                    t.position + Vec3::new(0.0, 1.0, 0.0) + shake_vec,
-                                    t.position + Vec3::new(0.0, 5.4, 9.6) + shake_vec,
-                                )
+                                let scripts = self.world.ecs.get::<&luro_core::ScriptList>(_e).ok();
+                                let (eye, target) = luro_stdlib::third_person_view(t, scripts.as_deref());
+                                (target + shake_vec, eye + shake_vec)
                             };
                             let smooth = 1.0 - (-dt * 8.5).exp();
                             self.camera.target = self.camera.target.lerp(desired_target, smooth);
@@ -1385,6 +1421,10 @@ impl LuroEditorApp {
     }
 
     fn send_ai_chat(&mut self, prompt: String) {
+        self.preview_prompt(prompt, false);
+    }
+
+    fn preview_prompt(&mut self, prompt: String, local_only: bool) {
         let prompt = prompt.trim().to_string();
         if prompt.is_empty() {
             return;
@@ -1396,12 +1436,13 @@ impl LuroEditorApp {
 
         self.chat_history.push(ChatEntry { is_user: true, text: prompt.clone(), badge: None });
 
+        self.sync_terrain_document();
         let before_scene = self.world.to_scene_document();
         let before_terrain = self.terrain.clone();
 
         // Stage execution on a cloned world so we can stream every change live into the Viewport!
         let mut staged_world = LuroWorld::from_scene(&before_scene);
-        let provider = self.active_provider();
+        let provider = if local_only { None } else { self.active_provider() };
         let agent = AiSceneAgent::new(self.ai_budget);
         let reply = agent.execute_prompt_with_terrain(
             &prompt,
@@ -1448,15 +1489,18 @@ impl LuroEditorApp {
         if let Some(new_scene) = reply.replaced_scene {
             // Stream a brand-new generated world progressively: ground/lights first, then props one-by-one!
             let mut rt = LuroRuntime::from_scene(&new_scene, 60);
-            let _ = rt.run_headless_smoke_test(60);
+            if let Err(error) = rt.run_headless_smoke_test(60) {
+                self.toast(format!("No se pudo simular la escena generada: {error}"));
+                return;
+            }
 
-            let mut empty_base = SceneDocument::new(&new_scene.name, new_scene.mode);
-            empty_base.ambient_color = new_scene.ambient_color;
+            let mut empty_base = new_scene;
+            let entities = std::mem::take(&mut empty_base.entities);
             steps.push(LiveAiStep {
-                label: format!("Preparando mundo '{}' ({:?})...", new_scene.name, new_scene.mode),
-                action: LiveAiAction::ApplyFinalScene(empty_base),
+                label: format!("Preparando mundo '{}' ({:?})...", empty_base.name, empty_base.mode),
+                action: LiveAiAction::BeginWorld(empty_base),
             });
-            for bp in new_scene.entities {
+            for bp in entities {
                 steps.push(LiveAiStep {
                     label: format!("Colocando {}...", bp.name),
                     action: LiveAiAction::SpawnEntity(bp),
@@ -1507,11 +1551,12 @@ impl LuroEditorApp {
             prompt: prompt.clone(),
             before_scene,
             before_terrain,
+            before_camera: self.camera.clone(),
             steps,
             completed_labels: Vec::new(),
             next_index: 0,
             timer: 0.0,
-            step_interval: if total > 14 { 0.09 } else { 0.16 },
+            step_interval: (4.0 / total as f32).min(if total > 14 { 0.09 } else { 0.16 }),
             finished: false,
             tokens_used: reply.tokens_used,
             tokens_saved: reply.tokens_saved,
@@ -1565,7 +1610,13 @@ impl LuroEditorApp {
                 self.world.ambient_color = *amb;
                 self.audio.play_procedural(ProceduralSfxPreset::CoinPickup, 0.25);
             }
-            LiveAiAction::ApplyFinalScene(doc) => {
+            LiveAiAction::BeginWorld(doc) | LiveAiAction::ApplyFinalScene(doc) => {
+                let replacement = matches!(&step.action, LiveAiAction::BeginWorld(_));
+                if replacement && doc.mode == SceneMode::D3 {
+                    self.terrain = EditableTerrain::from_data(doc.terrain_data.as_ref(), 48);
+                    self.terrain_dirty = true;
+                    self.camera = ViewportCamera::default();
+                }
                 self.world = LuroWorld::from_scene(doc);
                 self.physics.reset(doc.mode);
                 if doc.mode == SceneMode::D2 {
@@ -1620,7 +1671,10 @@ impl LuroEditorApp {
     }
 
     fn accept_live_ai(&mut self) {
+        // A click during streaming must also include the remaining gameplay objects.
+        self.finish_live_ai_immediately();
         if let Some(session) = self.live_ai.take() {
+            self.sync_terrain_document();
             let after_scene = self.world.to_scene_document();
             self.session.undo_stack.push(EditorCommand::SceneSnapshot {
                 label: session.prompt,
@@ -1635,6 +1689,7 @@ impl LuroEditorApp {
         if let Some(session) = self.live_ai.take() {
             self.world = LuroWorld::from_scene(&session.before_scene);
             self.terrain = session.before_terrain;
+            self.camera = session.before_camera;
             self.terrain_dirty = true;
             self.physics.reset(self.world.mode);
             self.toast("↩ Cambios de la IA revertidos por completo");
@@ -1774,6 +1829,15 @@ impl LuroEditorApp {
             bp.transform.scale = Vec3::splat(0.32);
         } else {
             let mut mesh = MeshComponent::primitive(mesh_uri, color);
+            if mesh_uri.ends_with(".glb") {
+                let root = project_root_for_scene(&self.scene_path);
+                if let Ok(local) = std::path::Path::new(mesh_uri).strip_prefix(&root) {
+                    if local.starts_with("assets/models") {
+                        mesh.mesh_uri = local.to_string_lossy().replace('\\', "/");
+                        self.world.asset_root = Some(root);
+                    }
+                }
+            }
             if mesh_uri == "builtin://crystal" {
                 mesh.metallic = 0.85;
                 mesh.roughness = 0.16;
@@ -2032,7 +2096,7 @@ impl LuroEditorApp {
         self.toast(format!("Guardado en Luro Vault: {id}"));
     }
 
-    fn save_current_scene(&mut self) {
+    fn sync_terrain_document(&mut self) {
         if self.world.mode == SceneMode::D3 {
             self.world.terrain_data = Some(TerrainHeightData {
                 grid_size: self.terrain.grid_size as u32,
@@ -2041,6 +2105,10 @@ impl LuroEditorApp {
                 splat_weights: self.terrain.splat_weights.clone(),
             });
         }
+    }
+
+    fn save_current_scene(&mut self) {
+        self.sync_terrain_document();
         let doc = self.world.to_scene_document();
         if let Some(parent) = PathBuf::from(&self.scene_path).parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -2128,16 +2196,45 @@ impl eframe::App for LuroEditorApp {
             self.frame_history_ms.pop_front();
         }
 
+        if self.session.play_state == EditorPlayState::Editing && self.motion_preview_playing {
+            if let Some((_, time)) = self.world.player_motion.preview.as_mut() {
+                *time += dt * self.motion_preview_rate;
+            } else {
+                self.world.player_motion.seconds += dt;
+            }
+        }
         if self.anim_playing {
             self.anim_crossfade.advance(&self.skinned_rig, dt, self.anim_speed);
             self.anim_time = self.anim_crossfade.current_time;
         }
+        if self.voice_job.as_ref().is_some_and(|j|j.is_finished()) {
+            let result=self.voice_job.take().unwrap().join();
+            match result {
+                Ok(Ok(done)) if self.world.cinematic_track.as_ref().is_some_and(|t|t.score==done.score && t.actors==done.actors && t.keyframes==done.keyframes) => {
+                    self.world.cinematic_track.as_mut().unwrap().takes=done.takes;
+                    self.toast("Voces sincronizadas · Ctrl+S para guardar");
+                }
+                Ok(Ok(_))=>self.toast("La secuencia cambió. Vuelve a generar las voces."),
+                Ok(Err(e))=>self.toast(e),
+                Err(_)=>self.toast("Error al generar las voces"),
+            }
+        }
+        if self.movie_job.as_ref().is_some_and(|j|j.is_finished()) {
+            let job = self.movie_job.take().unwrap();
+            match job.join() {
+                Ok(Ok(message)) => self.toast(message),
+                Ok(Err(message)) => self.toast(format!("Video · {message}")),
+                Err(_) => self.toast("Error al renderizar el video"),
+            }
+        }
         if self.cinematic_playing {
             if ctx.input(|i| i.key_pressed(egui::Key::Space)) {
                 self.cinematic_playing = false;
+                self.world.cinematic_cursor = None;
                 self.cinematic_subtitle = None;
             } else if let Some(track) = &self.world.cinematic_track {
-                self.cinematic_time += dt;
+                self.cinematic_time = luro_render::soundstage::sync(&mut self.audio,track,self.cinematic_time,dt).min(track.duration());
+                self.world.cinematic_cursor = Some(self.cinematic_time);
                 if let Some(sample) = track.sample(self.cinematic_time) {
                     self.camera.position = Vec3::from_array(sample.camera_pos);
                     self.camera.target = Vec3::from_array(sample.camera_target);
@@ -2152,6 +2249,7 @@ impl eframe::App for LuroEditorApp {
                     };
                     if sample.finished {
                         self.cinematic_playing = false;
+                        if self.session.play_state != EditorPlayState::Editing { self.world.cinematic_cursor = None; }
                         self.cinematic_subtitle = None;
                     }
                 } else {
@@ -2162,6 +2260,7 @@ impl eframe::App for LuroEditorApp {
             }
         }
 
+        if !self.cinematic_playing {self.audio.stop_movie();}
         // Global Command Palette toggle (`Ctrl+K`) & Save (`Ctrl+S`) even while editing
         let mut toggle_palette = false;
         let mut want_save_shortcut = false;
@@ -2193,16 +2292,28 @@ impl eframe::App for LuroEditorApp {
                 live_link::LiveLinkCommand::ReloadScene { path, label } => {
                     if self.session.play_state == EditorPlayState::Editing {
                         if let Ok(doc) = SceneDocument::load_from_file(&path) {
-                            let before = self.world.to_scene_document();
-                            self.scene_path = path.clone();
-                            self.load_scene_doc(doc, &label);
-                            let after = self.world.to_scene_document();
-                            self.session.undo_stack.push(EditorCommand::SceneSnapshot {
-                                label: label.clone(),
-                                before,
-                                after,
-                            });
-                            self.toast(format!("MCP Live-Link: {label} (Ctrl+Z disponible)"));
+                            let current = std::fs::canonicalize(&self.scene_path);
+                            let incoming = std::fs::canonicalize(&path);
+                            let same_scene = self.world.mode == doc.mode
+                                && matches!((current, incoming), (Ok(a), Ok(b)) if a == b);
+                            if same_scene {
+                                self.sync_terrain_document();
+                                let before = self.world.to_scene_document();
+                                let camera = self.camera.clone();
+                                let mut session = std::mem::take(&mut self.session);
+                                // Keep the editor's project-relative asset keys stable.
+                                let mut doc = doc;
+                                doc.asset_root = before.asset_root.clone().or(doc.asset_root);
+                                self.load_scene_doc(doc, &label);
+                                self.camera = camera;
+                                session.record_live_reload(before, &self.world, label.clone());
+                                self.session = session;
+                                self.toast(format!("MCP · {label}   Ctrl+Z para deshacer"));
+                            } else {
+                                self.scene_path = path.clone();
+                                self.load_scene_doc(doc, &label);
+                                self.toast(format!("MCP · Proyecto abierto · {label}"));
+                            }
                         }
                     }
                 }
@@ -2214,11 +2325,17 @@ impl eframe::App for LuroEditorApp {
             let mut want_del = false;
             let mut want_focus = false;
             ctx.input(|i| {
-                if i.modifiers.ctrl && i.key_pressed(egui::Key::Z) {
-                    self.session.undo_stack.undo(&mut self.world);
-                }
-                if i.modifiers.ctrl && i.key_pressed(egui::Key::Y) {
-                    self.session.undo_stack.redo(&mut self.world);
+                if i.modifiers.ctrl && (i.key_pressed(egui::Key::Z) || i.key_pressed(egui::Key::Y)) {
+                    let old = self.world.terrain_data.clone();
+                    if i.key_pressed(egui::Key::Z) {
+                        self.session.undo_stack.undo(&mut self.world);
+                    } else {
+                        self.session.undo_stack.redo(&mut self.world);
+                    }
+                    if old != self.world.terrain_data {
+                        self.terrain = EditableTerrain::from_data(self.world.terrain_data.as_ref(), 48);
+                        self.terrain_dirty = true;
+                    }
                 }
                 if i.modifiers.ctrl && i.key_pressed(egui::Key::D) {
                     want_dup = true;

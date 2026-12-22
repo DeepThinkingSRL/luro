@@ -5,3 +5,4 @@ mod hierarchy_inspector;
 mod toolbar;
 mod viewport;
 mod visual_tools;
+mod soundtrack;

@@ -1,0 +1,71 @@
+{
+  "name": "ore",
+  "parts": [
+    {
+      "shape": "gem",
+      "position": [
+        0.0,
+        0.303,
+        0.0
+      ],
+      "size": [
+        1.22,
+        0.61,
+        1.136
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "gem",
+      "position": [
+        0.28,
+        0.58,
+        0.0
+      ],
+      "size": [
+        0.36,
+        1.047,
+        0.297
+      ],
+      "color": "#9D4BC1",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -31.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 5
+    },
+    {
+      "shape": "gem",
+      "position": [
+        0.0,
+        0.751,
+        0.0
+      ],
+      "size": [
+        0.572,
+        1.391,
+        0.574
+      ],
+      "color": "#DF81FF",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

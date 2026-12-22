@@ -1,0 +1,108 @@
+{
+  "scene_path": "examples/world3d/sanctuary/scenes/guardian.lscene",
+  "score": {
+    "source": "es",
+    "language": "es",
+    "room": "outdoors",
+    "surface": "stone",
+    "footsteps": true,
+    "cast": {
+      "Narrator": "atlas",
+      "HeroPlayer": "sol",
+      "Yoru": "shade"
+    },
+    "music": 0.9,
+    "ambience": 0.52,
+    "duck": 0.26,
+    "lines": [
+      {
+        "time": 0.22,
+        "text": "El último desafío.",
+        "delivery": "cinematic",
+        "speed": 1.01
+      },
+      {
+        "time": 3.76,
+        "speaker": "Yoru",
+        "text": "¿Qué harías con tanto poder?",
+        "delivery": "angry",
+        "gain": 0.85,
+        "speed": 0.84,
+        "gaze": -0.3
+      },
+      {
+        "time": 6.18,
+        "speaker": "HeroPlayer",
+        "text": "Salvaría a mi pueblo.",
+        "delivery": "whisper",
+        "gain": 1.6,
+        "speed": 0.79,
+        "gaze": 0.25
+      },
+      {
+        "time": 8.57,
+        "speaker": "Yoru",
+        "text": "¡Demuéstralo!",
+        "delivery": "shout",
+        "gain": 0.91,
+        "speed": 0.79
+      },
+      {
+        "time": 12.75,
+        "speaker": "HeroPlayer",
+        "text": "¡Ahora!",
+        "delivery": "shout",
+        "speed": 1.05,
+        "gain": 1.18
+      },
+      {
+        "time": 15.34,
+        "speaker": "HeroPlayer",
+        "text": "Es hora de volver a casa.",
+        "delivery": "cinematic",
+        "speed": 0.78
+      }
+    ],
+    "beds": [
+      {
+        "time": 0,
+        "duration": 18.2,
+        "kind": "nature",
+        "fade": 0.55,
+        "gain": 0.34
+      },
+      {
+        "time": 0,
+        "duration": 4.55,
+        "kind": "calm",
+        "fade": 0.8
+      },
+      {
+        "time": 3.5,
+        "duration": 7.2,
+        "kind": "tension",
+        "fade": 1.1
+      },
+      {
+        "time": 9.54,
+        "duration": 5.22,
+        "kind": "combat",
+        "fade": 0.58
+      },
+      {
+        "time": 13.95,
+        "duration": 4.25,
+        "kind": "calm",
+        "fade": 1.15
+      },
+      {
+        "time": 8.2,
+        "duration": 9.6,
+        "kind": "wind",
+        "fade": 2,
+        "gain": 0.7
+      }
+    ],
+    "theme": "loto"
+  }
+}

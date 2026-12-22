@@ -1,0 +1,93 @@
+{
+  "name": "mushroom",
+  "parts": [
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.31,
+        0.0
+      ],
+      "size": [
+        0.31,
+        0.62,
+        0.31
+      ],
+      "color": "#FFDF9D",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "sphere",
+      "position": [
+        0.0,
+        0.65,
+        0.0
+      ],
+      "size": [
+        1.05,
+        0.557,
+        1.05
+      ],
+      "color": "#D64339",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "sphere",
+      "position": [
+        0.325,
+        0.855,
+        0.0
+      ],
+      "size": [
+        0.142,
+        0.059,
+        0.142
+      ],
+      "color": "#FFDF9D",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 6
+    },
+    {
+      "shape": "sphere",
+      "position": [
+        0.0,
+        0.923,
+        0.0
+      ],
+      "size": [
+        0.204,
+        0.06,
+        0.204
+      ],
+      "color": "#FFDF9D",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

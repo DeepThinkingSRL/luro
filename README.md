@@ -4,6 +4,45 @@
 
 ---
 
+## Crea tu primer juego 3D
+
+![Santuario de las Nubes, renderizado en Luro](examples/world3d/sanctuary/preview.png)
+
+En Windows abre [Editar Santuario](examples/world3d/Editar%20Santuario.cmd) o [Jugar Santuario](examples/world3d/Jugar%20Santuario.cmd).
+
+Abre **Proyectos** desde el editor para explorar el santuario o crear un juego con **3D desde una descripción**. Elige una semilla para repetir el terreno. Puedes jugar y editar los modelos incluidos sin instalar Blender.
+
+```bash
+cargo run -p luro-editor -- examples/world3d/sanctuary
+```
+
+El [santuario](examples/world3d/sanctuary) incluye los originales de Blender, las recetas JSON y los GLB usados en la escena. El [flujo MCP](docs/MCP_GUIDE.md#arte-3d-con-blender) permite construir modelos, distribuirlos sobre el terreno y comparar tres vistas del resultado antes de exportar.
+
+En **Copiloto IA → Nuevo 3D**, elige bosque, oasis, Alpes o neón y selecciona **Aventura** o **FPS**. Pulsa **Aceptar** y luego **Play**. También puedes generar un proyecto independiente con una frase.
+
+```bash
+cargo run -p luro-cli -- generate "Aventura 3D en un oasis" --out mi_oasis
+cargo run -p luro-editor -- mi_oasis
+```
+
+| [Aventura en el oasis](examples/world3d/oasis/scenes/main.lscene) | [FPS de neón](examples/world3d/neon/scenes/main.lscene) |
+| --- | --- |
+| ![Sendero entre palmeras y un portal](examples/world3d/oasis/preview.png) | ![Arena de neón en primera persona](examples/world3d/neon/preview.png) |
+
+[Prueba las tres demos](examples/world3d/README.md) o usa [la guía MCP](docs/MCP_GUIDE.md) para previsualizar y crear un proyecto desde el chat.
+
+## Personajes y cine
+
+[El último guardián en español](examples/world3d/sanctuary/Guardian-es.mp4) · [English dub](examples/world3d/sanctuary/Guardian-en.mp4) · [Editar el montaje](examples/world3d/Editar%20Guardian.cmd)
+
+El [estudio audiovisual](docs/ESTUDIO_AUDIO.md) permite escribir diálogos en español o inglés, generar voces locales, sincronizar la cara con los fonemas y mezclar música y ambiente en estéreo.
+
+[Ver el duelo de Kaze y Yoru en 1080p con sonido](examples/world3d/sanctuary/Duelo-Final.mp4) · [Abrir la secuencia en Windows](examples/world3d/Editar%20Duelo.cmd) · [Guía del estudio 3D](docs/STUDIO_3D.md)
+
+![Los siete protagonistas de la biblioteca de Luro](examples/world3d/personajes.png)
+
+En **Assets → Biblioteca 3D** hay siete personajes animados y 32 objetos. En **Animador → Cine y video** puedes dirigir a los actores, editar las cámaras y sincronizar los efectos. El MCP permite hacer lo mismo con instrucciones estructuradas y revisar fotogramas antes de guardar.
+
 ## Características Principales
 
 - **Renderer AAA 2D & 3D (`Rust` + `wgpu`):**
@@ -34,7 +73,7 @@
 
 ```text
 luro/
-├── Cargo.toml                  # Workspace Rust (12 crates)
+├── Cargo.toml                  # Workspace Rust (16 crates)
 ├── crates/
 │   ├── luro-core/              # ECS, Transform 2D/3D, .lscene, .lprefab, .lmat, ParticleEmitter, UiCanvas
 │   ├── luro-render/            # Pipeline 2D/3D wgpu (GGX PBR, CSM, SSAO, HDRI, Skinning, glTF 2.0, Shader Graph)
@@ -47,6 +86,9 @@ luro/
 │   ├── luro-ai/                # AI Tool-Calling JSON, World Dressing, Multimodal PBR/3D y QA Playtester
 │   ├── luro-editor/            # Editor visual UE5-class (egui_dock, 16 pestañas, Live AI Preview)
 │   ├── luro-runtime/           # Runtime standalone wgpu + Asset Cooker v2 + SteamPlatform + SaveGameSlot
+│   ├── luro-mcp/               # Servidor MCP y previsualización 3D
+│   ├── luro-rules/             # Reglas y simulación de partidas
+│   ├── luro-ui/                # Interfaces declarativas
 │   └── luro-cli/               # CLI (`luro doctor`, `new`, `play`, `vault`, `generate`, `smoke`, `build`)
 ├── examples/
 │   ├── luro_chronicles/        # Campaña RPG 3D multinivel (Valle <-> Ciudadela del Titán Boss + Blueprint)
@@ -94,7 +136,7 @@ cargo run -p luro-cli -- build --target steam-windows --scene examples/luro_chro
 cargo run -p luro-cli -- build --target android --scene examples/luro_chronicles/scenes/level1_valley.lscene
 cargo run -p luro-cli -- build --target ios --scene examples/luro_chronicles/scenes/level1_valley.lscene
 
-# 7. Ejecutar toda la suite de pruebas del workspace (75 tests en 13 crates, incluye tests GPU wgpu y Co-Op UDP)
+# 7. Ejecutar toda la suite de pruebas del workspace, incluidas las pruebas GPU y Co-Op UDP
 cargo test --workspace
 ```
 

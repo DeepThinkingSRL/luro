@@ -40,6 +40,27 @@ pub struct EditableTerrain {
 }
 
 impl EditableTerrain {
+    pub fn from_data(data: Option<&luro_core::TerrainHeightData>, fallback_grid: usize) -> Self {
+        if let Some(td) = data {
+            let n = td.grid_size as usize;
+            if n >= 4 && n.checked_mul(n) == Some(td.heights.len())
+                && td.world_size.is_finite() && td.world_size > 0.0
+            {
+                return Self {
+                    grid_size: n,
+                    world_size: td.world_size,
+                    heights: td.heights.clone(),
+                    splat_weights: if td.splat_weights.len() == td.heights.len() {
+                        td.splat_weights.clone()
+                    } else {
+                        vec![[0.0; 4]; td.heights.len()]
+                    },
+                };
+            }
+        }
+        Self::default_valley(fallback_grid, 48.0)
+    }
+
     pub fn default_valley(grid_size: usize, world_size: f32) -> Self {
         let n = grid_size.max(8);
         let mut heights = vec![0.0f32; n * n];

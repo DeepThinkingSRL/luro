@@ -1,0 +1,217 @@
+//! Offline models shipped with the engine. Geometry is only decoded on first use.
+#[derive(Debug)]
+pub struct Asset {
+    pub id: &'static str,
+    pub name: &'static str,
+    pub category: &'static str,
+    pub keywords: &'static str,
+    pub uri: &'static str,
+    pub bytes: &'static [u8],
+    pub recipe: &'static str,
+}
+
+impl Asset {
+    pub fn character(&self) -> bool {
+        self.category == "personajes"
+    }
+
+    pub fn matches(&self, query: &str) -> bool {
+        let words = format!(
+            "{} {} {} {} {}",
+            self.id,
+            self.name,
+            self.category,
+            self.keywords,
+            if self.character() {
+                "animado animated hero caminar correr atacar humanoide personaje"
+            } else {
+                "objeto prop"
+            }
+        );
+        let clean = |s: &str| {
+            s.to_lowercase()
+                .replace('á', "a")
+                .replace('é', "e")
+                .replace('í', "i")
+                .replace('ó', "o")
+                .replace('ú', "u")
+        };
+        let text = clean(&words);
+        clean(query)
+            .split_whitespace()
+            .all(|word| text.contains(word))
+    }
+}
+
+macro_rules! asset {
+    ($id:literal,$file:literal,$title:literal,$category:literal,$keywords:literal) => {
+        Asset {
+            id: $id,
+            name: $title,
+            category: $category,
+            keywords: $keywords,
+            uri: concat!("builtin://", $id),
+            bytes: include_bytes!(concat!("../assets/", $file, ".glb")),
+            recipe: include_str!(concat!("../assets/recipes/", $id, ".json")),
+        }
+    };
+}
+
+pub static ASSETS: &[Asset] = &[
+    asset!(
+        "kaze",
+        "Kaze",
+        "Kaze",
+        "personajes",
+        "samurái espada ninja sword"
+    ),
+    asset!(
+        "sol",
+        "sol",
+        "Sol",
+        "personajes",
+        "caballero paladín escudo knight"
+    ),
+    asset!(
+        "iris",
+        "iris",
+        "Iris",
+        "personajes",
+        "maga hechicera magic witch"
+    ),
+    asset!(
+        "volt",
+        "volt",
+        "Volt",
+        "personajes",
+        "robot sci fi futurista"
+    ),
+    asset!(
+        "brann",
+        "brann",
+        "Brann",
+        "personajes",
+        "vikingo hacha guerrero viking"
+    ),
+    asset!("yoru", "yoru", "Yoru", "personajes", "ninja sombra asesino"),
+    asset!(
+        "sage",
+        "sage",
+        "Sage",
+        "personajes",
+        "druida bosque elfo ranger"
+    ),
+    asset!(
+        "campfire",
+        "campfire",
+        "Fogata",
+        "campamento",
+        "fuego campamento fire"
+    ),
+    asset!("tent", "tent", "Tienda", "campamento", "refugio carpa"),
+    asset!("well", "well", "Pozo", "campamento", "agua pueblo"),
+    asset!("fence", "fence", "Valla", "campamento", "madera cerca"),
+    asset!("sign", "sign", "Señal", "campamento", "flecha camino"),
+    asset!("bench", "bench", "Banco", "campamento", "asiento silla"),
+    asset!("barrel", "barrel", "Barril", "campamento", "madera taberna"),
+    asset!("cart", "cart", "Carreta", "campamento", "carro mercado"),
+    asset!(
+        "mushroom",
+        "mushroom",
+        "Seta",
+        "naturaleza",
+        "hongo mushroom"
+    ),
+    asset!("cactus", "cactus", "Cactus", "naturaleza", "desierto oasis"),
+    asset!("lotus", "lotus", "Loto", "naturaleza", "flor agua"),
+    asset!("oak", "oak", "Roble", "naturaleza", "árbol verde bosque"),
+    asset!(
+        "reed",
+        "reed",
+        "Juncos",
+        "naturaleza",
+        "caña humedal pantano"
+    ),
+    asset!("rouge", "rouge", "Arce", "naturaleza", "árbol otoño rojo"),
+    asset!("pagoda", "pagoda", "Pagoda", "fantasia", "santuario templo"),
+    asset!(
+        "lantern",
+        "lantern",
+        "Farol",
+        "fantasia",
+        "lámpara luz japon"
+    ),
+    asset!("torii", "torii", "Torii", "fantasia", "arco puerta portal"),
+    asset!(
+        "obelisk",
+        "obelisk",
+        "Obelisco",
+        "fantasia",
+        "cristal mágico"
+    ),
+    asset!("pillar", "pillar", "Columna", "fantasia", "ruina templo"),
+    asset!("brazier", "brazier", "Brasero", "fantasia", "fuego"),
+    asset!("altar", "altar", "Altar", "fantasia", "piedra culto"),
+    asset!("flag", "flag", "Estandarte", "fantasia", "bandera castillo"),
+    asset!("potion", "potion", "Poción", "fantasia", "vial vida"),
+    asset!("coin", "coin", "Moneda", "fantasia", "oro tesoro"),
+    asset!("ore", "ore", "Mineral", "fantasia", "gema cristal mina"),
+    asset!("drone", "drone", "Dron", "tecnologia", "robot nave"),
+    asset!(
+        "reactor",
+        "reactor",
+        "Reactor",
+        "tecnologia",
+        "energía plasma"
+    ),
+    asset!(
+        "terminal",
+        "terminal",
+        "Terminal",
+        "tecnologia",
+        "consola ordenador"
+    ),
+    asset!("beacon", "beacon", "Baliza", "tecnologia", "luz neón"),
+    asset!("pad", "pad", "Plataforma", "tecnologia", "aterrizaje base"),
+    asset!(
+        "barrier",
+        "barrier",
+        "Barrera",
+        "tecnologia",
+        "láser defensa"
+    ),
+    asset!("battery", "battery", "Batería", "tecnologia", "energía"),
+];
+
+pub fn get(id: &str) -> Option<&'static Asset> {
+    ASSETS.iter().find(|a| a.id == id || a.uri == id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn all_models_are_embedded_and_ready_for_reuse() {
+        let mut ids = std::collections::HashSet::new();
+        for item in ASSETS {
+            assert!(ids.insert(item.id));
+            let asset = crate::load_gltf_asset(item.uri).unwrap();
+            assert!(!asset.mesh.indices.is_empty());
+            if item.character() {
+                let rig = crate::SkinnedAsset::load_character(item.uri).unwrap();
+                assert_eq!(rig.clips.len(), 12);
+                assert_eq!(rig.bones.len(), 22);
+                for name in ["Eye.L","Eye.R","Brow.L","Brow.R","Mouth"] {
+                    assert!(rig.bones.iter().any(|b|b.name==name));
+                }
+            }
+        }
+        assert_eq!(
+            ASSETS
+                .iter()
+                .filter(|a| a.matches("animado caminar"))
+                .count(),
+            7
+        );
+    }
+}

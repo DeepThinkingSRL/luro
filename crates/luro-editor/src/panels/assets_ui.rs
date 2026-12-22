@@ -7,11 +7,26 @@ impl LuroEditorApp {
         let is_2d = self.world.mode == SceneMode::D2;
         // --- Unreal-5 / 2D Studio Content Drawer Top Toolbar ---
         ui.horizontal_wrapped(|ui| {
+            if !is_2d && ui.selectable_label(self.library_open,"Biblioteca 3D").clicked() {
+                self.library_open=!self.library_open;
+                self.personal_models=self.vault.model_ids();
+                self.asset_filter.clear();
+            }
             ui.add(
                 egui::TextEdit::singleline(&mut self.asset_filter)
                     .desired_width(145.0)
                     .hint_text(if is_2d { "Filtrar sprites 2D..." } else { "Filtrar assets..." }),
             );
+            if !is_2d && self.library_open {
+                for (id,title) in [("personajes","Personajes"),("campamento","Campamento"),("naturaleza","Naturaleza"),("fantasia","Fantasía"),("tecnologia","Tecnología"),("personal","Mis modelos")] {
+                    if ui.selectable_label(self.library_category==id,title).clicked(){
+                        self.library_category=id.into();
+                        self.asset_filter.clear();
+                        self.personal_models=self.vault.model_ids();
+                    }
+                }
+                return;
+            }
             if !is_2d {
                 ui.separator();
                 ui.label(".glb:");
@@ -44,6 +59,14 @@ impl LuroEditorApp {
                 .clicked()
             {
                 self.sprite_thumbnails.clear();
+                for (_, uri) in &self.saved_glb_models {
+                    self.renderer.invalidate_model(uri);
+                    if let Some((_, id)) = self.asset_thumbnails.remove(uri) {
+                        if let Some(rs) = render_state {
+                            rs.renderer.write().free_texture(&id);
+                        }
+                    }
+                }
                 self.refresh_project_assets();
             }
             let proj_lbl = project_root_for_scene(&self.scene_path)
@@ -88,6 +111,12 @@ impl LuroEditorApp {
         // Pre-warm GPU 3D thumbnails once (only needed in 3D mode!)
         let builtins: &[(&str, &str, &str, f32, bool, Option<&str>, [f32; 4], egui::Color32, &str)] = &[
             ("Héroe", "Hero", "builtin://hero", 0.85, false, None, [1.0, 1.0, 1.0, 1.0], egui::Color32::from_rgb(56, 189, 248), "RIG"),
+            ("Palmera", "Palm", "builtin://desert_palm", 0.0, false, None, [1.0; 4], egui::Color32::from_rgb(52, 211, 153), "PROP"),
+            ("Pradera", "Meadow", "builtin://meadow", 0.0, false, None, [1.0; 4], egui::Color32::from_rgb(52, 211, 153), "PROP"),
+            ("Basalto", "Basalt", "builtin://basalt", 0.0, false, None, [1.0; 4], egui::Color32::from_rgb(52, 211, 153), "PROP"),
+            ("Cumbre", "Summit", "builtin://summit", 0.0, false, None, [1.0; 4], egui::Color32::from_rgb(52, 211, 153), "PROP"),
+            ("Obelisco", "Spire", "builtin://spire", 0.0, false, None, [1.0; 4], egui::Color32::from_rgb(52, 211, 153), "PROP"),
+            ("Anillo", "HaloGate", "builtin://halo_gate", 0.0, false, None, [1.0; 4], egui::Color32::from_rgb(52, 211, 153), "PROP"),
             ("Pino", "PineTree", "builtin://pine_tree", 0.0, false, None, [1.0, 1.0, 1.0, 1.0], egui::Color32::from_rgb(52, 211, 153), "PROP"),
             ("Casa", "Cottage", "builtin://house", 0.0, false, None, [1.0, 1.0, 1.0, 1.0], egui::Color32::from_rgb(245, 158, 11), "ARCH"),
             ("Torre", "WatchTower", "builtin://tower", 0.0, false, None, [1.0, 1.0, 1.0, 1.0], egui::Color32::from_rgb(245, 158, 11), "ARCH"),
@@ -103,7 +132,16 @@ impl LuroEditorApp {
         ];
 
         let mut thumb_ids: HashMap<String, egui::TextureId> = HashMap::new();
-        if !is_2d {
+        if !is_2d && self.library_open {
+            if let Some(rs)=render_state {
+                let category=self.library_category.clone();
+                for asset in luro_render::library::ASSETS.iter().filter(|a|
+                    (filter.is_empty() && a.category==category) || (!filter.is_empty() && a.matches(&filter))) {
+                    let tid=self.ensure_asset_thumbnail(rs,asset.uri,asset.uri,[1.;4]);
+                    thumb_ids.insert(asset.uri.into(),tid);
+                }
+            }
+        } else if !is_2d {
             if let Some(rs) = render_state {
                 for &(_, _, uri, _, _, _, col, _, _) in builtins {
                     let preview_mesh = match uri {
@@ -195,6 +233,60 @@ impl LuroEditorApp {
             );
             resp
         };
+
+        if !is_2d && self.library_open {
+            if self.library_category=="personal" {
+                ui.horizontal_wrapped(|ui| {
+                    ui.menu_button("Guardar modelo del proyecto",|ui|{
+                        for (name,path) in self.saved_glb_models.clone(){
+                            if path.ends_with(".glb") && ui.button(&name).clicked(){
+                                match self.vault.store_model(&name,std::path::Path::new(&path)){
+                                    Ok(_) => self.personal_models=self.vault.model_ids(),
+                                    Err(e)=>self.toast(e),
+                                }
+                                ui.close_menu();
+                            }
+                        }
+                    });
+                    for id in self.personal_models.clone(){
+                        if id.to_lowercase().contains(&filter) && ui.button(format!("+ {id}")).on_hover_text("Copiar a assets/models del proyecto").clicked(){
+                            match self.vault.install_model(&id,&project_root_for_scene(&self.scene_path)){
+                                Ok(_)=>{self.refresh_project_assets();self.toast("Modelo disponible en Assets");}
+                                Err(e)=>self.toast(e)
+                            }
+                        }
+                    }
+                });
+                return;
+            }
+            ui.weak("Clic para usar el personaje o colocar un objeto. Arrastra un personaje para añadir un actor independiente.");
+            egui::ScrollArea::horizontal().id_salt("shared_assets").show(ui,|ui|{
+                ui.horizontal(|ui|{
+                    for asset in luro_render::library::ASSETS {
+                        if (filter.is_empty() && self.library_category!=asset.category) || (!filter.is_empty() && !asset.matches(&filter)) {continue;}
+                        let character=asset.character();
+                        let color=if character{egui::Color32::from_rgb(103,223,205)}else{egui::Color32::from_rgb(246,188,91)};
+                        let badge=if character{"12 CLIPS"}else{"GLB"};
+                        let resp=draw_card(ui,asset.name,badge,color,thumb_ids.get(asset.uri).copied(),badge)
+                            .on_hover_text(format!("{} · {}",asset.uri,asset.keywords));
+                        if self.session.play_state!=EditorPlayState::Editing {continue;}
+                        if resp.clicked(){
+                            if character {
+                                match self.switch_character(asset.uri) {
+                                    Ok(())=>self.toast(format!("{} · Ctrl+S para guardar",asset.name)),
+                                    Err(e)=>self.toast(e)
+                                }
+                            } else { self.spawn_asset(asset.name,asset.uri,[1.;4],0.,false,None); }
+                        }
+                        if resp.drag_started(){
+                            self.dragging_asset=Some(DragAssetPayload::Builtin{name:asset.name.into(),mesh_uri:asset.uri.into(),
+                                color:[1.;4],y_offset:if character{0.85}else{0.},dynamic:false,tag:None});
+                        }
+                    }
+                });
+            });
+            return;
+        }
 
         // Unified horizontal/wrapped Content Drawer Grid (strictly 2D sprites in 2D mode, 3D assets in 3D mode!)
         egui::ScrollArea::horizontal().id_salt("gpu_content_drawer").show(ui, |ui| {
@@ -738,18 +830,59 @@ impl LuroEditorApp {
             return;
         }
         let mut open = self.show_project_hub;
-        egui::Window::new("Luro Project Hub — Proyectos Recientes & Creador Visual")
+        egui::Window::new("Luro   /   Proyectos")
             .open(&mut open)
             .collapsible(false)
             .resizable(true)
-            .default_size([720.0, 400.0])
+            .default_size([840.0, 530.0])
+            .vscroll(true)
             .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
             .show(ctx, |ui| {
+                let mut load_path = None;
+                let demos = [
+                    ("sanctuary", "Santuario de las Nubes", "Aventura  /  Blender"),
+                    ("oasis", "Oasis", "Aventura  /  Desierto"),
+                    ("neon", "Neón", "FPS  /  Arena"),
+                ];
+                if std::path::Path::new("examples/world3d").is_dir() {
+                    ui.label(egui::RichText::new("EXPLORAR EN 3D").size(11.0).strong()
+                        .color(egui::Color32::from_rgb(97, 208, 198)));
+                    ui.add_space(5.0);
+                    ui.columns(3, |cols| {
+                        for (col, (folder, title, genre)) in cols.iter_mut().zip(demos) {
+                            let root = format!("examples/world3d/{folder}");
+                            let key = format!("{root}/preview.png");
+                            let mut clicked = false;
+                            if !self.sprite_thumbnails.contains_key(&key) {
+                                if let Ok(img) = image::open(&key) {
+                                    let img = img.thumbnail(512, 288).to_rgba8();
+                                    let size = [img.width() as usize, img.height() as usize];
+                                    let color = egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+                                    let handle = ctx.load_texture(&key, color, egui::TextureOptions::LINEAR);
+                                    self.sprite_thumbnails.insert(key.clone(), handle);
+                                }
+                            }
+                            if let Some(tex) = self.sprite_thumbnails.get(&key) {
+                                let w = col.available_width();
+                                let image = egui::Image::new((tex.id(), egui::vec2(w, w * 0.5625)))
+                                    .rounding(7.0).sense(egui::Sense::click());
+                                clicked = col.add(image).on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text("Abrir en el visor 3D").clicked();
+                            }
+                            if col.link(egui::RichText::new(title).strong()).clicked() || clicked {
+                                load_path = Some((title.to_string(), format!("{root}/scenes/main.lscene")));
+                            }
+                            col.weak(genre);
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.separator();
+                }
+                ui.add_space(8.0);
                 ui.columns(2, |cols| {
                     // Left column: Recent projects & playable demos
-                    cols[0].strong("Proyectos Recientes & Demos");
+                    cols[0].strong("Recientes y ejemplos");
                     cols[0].add_space(4.0);
-                    let mut load_path: Option<(String, String)> = None;
                     egui::ScrollArea::vertical().max_height(310.0).show(&mut cols[0], |ui| {
                         for (name, path) in &self.recent_projects {
                             egui::Frame::none()
@@ -791,7 +924,7 @@ impl LuroEditorApp {
                     }
 
                     // Right column: Visual New Project Creator
-                    cols[1].strong("Crear Nuevo Proyecto");
+                    cols[1].strong("Crear un proyecto");
                     cols[1].add_space(6.0);
                     cols[1].horizontal(|ui| {
                         ui.label("Nombre:");
@@ -801,7 +934,6 @@ impl LuroEditorApp {
                         );
                     });
                     cols[1].add_space(6.0);
-                    cols[1].label("Plantilla inicial (0 tokens):");
                     let templates = [
                         ("Proyecto 2D en Blanco", "Escena 2D completamente limpia (cámara ortográfica + sprites)"),
                         ("Plataformas 2D", "Sprite Sheet GPU animado, colisiones y monedas"),
@@ -809,12 +941,37 @@ impl LuroEditorApp {
                         ("Aventura RPG 3D", "Valle 3D, NPC Tienda, Cristales, Enemigos A* y Portales"),
                         ("Ciudadela Boss 3D", "Arena del Titán de Obsidiana + Intro Cinemática BossReveal"),
                         ("Arena Shooter FPS 3D", "Combate de plasma iluminado, pilares neon y oleadas"),
+                        ("3D desde una descripción", "Combina bosque, oasis, nieve o neón con aventura o FPS."),
                     ];
-                    for (idx, (title, desc)) in templates.iter().enumerate() {
-                        let sel = self.hub_new_project_template == idx;
-                        if cols[1].selectable_label(sel, format!("{title} — {desc}")).clicked() {
-                            self.hub_new_project_template = idx;
-                        }
+                    let selected = &mut self.hub_new_project_template;
+                    egui::ComboBox::from_id_salt("hub_templates")
+                        .width(cols[1].available_width())
+                        .selected_text(templates[*selected].0)
+                        .show_ui(&mut cols[1], |ui| {
+                            for (idx, (title, _)) in templates.iter().enumerate() {
+                                ui.selectable_value(selected, idx, *title);
+                            }
+                        });
+                    cols[1].weak(templates[*selected].1);
+                    if *selected == 6 {
+                        cols[1].add(egui::TextEdit::multiline(&mut self.hub_brief)
+                            .desired_rows(2).desired_width(f32::INFINITY)
+                            .hint_text("Ej. FPS en una arena de neón"));
+                        cols[1].horizontal(|ui| {
+                            ui.label("Semilla");
+                            ui.add(egui::DragValue::new(&mut self.hub_seed));
+                            let plan = luro_ai::world3d::World3d::from_prompt(&self.hub_brief);
+                            ui.weak(format!("{}  /  {:?}", plan.style.label(), plan.gameplay));
+                            if plan.gameplay == luro_ai::world3d::Gameplay::Adventure {
+                                egui::ComboBox::from_id_salt("start_character").selected_text(&self.hub_character)
+                                    .width(90.0).show_ui(ui,|ui|{
+                                        ui.selectable_value(&mut self.hub_character,"Clásico".into(),"Clásico");
+                                        for a in luro_render::library::ASSETS.iter().filter(|a|a.character()) {
+                                            ui.selectable_value(&mut self.hub_character,a.name.into(),a.name);
+                                        }
+                                    });
+                            }
+                        });
                     }
                     cols[1].add_space(10.0);
                     if cols[1]
@@ -836,9 +993,29 @@ impl LuroEditorApp {
                             .collect();
                         let proj_dir = PathBuf::from("projects").join(&slug);
                         let scenes_dir = proj_dir.join("scenes");
-                        let _ = std::fs::create_dir_all(&scenes_dir);
-                        let _ = std::fs::create_dir_all(proj_dir.join("assets/sprites"));
-                        let doc = match self.hub_new_project_template {
+                        let dirs = std::fs::create_dir_all("projects")
+                            .and_then(|_| std::fs::create_dir(&proj_dir))
+                            .and_then(|_| std::fs::create_dir(&scenes_dir))
+                            .and_then(|_| std::fs::create_dir_all(proj_dir.join("assets/sprites")))
+                            .and_then(|_| std::fs::create_dir_all(proj_dir.join("assets/models")));
+                        if let Err(e) = dirs {
+                            self.toast(format!("No se pudo crear projects/{slug}. {e}"));
+                            return;
+                        }
+                        let mut doc = match self.hub_new_project_template {
+                            6 => {
+                                let mut plan = luro_ai::world3d::World3d::from_prompt(&self.hub_brief);
+                                plan.seed = self.hub_seed;
+                                let mut scene = plan.build(proj_name);
+                                if let Some(actor) = luro_render::library::ASSETS.iter().find(|a|
+                                    a.character() && a.name==self.hub_character && plan.gameplay==luro_ai::world3d::Gameplay::Adventure) {
+                                    if let Err(err) = scene.set_character(actor.uri, Some(3.1)) {
+                                        self.toast(err);
+                                        return;
+                                    }
+                                }
+                                scene
+                            }
                             0 => {
                                 let mut d = SceneDocument::default_starter(SceneMode::D2);
                                 d.name = proj_name.to_string();
@@ -851,7 +1028,11 @@ impl LuroEditorApp {
                             _ => procedural::generate_3d_adventure_scene(proj_name, 42),
                         };
                         let manifest = luro_core::ProjectManifest::new(proj_name, doc.mode);
-                        let _ = manifest.save_to_file(proj_dir.join("luro.toml"));
+                        doc.asset_root = Some(proj_dir.clone());
+                        if let Err(e) = manifest.save_to_file(proj_dir.join("luro.toml")) {
+                            self.toast(format!("Error creando luro.toml: {e}"));
+                            return;
+                        }
                         let scene_file = scenes_dir.join("main.lscene");
                         if let Err(e) = doc.save_to_file(&scene_file) {
                             self.toast(format!("Error creando proyecto: {e}"));
@@ -866,7 +1047,7 @@ impl LuroEditorApp {
                     }
                 });
             });
-        self.show_project_hub = open;
+        self.show_project_hub &= open;
     }
 
     pub(crate) fn ui_export(&mut self, ui: &mut egui::Ui) {

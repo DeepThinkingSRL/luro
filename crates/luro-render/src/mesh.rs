@@ -3,6 +3,9 @@ use glam::{Mat4, Quat, Vec3};
 use std::f32::consts::{PI, TAU};
 use std::path::Path;
 
+mod landscape;
+pub use landscape::{basalt, desert_palm, halo_gate, meadow, spire, summit};
+
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
 pub struct Vertex3D {
@@ -102,11 +105,10 @@ impl MeshBuilder {
 
     fn append_mesh(&mut self, part: &MeshData, transform: Mat4, tint: [f32; 4]) {
         let base = self.vertices.len() as u32;
+        let normal_matrix = glam::Mat3::from_mat4(transform).inverse().transpose();
         for v in &part.vertices {
             let p = transform.transform_point3(Vec3::from_array(v.position));
-            let n = transform
-                .transform_vector3(Vec3::from_array(v.normal))
-                .normalize_or_zero();
+            let n = (normal_matrix * Vec3::from_array(v.normal)).normalize_or_zero();
             self.vertices.push(Vertex3D {
                 position: p.to_array(),
                 normal: n.to_array(),
@@ -209,19 +211,19 @@ pub fn cone(sides: u32) -> MeshData {
         let a1 = ((i + 1) as f32 / n as f32) * TAU;
         let p0 = Vec3::new(a0.cos() * 0.5, -0.5, a0.sin() * 0.5);
         let p1 = Vec3::new(a1.cos() * 0.5, -0.5, a1.sin() * 0.5);
-        let normal = (p1 - p0).cross(apex - p0).normalize_or_zero().to_array();
+        let normal = (apex - p0).cross(p1 - p0).normalize_or_zero().to_array();
         let base = vertices.len() as u32;
         vertices.push(Vertex3D { position: p0.to_array(), normal, uv: [0.0, 1.0], color: WHITE });
         vertices.push(Vertex3D { position: p1.to_array(), normal, uv: [1.0, 1.0], color: WHITE });
         vertices.push(Vertex3D { position: apex.to_array(), normal, uv: [0.5, 0.0], color: WHITE });
-        indices.extend_from_slice(&[base, base + 1, base + 2]);
+        indices.extend_from_slice(&[base, base + 2, base + 1]);
 
         // Cap bottom
         let b2 = vertices.len() as u32;
         vertices.push(Vertex3D { position: [0.0, -0.5, 0.0], normal: [0.0, -1.0, 0.0], uv: [0.5, 0.5], color: WHITE });
         vertices.push(Vertex3D { position: p1.to_array(), normal: [0.0, -1.0, 0.0], uv: [1.0, 1.0], color: WHITE });
         vertices.push(Vertex3D { position: p0.to_array(), normal: [0.0, -1.0, 0.0], uv: [0.0, 1.0], color: WHITE });
-        indices.extend_from_slice(&[b2, b2 + 1, b2 + 2]);
+        indices.extend_from_slice(&[b2, b2 + 2, b2 + 1]);
     }
     MeshData { vertices, indices }
 }
@@ -238,20 +240,20 @@ pub fn tapered_cylinder(r_top: f32, r_bot: f32, sides: u32) -> MeshData {
         let b1 = Vec3::new(a1.cos() * r_bot, -0.5, a1.sin() * r_bot);
         let t0 = Vec3::new(a0.cos() * r_top, 0.5, a0.sin() * r_top);
         let t1 = Vec3::new(a1.cos() * r_top, 0.5, a1.sin() * r_top);
-        let normal = (b1 - b0).cross(t0 - b0).normalize_or_zero().to_array();
+        let normal = (t0 - b0).cross(b1 - b0).normalize_or_zero().to_array();
         let base = vertices.len() as u32;
         vertices.push(Vertex3D { position: b0.to_array(), normal, uv: [0.0, 1.0], color: WHITE });
         vertices.push(Vertex3D { position: b1.to_array(), normal, uv: [1.0, 1.0], color: WHITE });
         vertices.push(Vertex3D { position: t1.to_array(), normal, uv: [1.0, 0.0], color: WHITE });
         vertices.push(Vertex3D { position: t0.to_array(), normal, uv: [0.0, 0.0], color: WHITE });
-        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
 
         // Top cap
         let tc = vertices.len() as u32;
         vertices.push(Vertex3D { position: [0.0, 0.5, 0.0], normal: [0.0, 1.0, 0.0], uv: [0.5, 0.5], color: WHITE });
         vertices.push(Vertex3D { position: t0.to_array(), normal: [0.0, 1.0, 0.0], uv: [0.0, 0.0], color: WHITE });
         vertices.push(Vertex3D { position: t1.to_array(), normal: [0.0, 1.0, 0.0], uv: [1.0, 0.0], color: WHITE });
-        indices.extend_from_slice(&[tc, tc + 1, tc + 2]);
+        indices.extend_from_slice(&[tc, tc + 2, tc + 1]);
     }
     MeshData { vertices, indices }
 }
@@ -1059,8 +1061,31 @@ fn visit_gltf_node(
 /// Real glTF 2.0 / GLB asset loader preserving full scene/node hierarchy transforms,
 /// material base colors, vertex colors, and embedded Albedo/Normal PBR textures.
 pub fn load_gltf_asset(path: impl AsRef<Path>) -> Result<LoadedGltfAsset, String> {
-    let (doc, buffers, images) =
-        gltf::import(path.as_ref()).map_err(|e| format!("glTF import failed: {e}"))?;
+    let path = path.as_ref();
+    let (doc, buffers, images) = import_gltf(path)?;
+    loaded_asset(doc, buffers, images)
+}
+
+pub(crate) fn import_gltf(path: &Path) -> Result<(gltf::Document, Vec<gltf::buffer::Data>, Vec<gltf::image::Data>), String> {
+    let path_str = path.to_string_lossy();
+    if let Some(asset) = crate::library::get(&path_str).filter(|a| a.uri == path_str) {
+        gltf::import_slice(asset.bytes)
+    } else if let Some((bundle, entry)) = path_str
+        .strip_prefix("lpak://").and_then(|v| v.rsplit_once('#')) {
+        use std::io::Read;
+        let file = std::fs::File::open(bundle).map_err(|e| e.to_string())?;
+        let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+        let mut glb = archive.by_name(entry).map_err(|e| e.to_string())?;
+        if glb.size() > 128 * 1024 * 1024 { return Err("Packed GLB exceeds 128 MiB".into()); }
+        let mut bytes = Vec::new();
+        glb.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+        gltf::import_slice(&bytes)
+    } else {
+        gltf::import(path)
+    }.map_err(|e| format!("glTF import failed: {e}"))
+}
+
+fn loaded_asset(doc: gltf::Document, buffers: Vec<gltf::buffer::Data>, images: Vec<gltf::image::Data>) -> Result<LoadedGltfAsset, String> {
 
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
@@ -1068,7 +1093,7 @@ pub fn load_gltf_asset(path: impl AsRef<Path>) -> Result<LoadedGltfAsset, String
     let mut normal_tex = None;
 
     let mut visited_scene = false;
-    for scene in doc.scenes() {
+    if let Some(scene) = doc.default_scene().or_else(|| doc.scenes().next()) {
         visited_scene = true;
         for node in scene.nodes() {
             visit_gltf_node(

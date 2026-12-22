@@ -1,6 +1,7 @@
+#![recursion_limit = "256"]
 //! Luro Engine Model Context Protocol (MCP) Server (`luro-mcp`).
 //!
-//! Exposes 22 atomic game-creation, rules, balance-simulation, and UI tools, 4 live engine resources, real GPU offscreen
+//! Exposes 33 game-creation, rules, balance-simulation, and UI tools, 4 live engine resources, real GPU offscreen
 //! PNG screenshots (`luro_render_screenshot`), and automatic Editor Live-Link sync (`127.0.0.1:7799`).
 
 use glam::{EulerRot, Quat, Vec3};
@@ -8,7 +9,7 @@ use luro_ai::{run_qa_audit, AiSceneAgent, AiToolCall, TerrainAiOp};
 use luro_core::{
     AiBudgetMode, ColliderShape, EntityBlueprint, LightComponent, LightKind, LuroWorld,
     MaterialDocument, MeshComponent, ParticleEmitterComponent, ProjectManifest, RigidBodyKind,
-    SceneDocument, SceneMode, ScriptAttachment, SpriteComponent, Tag, TerrainHeightData,
+    SceneDocument, SceneMode, ScriptAttachment, SpriteComponent, TerrainHeightData,
     Transform3D, WeatherKind,
 };
 use luro_render::{
@@ -29,6 +30,10 @@ use std::time::Duration;
 
 pub mod rules_ui_tools;
 pub mod sprites2d;
+mod world3d;
+mod models;
+mod animation;
+mod studio;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 pub const DEFAULT_LIVE_LINK_ADDR: &str = "127.0.0.1:7799";
@@ -91,7 +96,7 @@ impl McpServer {
                     "name": "luro-mcp",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": "Luro Engine MCP server. Always start clean projects from blank_2d/blank_3d (never mix 2D and 3D assets). For fixed-screen 2D games, fit art inside the 16:9 orthographic world x=[-7.11..+7.11], y=[-4.0..+4.0], set explicit sorting_layer values, and tag FixedCamera (or use luro.arcade.cannon_defense_2d) so Play Mode keeps the camera centered at (0,0) with automatic 16:9 fit. Always inspect luro_render_screenshot visually and run luro_run_qa_and_smoke before calling luro_export_game."
+                "instructions": "Luro Engine MCP server. Search luro_library_3d before creating assets. For video use luro_direct_3d with preview and times, then save, use luro_score_3d for voices, dubbing and the soundtrack, and luro_export_video. Use luro_playtest_3d for game inputs. For new 3D games use luro_preview_3d then luro_create_game_3d. For an animated adventure use character kaze or luro_set_character_3d then luro_preview_animation_3d. For custom art use luro_model_3d then luro_place_model_3d. Check luro_review_3d for model errors and compare grading before persisting via luro_set_environment. For empty projects use blank_2d/blank_3d (never mix 2D and 3D assets). For fixed-screen 2D games, fit art inside the 16:9 orthographic world x=[-7.11..+7.11], y=[-4.0..+4.0], set explicit sorting_layer values, and tag FixedCamera (or use luro.arcade.cannon_defense_2d) so Play Mode keeps the camera centered at (0,0) with automatic 16:9 fit. Always inspect luro_render_screenshot visually and run luro_run_qa_and_smoke before calling luro_export_game."
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tool_definitions() })),
@@ -159,6 +164,29 @@ impl McpServer {
 
     pub fn call_tool(&mut self, name: &str, args: &Value) -> Value {
         let outcome = match name {
+            "luro_review_3d" => match world3d::review(args) {
+                Ok(response) => return response,
+                Err(error) => Err(error),
+            },
+            "luro_library_3d" => self.library_tool(args),
+            "luro_score_3d" => self.score_3d(args),
+            "luro_export_video" => studio::export_video(args),
+            "luro_direct_3d" | "luro_playtest_3d" => match if name=="luro_direct_3d"{self.direct(args)}else{studio::playtest(args)} {
+                Ok(response)=>return response,
+                Err(error)=>Err(error),
+            },
+            "luro_set_character_3d" => self.set_character(args),
+            "luro_preview_animation_3d" => match animation::preview(args) {
+                Ok(response) => return response,
+                Err(error) => Err(error),
+            },
+            "luro_model_3d" => models::make(args),
+            "luro_place_model_3d" => self.place_model(args),
+            "luro_preview_3d" => match self.preview_3d(args) {
+                Ok(response) => return response,
+                Err(error) => Err(error),
+            },
+            "luro_create_game_3d" => self.create_game_3d(args),
             "luro_new_project" => self.tool_new_project(args),
             "luro_inspect_scene" => self.tool_inspect_scene(args),
             "luro_spawn_entity" => self.tool_spawn_entity(args),
@@ -217,7 +245,7 @@ impl McpServer {
     }
 
     fn notify_editor_scene_saved(&self, scene_path: &Path, label: &str) -> bool {
-        let canonical = std::fs::canonicalize(scene_path)
+        let canonical = std::path::absolute(scene_path)
             .unwrap_or_else(|_| scene_path.to_path_buf())
             .to_string_lossy()
             .replace('\\', "/");
@@ -226,7 +254,7 @@ impl McpServer {
             "path": canonical,
             "label": label,
         }))
-        .is_some()
+        .is_some_and(|reply| reply["queued"] == true)
     }
 
     // ------------------------------------------------------------------------
@@ -262,7 +290,10 @@ impl McpServer {
             _ => SceneDocument::default_starter(SceneMode::D3),
         };
 
-        let root = PathBuf::from(project_dir);
+        self.save_project(Path::new(project_dir), name, &doc)
+    }
+
+    fn save_project(&self, root: &Path, name: &str, doc: &SceneDocument) -> Result<Value, String> {
         std::fs::create_dir_all(root.join("scenes")).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(root.join("scripts")).map_err(|e| e.to_string())?;
         std::fs::create_dir_all(root.join("assets/materials")).map_err(|e| e.to_string())?;
@@ -321,6 +352,7 @@ impl McpServer {
             "mode": format!("{:?}", doc.mode),
             "entity_count": doc.entities.len(),
             "ambient_color": doc.ambient_color,
+            "post_process": doc.post_process,
             "environment": {
                 "time_of_day": doc.environment.time_of_day,
                 "weather": format!("{:?}", doc.environment.weather),
@@ -694,6 +726,7 @@ impl McpServer {
         let doc = SceneDocument::load_from_file(scene_path).map_err(|e| e.to_string())?;
         let mut world = LuroWorld::from_scene(&doc);
 
+        world3d::grade(&mut world, args)?;
         if let Some(hour) = args.get("time_of_day").and_then(Value::as_f64) {
             let tod = (hour as f32).rem_euclid(24.0);
             world.environment.time_of_day = tod;
@@ -723,6 +756,7 @@ impl McpServer {
             "weather": format!("{:?}", updated.environment.weather),
             "cycle_speed": updated.environment.cycle_speed,
             "ambient_color": updated.ambient_color,
+            "post_process": updated.post_process,
             "editor_live_synced": editor_synced,
         }))
     }
@@ -937,6 +971,7 @@ impl McpServer {
         Ok(json!({
             "query": query,
             "vault_matches": vault_hits,
+            "library_3d": studio::search(query),
             "stdlib_matches": stdlib_hits,
         }))
     }
@@ -966,17 +1001,7 @@ impl McpServer {
                         cam.position = Vec3::new(0.0, 6.5, 16.0);
                         cam.target = Vec3::new(0.0, 1.5, 0.0);
                     }
-                    "player" => {
-                        let p = world
-                            .ecs
-                            .query::<(&Tag, &Transform3D)>()
-                            .iter()
-                            .find(|(_, (t, _))| t.0 == "Player")
-                            .map(|(_, (_, tr))| tr.position)
-                            .unwrap_or(Vec3::new(0.0, 0.85, 0.0));
-                        cam.target = p + Vec3::new(0.0, 1.0, 0.0);
-                        cam.position = p + Vec3::new(0.0, 5.4, 9.6);
-                    }
+                    "player" => cam = world3d::player_camera(&world),
                     _ => {
                         cam.position = Vec3::new(14.0, 11.5, 15.5);
                         cam.target = Vec3::new(0.0, 1.2, -1.0);
@@ -1108,21 +1133,7 @@ impl McpServer {
 // ============================================================================
 
 fn terrain_from_scene(doc: &SceneDocument) -> EditableTerrain {
-    let mut terrain = EditableTerrain::default_valley(64, 48.0);
-    if let Some(td) = &doc.terrain_data {
-        let gs = td.grid_size as usize;
-        if gs >= 4 && td.heights.len() == gs * gs {
-            terrain.grid_size = gs;
-            terrain.world_size = td.world_size;
-            terrain.heights = td.heights.clone();
-            terrain.splat_weights = if td.splat_weights.len() == gs * gs {
-                td.splat_weights.clone()
-            } else {
-                vec![[0.0; 4]; gs * gs]
-            };
-        }
-    }
-    terrain
+    EditableTerrain::from_data(doc.terrain_data.as_ref(), 64)
 }
 
 fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str, String> {
@@ -1214,7 +1225,19 @@ pub fn resource_definitions() -> Vec<Value> {
 }
 
 pub fn tool_definitions() -> Vec<Value> {
-    let mut tools = vec![
+    let mut tools = world3d::definitions();
+    tools.extend(models::definitions());
+    tools.extend(animation::definitions());
+    tools.extend(studio::definitions());
+    tools.push(json!({
+        "name":"luro_review_3d",
+        "description":"Read-only review of a .lscene or .lpak. Returns three real images (player, overview, map), structural QA and broken GLB references. Preview a look or post_process override without changing files.",
+        "inputSchema":{"type":"object","required":["scene_path"],"properties":{
+            "scene_path":{"type":"string"},"look":{"type":"string","enum":["cinematic","golden","noir","neon","fantasy"]},
+            "post_process":world3d::grade_schema()
+        }}
+    }));
+    tools.extend([
         json!({
             "name": "luro_new_project",
             "description": "Creates a new Luro Engine game project with luro.toml, starter playable scenes/main.lscene, and asset folders.",
@@ -1250,7 +1273,7 @@ pub fn tool_definitions() -> Vec<Value> {
                     "position": { "type": "array", "items": { "type": "number" } },
                     "rotation_deg": { "type": "array", "items": { "type": "number" } },
                     "scale": { "type": "array", "items": { "type": "number" } },
-                    "mesh_uri": { "type": "string", "description": "builtin://hero|pine_tree|rock|house|tower|ruin_arch|crystal|chest|crate_wood|sentinel|cube|sphere|capsule|water or path to .glb" },
+                    "mesh_uri": { "type": "string", "description": "builtin://hero|pine_tree|rock|house|tower|ruin_arch|crystal|chest|crate_wood|sentinel|halo_gate|spire|summit|basalt|meadow|desert_palm|cube|sphere|capsule|water or path to .glb" },
                     "sprite_texture": { "type": "string", "description": "2D PNG texture path for SpriteComponent" },
                     "sorting_layer": { "type": "integer", "description": "2D back-to-front draw order (lower draws behind)" },
                     "sheet_cols": { "type": "integer" },
@@ -1353,6 +1376,8 @@ pub fn tool_definitions() -> Vec<Value> {
                 "type": "object",
                 "properties": {
                     "scene_path": { "type": "string" },
+                    "look": {"type":"string","enum":["cinematic","golden","noir","neon","fantasy"]},
+                    "post_process":world3d::grade_schema(),
                     "time_of_day": { "type": "number" },
                     "weather": { "type": "string", "enum": ["clear", "rain", "snow", "embers"] },
                     "cycle_speed": { "type": "number" },
@@ -1485,7 +1510,7 @@ pub fn tool_definitions() -> Vec<Value> {
                 "required": ["scene_path", "target"]
             }
         }),
-    ];
+    ]);
     tools.extend(rules_ui_tools::rules_ui_tool_definitions());
     tools
 }
@@ -1495,7 +1520,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mcp_initialize_lists_all_22_tools_and_4_resources() {
+    fn mcp_initialize_lists_all_34_tools_and_4_resources() {
         let mut srv = McpServer::new();
         let init_resp: Value = serde_json::from_str(
             &srv.handle_json_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
@@ -1509,7 +1534,7 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        assert_eq!(tools_resp["result"]["tools"].as_array().unwrap().len(), 22);
+        assert_eq!(tools_resp["result"]["tools"].as_array().unwrap().len(), 34);
 
         let res_resp: Value = serde_json::from_str(
             &srv.handle_json_line(r#"{"jsonrpc":"2.0","id":3,"method":"resources/list"}"#)

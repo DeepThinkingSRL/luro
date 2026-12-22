@@ -1,0 +1,115 @@
+{
+  "name": "drone",
+  "parts": [
+    {
+      "shape": "sphere",
+      "position": [
+        0.0,
+        0.45,
+        0.0
+      ],
+      "size": [
+        0.91,
+        0.63,
+        0.91
+      ],
+      "color": "#402639",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "sphere",
+      "position": [
+        0.0,
+        0.45,
+        0.397
+      ],
+      "size": [
+        0.36,
+        0.355,
+        0.261
+      ],
+      "color": "#4CEAF0",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.611,
+        0.485,
+        0.0
+      ],
+      "size": [
+        0.671,
+        0.112,
+        0.183
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 4
+    },
+    {
+      "shape": "torus",
+      "position": [
+        0.921,
+        0.525,
+        0.0
+      ],
+      "size": [
+        0.669,
+        0.108,
+        0.669
+      ],
+      "color": "#4CEAF0",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 4
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.92,
+        0.545,
+        0.0
+      ],
+      "size": [
+        0.503,
+        0.057,
+        0.09
+      ],
+      "color": "#9CA9AC",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 4
+    }
+  ]
+}

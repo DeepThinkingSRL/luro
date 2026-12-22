@@ -1,0 +1,177 @@
+{
+  "scene_path": "examples/world3d/sanctuary/scenes/luz-5.lscene",
+  "score": {
+    "language": "es",
+    "source": "es",
+    "theme": "loto",
+    "room": "outdoors",
+    "surface": "stone",
+    "footsteps": true,
+    "cast": {
+      "Narrator": "atlas",
+      "Kaze": "sol",
+      "Yoru": "shade",
+      "Iris": "volt",
+      "Volt": "brann"
+    },
+    "music": 0.22,
+    "ambience": 0.45,
+    "effects": 0.56,
+    "duck": 0.15,
+    "lines": [
+      {
+        "time": 0.64,
+        "speaker": "Narrator",
+        "text": "Al amanecer, el río volvió a su cauce.",
+        "delivery": "cinematic",
+        "speed": 0.99,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 5.19,
+        "speaker": "Narrator",
+        "text": "Pero de los tres, solo volvieron dos.",
+        "delivery": "sad",
+        "speed": 1.05,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 8.87,
+        "speaker": "Iris",
+        "text": "Se quedó sosteniendo la última cerradura.",
+        "delivery": "sad",
+        "speed": 1.02,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 12.68,
+        "speaker": "Kaze",
+        "text": "Espera.",
+        "delivery": "whisper",
+        "speed": 0.87,
+        "gain": 1.5,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 16.61,
+        "speaker": "Iris",
+        "text": "Solo dos. Falta la luz larga.",
+        "delivery": "sad",
+        "speed": 1.02,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 20.58,
+        "speaker": "Kaze",
+        "text": "Cuando éramos niños, tú llamabas dos veces.",
+        "delivery": "neutral",
+        "speed": 0.82,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 24.34,
+        "speaker": "Kaze",
+        "text": "El golpe largo lo daba yo. Desde el otro lado.",
+        "delivery": "cinematic",
+        "speed": 0.92,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 28.31,
+        "speaker": "Iris",
+        "text": "¡Nos está llamando!",
+        "delivery": "happy",
+        "speed": 1.14,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 30.81,
+        "speaker": "Kaze",
+        "text": "¡Juntos!",
+        "delivery": "shout",
+        "speed": 0.71,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 39.98,
+        "speaker": "Yoru",
+        "text": "¿Por qué habéis vuelto?",
+        "delivery": "sad",
+        "speed": 0.81,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 43.61,
+        "speaker": "Iris",
+        "text": "Tenías miedo.",
+        "delivery": "whisper",
+        "speed": 0.95,
+        "gain": 1.5,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 47.02,
+        "speaker": "Kaze",
+        "text": "Y en casa, cuando alguien llama, abrimos.",
+        "delivery": "happy",
+        "speed": 0.76,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 52.16,
+        "speaker": "Narrator",
+        "text": "Desde aquel día, en la casa de los hermanos, hubo tres llaves.",
+        "delivery": "cinematic",
+        "speed": 1.08,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      }
+    ],
+    "beds": [
+      {
+        "kind": "nature",
+        "time": 0,
+        "duration": 60,
+        "gain": 0.5,
+        "fade": 1.2
+      },
+      {
+        "kind": "wind",
+        "time": 0,
+        "duration": 59,
+        "gain": 0.49,
+        "fade": 1.2
+      },
+      {
+        "kind": "calm",
+        "time": 0,
+        "duration": 60,
+        "gain": 0.57,
+        "fade": 1.2
+      }
+    ]
+  }
+}

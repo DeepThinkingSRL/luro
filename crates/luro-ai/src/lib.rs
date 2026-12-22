@@ -9,6 +9,7 @@
 pub mod agent;
 pub mod multimodal;
 pub mod qa;
+pub mod world3d;
 
 pub use agent::{
     dress_biome_deterministic, parse_tool_calls_json, summarize_scene_for_llm, tool_schema_prompt,
@@ -489,13 +490,14 @@ impl AiDirector {
         provider: Option<&dyn AiProvider>,
     ) -> ZeroToHundredResult {
         let lower = prompt.to_lowercase();
-        let is_2d = lower.contains("2d")
+        let is_2d = !lower.contains("3d") && (lower.contains("2d")
             || lower.contains("platformer")
             || lower.contains("plataformas")
             || lower.contains("topdown")
-            || lower.contains("pixel");
+            || lower.contains("pixel"));
         let is_platformer = lower.contains("platformer") || lower.contains("plataformas");
-        let is_fps = lower.contains("fps") || lower.contains("primera persona") || lower.contains("shooter");
+        let world_3d = world3d::World3d::from_prompt(prompt);
+        let is_fps = world_3d.gameplay == world3d::Gameplay::Fps;
 
         let mode = if is_2d { SceneMode::D2 } else { SceneMode::D3 };
         let genre = if is_2d {
@@ -539,7 +541,9 @@ impl AiDirector {
             mode,
             genre,
             required_capabilities: required_caps.clone(),
-            art_direction: if lower.contains("cyber") || lower.contains("neon") {
+            art_direction: if !is_2d {
+                world_3d.style.label().into()
+            } else if lower.contains("cyber") || lower.contains("neon") {
                 "Stylized Neon Sci-Fi".into()
             } else if lower.contains("desierto") || lower.contains("desert") {
                 "Warm Stylized Desert Ruins".into()
@@ -580,18 +584,14 @@ impl AiDirector {
         }
 
         // Assemble a rich, playable, 100% manually-editable scene deterministically
-        let seed: u32 = prompt
-            .bytes()
-            .fold(1337u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
         let mut scene = match mode {
-            SceneMode::D3 => procedural::generate_3d_adventure_scene(&title, seed),
+            SceneMode::D3 => world_3d.build(&title),
             SceneMode::D2 => procedural::generate_2d_scene(&title, is_platformer),
         };
 
-        // Apply prompt-aware atmospheric tinting
-        if lower.contains("cyber") || lower.contains("neon") || lower.contains("espacio") {
+        if is_2d && (lower.contains("cyber") || lower.contains("neon") || lower.contains("espacio")) {
             scene.ambient_color = [0.10, 0.08, 0.22, 1.0];
-        } else if lower.contains("desierto") || lower.contains("desert") || lower.contains("volcan") {
+        } else if is_2d && (lower.contains("desierto") || lower.contains("desert") || lower.contains("volcan")) {
             scene.ambient_color = [0.24, 0.16, 0.10, 1.0];
         }
 

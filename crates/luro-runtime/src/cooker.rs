@@ -159,6 +159,8 @@ pub fn cook_and_export(
     out_root: impl AsRef<Path>,
     project_root: Option<&Path>,
 ) -> Result<CookReport, RuntimeError> {
+    let models = super::project_models(scene, project_root)?;
+    let project_root = scene.asset_root.as_deref().filter(|p| p.is_dir()).or(project_root);
     let target_dir = out_root.as_ref().join(target.folder_name());
     std::fs::create_dir_all(&target_dir)?;
 
@@ -238,6 +240,12 @@ pub fn cook_and_export(
     let scene_ron = scene.to_ron_pretty()?;
     add_chunk(&mut zip, "main.lscene", "scene", 0, scene_ron.as_bytes())?;
 
+    let mut packed_paths = HashSet::new();
+    for (uri, bytes) in models {
+        add_chunk(&mut zip, uri, "mesh_glb", 2, &bytes)?;
+        packed_paths.insert(uri.to_string());
+    }
+
     // Pack local prefabs (`assets/prefabs/*.lprefab`) and validated `--!strict` Luau scripts (`scripts/*.luau`)
     let mut prefabs_packed = 0usize;
     let mut scripts_validated = 0usize;
@@ -276,7 +284,6 @@ pub fn cook_and_export(
         }
 
         // Pack referenced external `.glb` / `.png` files if present on disk
-        let mut packed_paths = HashSet::new();
         for e in &scene.entities {
             if let Some(m) = &e.mesh {
                 if !m.mesh_uri.starts_with("builtin://")

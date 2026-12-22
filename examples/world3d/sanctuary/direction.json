@@ -1,0 +1,766 @@
+{
+  "scene_path": "examples/world3d/sanctuary/scenes/duel.lscene",
+  "title": "Desafío al atardecer",
+  "autoplay": true,
+  "cameras": [
+    {
+      "time": 0,
+      "camera_pos": [
+        1,
+        2.15,
+        12.2
+      ],
+      "camera_target": [
+        0,
+        2.35,
+        -4
+      ],
+      "fov_degrees": 50
+    },
+    {
+      "time": 2.39,
+      "camera_pos": [
+        0.64,
+        1.55,
+        8.7
+      ],
+      "camera_target": [
+        0,
+        1.4,
+        1.45
+      ],
+      "fov_degrees": 45
+    },
+    {
+      "time": 2.4,
+      "camera_pos": [
+        0.23,
+        1.39,
+        2.04
+      ],
+      "camera_target": [
+        -0.99,
+        1.04,
+        3.7
+      ],
+      "fov_degrees": 46
+    },
+    {
+      "time": 3.99,
+      "camera_pos": [
+        0.63,
+        1.16,
+        2.75
+      ],
+      "camera_target": [
+        -0.97,
+        1.15,
+        3.66
+      ],
+      "fov_degrees": 43
+    },
+    {
+      "time": 4,
+      "camera_pos": [
+        -0.16,
+        1.1,
+        8.1
+      ],
+      "camera_target": [
+        0,
+        0.95,
+        3.54
+      ],
+      "fov_degrees": 43
+    },
+    {
+      "time": 6.49,
+      "camera_pos": [
+        0.43,
+        1.32,
+        7.31
+      ],
+      "camera_target": [
+        0,
+        0.94,
+        3.55
+      ],
+      "fov_degrees": 43
+    },
+    {
+      "time": 6.5,
+      "camera_pos": [
+        -1.5,
+        1.62,
+        6.33
+      ],
+      "camera_target": [
+        0,
+        0.96,
+        3.62
+      ],
+      "fov_degrees": 48
+    },
+    {
+      "time": 7.9,
+      "camera_pos": [
+        -0.64,
+        1.12,
+        6.72
+      ],
+      "camera_target": [
+        0,
+        0.98,
+        3.6
+      ],
+      "fov_degrees": 49
+    },
+    {
+      "time": 9.6,
+      "camera_pos": [
+        0.2,
+        1.65,
+        8.22
+      ],
+      "camera_target": [
+        0,
+        1.33,
+        2.6
+      ],
+      "fov_degrees": 49
+    }
+  ],
+  "cuts": [
+    2.4,
+    4,
+    6.5
+  ],
+  "actors": [
+    {
+      "target": "HeroPlayer",
+      "keys": [
+        {
+          "time": 0,
+          "position": [
+            -0.88,
+            0.85,
+            8.12
+          ],
+          "yaw": 180,
+          "clip": "Walk",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 1.87,
+          "position": [
+            -0.88,
+            0.85,
+            3.66
+          ],
+          "yaw": 180,
+          "clip": "Walk",
+          "ease": true,
+          "speed": 1
+        },
+        {
+          "time": 2.35,
+          "position": [
+            -0.96,
+            0.85,
+            3.66
+          ],
+          "yaw": 91,
+          "clip": "Idle",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 3.6,
+          "position": [
+            -0.96,
+            0.85,
+            3.66
+          ],
+          "yaw": 91,
+          "clip": "Guard",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 4.51,
+          "position": [
+            -0.88,
+            0.85,
+            3.66
+          ],
+          "yaw": 91,
+          "clip": "Slash",
+          "ease": true,
+          "speed": 0.66
+        },
+        {
+          "time": 4.95,
+          "position": [
+            -0.64,
+            0.85,
+            3.66
+          ],
+          "yaw": 91,
+          "clip": "Guard",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 5.83,
+          "position": [
+            -0.9,
+            0.85,
+            3.66
+          ],
+          "yaw": 91,
+          "clip": "Dodge",
+          "ease": true,
+          "speed": 0.54
+        },
+        {
+          "time": 6.26,
+          "position": [
+            -1.52,
+            0.85,
+            3.66
+          ],
+          "yaw": 91,
+          "clip": "Guard",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 6.65,
+          "position": [
+            -1.52,
+            0.85,
+            3.66
+          ],
+          "yaw": 91,
+          "clip": "Run",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 6.91,
+          "position": [
+            -0.67,
+            0.85,
+            3.66
+          ],
+          "yaw": 91,
+          "clip": "Finisher",
+          "ease": true,
+          "speed": 0.6
+        },
+        {
+          "time": 7.62,
+          "position": [
+            -0.47,
+            0.85,
+            3.66
+          ],
+          "yaw": 91,
+          "clip": "Idle",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 9.6,
+          "position": [
+            -0.47,
+            0.85,
+            3.66
+          ],
+          "yaw": 104,
+          "clip": "Idle",
+          "ease": false,
+          "speed": 1
+        }
+      ]
+    },
+    {
+      "target": "Yoru",
+      "keys": [
+        {
+          "time": 0,
+          "position": [
+            1.19,
+            0.85,
+            3.64
+          ],
+          "yaw": -90,
+          "clip": "Idle",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 3.77,
+          "position": [
+            1.19,
+            0.85,
+            3.64
+          ],
+          "yaw": -90,
+          "clip": "Guard",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 4.77,
+          "position": [
+            0.88,
+            0.85,
+            3.64
+          ],
+          "yaw": -90,
+          "clip": "Hit",
+          "ease": true,
+          "speed": 0.65
+        },
+        {
+          "time": 5.15,
+          "position": [
+            1.35,
+            0.85,
+            3.64
+          ],
+          "yaw": -90,
+          "clip": "Run",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 5.47,
+          "position": [
+            0.61,
+            0.85,
+            3.64
+          ],
+          "yaw": -90,
+          "clip": "Backslash",
+          "ease": false,
+          "speed": 0.52
+        },
+        {
+          "time": 6.13,
+          "position": [
+            0.15,
+            0.85,
+            3.64
+          ],
+          "yaw": -90,
+          "clip": "Guard",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 6.83,
+          "position": [
+            0.76,
+            0.85,
+            3.64
+          ],
+          "yaw": -90,
+          "clip": "Guard",
+          "ease": false,
+          "speed": 1
+        },
+        {
+          "time": 7.28,
+          "position": [
+            0.76,
+            0.85,
+            3.64
+          ],
+          "yaw": -90,
+          "clip": "Hit",
+          "ease": true,
+          "speed": 0.62
+        },
+        {
+          "time": 7.72,
+          "position": [
+            1.48,
+            0.85,
+            3.64
+          ],
+          "yaw": -90,
+          "clip": "Death",
+          "ease": true,
+          "speed": 0.68
+        },
+        {
+          "time": 9.6,
+          "position": [
+            1.48,
+            0.85,
+            3.64
+          ],
+          "yaw": -90,
+          "clip": "Death",
+          "ease": false,
+          "speed": 1
+        }
+      ]
+    }
+  ],
+  "effects": [
+    {
+      "kind": "charge",
+      "time": 0.4,
+      "duration": 2.5,
+      "origin": [
+        1.19,
+        0.15,
+        3.64
+      ],
+      "radius": 1.16,
+      "color": [
+        1.1,
+        0.025,
+        0.4
+      ]
+    },
+    {
+      "kind": "charge",
+      "time": 2.7,
+      "duration": 1.88,
+      "origin": [
+        -0.96,
+        0.12,
+        3.66
+      ],
+      "radius": 1.27,
+      "color": [
+        0.025,
+        0.56,
+        1.3
+      ]
+    },
+    {
+      "kind": "shield",
+      "time": 3.7,
+      "duration": 1.1,
+      "origin": [
+        1,
+        0.9,
+        3.64
+      ],
+      "radius": 1.07,
+      "color": [
+        1.1,
+        0.025,
+        0.4
+      ]
+    },
+    {
+      "kind": "slash",
+      "time": 4.49,
+      "duration": 0.53,
+      "origin": [
+        -0.79,
+        0.96,
+        3.66
+      ],
+      "radius": 1.49,
+      "color": [
+        0.025,
+        0.56,
+        1.3
+      ],
+      "target": [
+        0.9,
+        0.95,
+        3.66
+      ]
+    },
+    {
+      "kind": "impact",
+      "time": 4.73,
+      "duration": 0.53,
+      "origin": [
+        0.32,
+        1.12,
+        3.88
+      ],
+      "radius": 1.16,
+      "color": [
+        1.25,
+        0.41,
+        0.015
+      ]
+    },
+    {
+      "kind": "lightning",
+      "time": 4.82,
+      "duration": 0.44,
+      "origin": [
+        0.21,
+        1.01,
+        3.65
+      ],
+      "radius": 0.69,
+      "color": [
+        0.025,
+        1,
+        1.12
+      ],
+      "target": [
+        1.31,
+        0.87,
+        3.58
+      ]
+    },
+    {
+      "kind": "dash",
+      "time": 5.14,
+      "duration": 0.44,
+      "origin": [
+        1.33,
+        0.88,
+        3.61
+      ],
+      "radius": 1,
+      "color": [
+        1.1,
+        0.025,
+        0.4
+      ],
+      "target": [
+        0.48,
+        0.9,
+        3.6
+      ]
+    },
+    {
+      "kind": "slash",
+      "time": 5.5,
+      "duration": 0.62,
+      "origin": [
+        0.49,
+        0.97,
+        3.64
+      ],
+      "radius": 1.47,
+      "color": [
+        1.1,
+        0.025,
+        0.4
+      ],
+      "target": [
+        -0.89,
+        1,
+        3.66
+      ]
+    },
+    {
+      "kind": "shield",
+      "time": 5.32,
+      "duration": 0.86,
+      "origin": [
+        -0.83,
+        0.87,
+        3.66
+      ],
+      "radius": 1,
+      "color": [
+        0.025,
+        1,
+        1.12
+      ]
+    },
+    {
+      "kind": "impact",
+      "time": 5.76,
+      "duration": 0.4,
+      "origin": [
+        -0.28,
+        0.86,
+        3.76
+      ],
+      "radius": 0.94,
+      "color": [
+        1.1,
+        0.025,
+        0.4
+      ]
+    },
+    {
+      "kind": "dash",
+      "time": 5.85,
+      "duration": 0.57,
+      "origin": [
+        -0.83,
+        0.87,
+        3.66
+      ],
+      "radius": 1.25,
+      "color": [
+        0.025,
+        0.56,
+        1.3
+      ],
+      "target": [
+        -1.63,
+        0.87,
+        3.66
+      ]
+    },
+    {
+      "kind": "charge",
+      "time": 5.97,
+      "duration": 1.3,
+      "origin": [
+        -1.42,
+        0.1,
+        3.66
+      ],
+      "radius": 1.36,
+      "color": [
+        1.25,
+        0.41,
+        0.015
+      ]
+    },
+    {
+      "kind": "dash",
+      "time": 6.65,
+      "duration": 0.43,
+      "origin": [
+        -1.52,
+        0.9,
+        3.66
+      ],
+      "radius": 1.12,
+      "color": [
+        1.25,
+        0.41,
+        0.015
+      ],
+      "target": [
+        -0.57,
+        0.88,
+        3.66
+      ]
+    },
+    {
+      "kind": "lightning",
+      "time": 6.68,
+      "duration": 0.64,
+      "origin": [
+        -0.6,
+        5.75,
+        3.65
+      ],
+      "radius": 1.29,
+      "color": [
+        0.025,
+        0.56,
+        1.3
+      ],
+      "target": [
+        -0.56,
+        1.24,
+        3.71
+      ]
+    },
+    {
+      "kind": "slash",
+      "time": 6.97,
+      "duration": 0.54,
+      "origin": [
+        -0.55,
+        1.08,
+        3.66
+      ],
+      "radius": 1.48,
+      "color": [
+        1.25,
+        0.41,
+        0.015
+      ],
+      "target": [
+        0.8,
+        0.67,
+        3.69
+      ]
+    },
+    {
+      "kind": "impact",
+      "time": 7.23,
+      "duration": 0.81,
+      "origin": [
+        0.43,
+        1.1,
+        3.83
+      ],
+      "radius": 1.64,
+      "color": [
+        1.25,
+        0.41,
+        0.015
+      ]
+    },
+    {
+      "kind": "nova",
+      "time": 7.22,
+      "duration": 1.33,
+      "origin": [
+        0.5,
+        0.12,
+        3.71
+      ],
+      "radius": 4.1,
+      "color": [
+        1.25,
+        0.41,
+        0.015
+      ]
+    },
+    {
+      "kind": "lightning",
+      "time": 7.28,
+      "duration": 0.42,
+      "origin": [
+        0.32,
+        1.08,
+        3.8
+      ],
+      "radius": 0.92,
+      "color": [
+        0.025,
+        1,
+        1.12
+      ],
+      "target": [
+        1.49,
+        0.64,
+        3.64
+      ]
+    },
+    {
+      "kind": "impact",
+      "time": 7.69,
+      "duration": 0.76,
+      "origin": [
+        1.5,
+        0.54,
+        3.76
+      ],
+      "radius": 0.94,
+      "color": [
+        1.1,
+        0.025,
+        0.4
+      ]
+    }
+  ],
+  "preview": false
+}

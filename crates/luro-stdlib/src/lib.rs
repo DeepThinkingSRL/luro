@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
 
+mod skills;
 pub mod behavior_tree;
 pub mod capabilities;
 pub mod egg_defense;
@@ -30,6 +31,32 @@ pub use tabletop::{
     VisualCue, VisualEventQueue,
 };
 use behavior_tree::{build_boss_behavior_tree, BossBtContext};
+
+/// Opt-in so that existing third-person shooter projects keep their camera.
+pub fn first_person_view(t: &Transform3D, scripts: &ScriptList) -> Option<(Vec3, Vec3)> {
+    let enabled = scripts.0.iter().any(|s| s.script_uri == "luro.movement.fps_3d"
+        && s.params.get("first_person").is_some_and(|v| v == "true"));
+    let eye = t.position + Vec3::Y * 0.35;
+    enabled.then(|| (eye, eye + t.rotation * Vec3::Z))
+}
+
+/// Returns (eye, target) for the world-aligned third-person rig used by Play and MCP.
+pub fn third_person_view(t: &Transform3D, scripts: Option<&ScriptList>) -> (Vec3, Vec3) {
+    let controller = scripts.and_then(|list| list.0.iter().find(|s| s.script_uri == "luro.movement.tps_3d"));
+    let read = |key: &str, default: f32, min: f32, max: f32| {
+        controller.and_then(|s| s.params.get(key))
+            .and_then(|v| v.parse::<f32>().ok())
+            .filter(|v| v.is_finite())
+            .unwrap_or(default).clamp(min, max)
+    };
+    let offset = Vec3::new(
+        read("camera_shoulder", 0.0, -5.0, 5.0),
+        read("camera_height", 5.4, 0.2, 25.0),
+        read("camera_distance", 9.6, 1.0, 40.0),
+    );
+    let focus = Vec3::new(0.0, read("camera_focus", 1.0, -2.0, 8.0), -read("camera_lead", 0.0, 0.0, 25.0));
+    (t.position + offset, t.position + focus)
+}
 
 #[derive(Debug, Clone)]
 pub struct QuestEntry {
@@ -580,6 +607,8 @@ impl StdlibRuntimeState {
         if egg_defense::tick_cannon_defense_2d(self, world, input, dt) {
             return;
         }
+        let hp_before = self.player_hp;
+        skills::tick(world,dt);
         self.elapsed += dt;
         self.nav_repath_timer += dt;
         self.player_invuln_timer = (self.player_invuln_timer - dt).max(0.0);
@@ -616,8 +645,10 @@ impl StdlibRuntimeState {
         self.events_emitted.clear();
 
         if self.game_status == GamePlayStatus::Defeated {
+            world.player_motion.advance(luro_core::Action::Death, dt, 1.0);
             if input.is_action_just_pressed("interact") || input.is_action_just_pressed("jump") {
                 self.player_hp = self.player_max_hp;
+                world.player_motion = Default::default();
                 self.player_invuln_timer = 1.5;
                 self.game_status = GamePlayStatus::Playing;
                 if let Some(cp) = self.last_checkpoint_pos {
@@ -767,6 +798,7 @@ impl StdlibRuntimeState {
         let attack_pressed = input.is_action_just_pressed("attack") || input.is_action_pressed("attack");
         let sprinting = input.is_action_pressed("sprint");
 
+        let mut locomotion = None;
         let mut player_pos: Option<Vec3> = None;
         let mut player_forward = Vec3::NEG_Z;
         let mut player_uuid: Option<Uuid> = None;
@@ -799,7 +831,17 @@ impl StdlibRuntimeState {
                         .map(|t| t.position);
                     let Some(cur_pos) = cur_pos else { continue };
 
-                    let dir = Vec3::new(move_x, 0.0, -move_y).normalize_or_zero();
+                    let first_person = uri == "luro.movement.fps_3d"
+                        && params.get("first_person").is_some_and(|v| v == "true");
+                    let mut heading = Quat::IDENTITY;
+                    let dir = if first_person {
+                        let turn = (move_x + input.axis("look_x")).clamp(-1.0, 1.0);
+                        heading = (Quat::from_rotation_y(-turn * dt * 2.5)
+                            * world.ecs.get::<&Transform3D>(entity).unwrap().rotation).normalize();
+                        heading * Vec3::Z * move_y
+                    } else {
+                        Vec3::new(move_x, 0.0, -move_y).normalize_or_zero()
+                    };
                     // Trigger Dodge Dash [C] with 0.22s burst + 0.32s invulnerability frames
                     if input.is_action_just_pressed("dodge") && self.player_dodge_cooldown <= 0.0 {
                         let facing = world
@@ -810,6 +852,8 @@ impl StdlibRuntimeState {
                             .unwrap_or(Vec3::NEG_Z);
                         self.player_dodge_dir = if dir.length_squared() > 0.01 { dir } else { facing };
                         self.player_dodge_timer = 0.22;
+                        self.events_emitted.push("sfx:dash".into());
+                        skills::emit(world,luro_core::FxKind::Dash,cur_pos,Some(cur_pos+self.player_dodge_dir*speed*0.54),0.32,1.,[0.06,0.58,0.98]);
                         self.player_dodge_cooldown = 1.05;
                         self.player_invuln_timer = self.player_invuln_timer.max(0.32);
                         self.events_emitted.push("sfx:slash".into());
@@ -845,7 +889,9 @@ impl StdlibRuntimeState {
                     if let Ok(mut t) = world.ecs.get::<&mut Transform3D>(entity) {
                         t.position.x = next_pos.x;
                         t.position.z = next_pos.z;
-                        if dir.length_squared() > 0.01 {
+                        if first_person {
+                            t.rotation = heading;
+                        } else if dir.length_squared() > 0.01 {
                             let target_yaw = dir.x.atan2(dir.z);
                             let target_rot = Quat::from_rotation_y(target_yaw);
                             t.rotation = t.rotation.slerp(target_rot, (dt * 14.0).min(1.0));
@@ -855,12 +901,8 @@ impl StdlibRuntimeState {
                         let ground_y = ground_height(t.position.x, t.position.z) + 0.85;
                         let grounded = t.position.y <= ground_y + 0.08;
                         if grounded && *vy <= 0.0 {
-                            let bob = if dir.length_squared() > 0.01 {
-                                (self.elapsed * if sprinting { 16.0 } else { 11.0 }).sin().abs() * 0.12
-                            } else {
-                                0.0
-                            };
-                            t.position.y = ground_y + bob;
+                            // The rig supplies the bounce. Keep the collider and camera on the floor.
+                            t.position.y = ground_y;
                             *vy = 0.0;
                             if jump_pressed {
                                 *vy = jump_force;
@@ -870,6 +912,9 @@ impl StdlibRuntimeState {
                             *vy -= 28.0 * dt;
                             t.position.y = (t.position.y + *vy * dt).max(ground_y);
                         }
+                        let in_air = *vy > 0.0 || t.position.y > ground_y + 0.02;
+                        let speed = (next_pos - cur_pos).length() / dt.max(0.0001);
+                        locomotion = Some((speed, in_air));
                         player_pos = Some(t.position);
                         player_uuid = Some(*uuid);
                         player_forward = (t.rotation * Vec3::Z).normalize_or_zero();
@@ -1430,12 +1475,17 @@ impl StdlibRuntimeState {
                                 if let Some(pe) = world.entity_by_uuid(pid) {
                                     if let Ok(mut pt) = world.ecs.get::<&mut Transform3D>(pe) {
                                         pt.rotation = Quat::from_rotation_y(yaw);
+                                        if player_is_shooter { player_forward = pt.rotation * Vec3::Z; }
                                     }
                                 }
                             }
                         }
                     }
                 }
+            }
+
+            if locomotion.is_some() && !player_is_shooter {
+                self.cast(world,input,p_pos,player_forward,&mut defeated_enemies);
             }
 
             // Player Attack: Melee 3-Hit Combo (Adventure/2D) or Ranged Plasma Shot (FPS Arena)
@@ -1489,6 +1539,11 @@ impl StdlibRuntimeState {
                         _ => (1.75_f32, 0.44_f32, 2.25_f32),
                     };
                     self.player_attack_cooldown = cd;
+                    if locomotion.is_some() {
+                        let origin=p_pos+Vec3::Y*0.08;
+                        skills::emit(world,luro_core::FxKind::Slash,origin,Some(origin+player_forward),cd,1.42,
+                            if self.melee_combo_step==2 {[0.22,0.76,1.]}else{[1.,0.42,0.09]});
+                    }
                     self.events_emitted.push("sfx:slash".into());
                     let mut hits: Vec<(Uuid, Vec3, Vec3)> = Vec::new();
                     for (_e, (stable, t, tag)) in
@@ -1504,6 +1559,9 @@ impl StdlibRuntimeState {
                         }
                     }
                     for (enemy_id, kb, e_pos) in hits {
+                        if locomotion.is_some(){
+                            skills::emit(world,luro_core::FxKind::Impact,e_pos,None,0.38,0.82,[1.,0.58,0.12]);
+                        }
                         let dmg = (self.player_melee_damage * combo_mult).round();
                         let hp = self.enemy_hp.entry(enemy_id).or_insert(60.0);
                         *hp -= dmg;
@@ -1768,6 +1826,43 @@ impl StdlibRuntimeState {
                 self.events_emitted.push("sfx:victory".into());
                 self.events_emitted.push("game:victory".into());
             }
+        }
+
+        if let Some((speed, in_air)) = locomotion {
+            use luro_core::Action;
+            let motion = &mut world.player_motion;
+            let action = if self.player_hp <= 0.0 {
+                Action::Death
+            } else if self.player_dodge_timer > 0.0 {
+                Action::Dodge
+            } else if self.player_hp < hp_before || (motion.action == Action::Hit && motion.seconds < 0.24) {
+                Action::Hit
+            } else if self.player_attack_cooldown > 0.0 {
+                match self.melee_combo_step {
+                    2 => Action::Backslash,
+                    3 => Action::Finisher,
+                    _ => Action::Slash,
+                }
+            } else if in_air {
+                Action::Jump
+            } else if motion.airborne || (motion.action == Action::Land && motion.seconds < 0.17) {
+                Action::Land
+            } else if self.player_blocking {
+                Action::Guard
+            } else if speed < 0.08 {
+                Action::Idle
+            } else if sprinting || speed > 4.0 {
+                Action::Run
+            } else {
+                Action::Walk
+            };
+            let rate = match action {
+                Action::Walk => (speed / 1.65).clamp(0.55, 1.6),
+                Action::Run => (speed / 4.6).clamp(0.78, 1.55),
+                _ => 1.0,
+            };
+            motion.airborne = in_air;
+            motion.advance(action, dt, rate);
         }
 
         // Keyboard shortcut selection for active NPC dialogue / shop choices ([1], [2], [3])

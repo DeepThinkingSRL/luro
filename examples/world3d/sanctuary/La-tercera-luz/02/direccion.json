@@ -1,0 +1,1382 @@
+{
+  "scene_path": "examples/world3d/sanctuary/scenes/luz-2.lscene",
+  "title": "El pozo sin fondo",
+  "autoplay": true,
+  "cameras": [
+    {
+      "time": 0,
+      "camera_pos": [
+        8.1,
+        6.2,
+        13.6
+      ],
+      "camera_target": [
+        1.2,
+        0.84,
+        1.4
+      ],
+      "fov_degrees": 52
+    },
+    {
+      "time": 4.04,
+      "camera_pos": [
+        4.31,
+        3.01,
+        11
+      ],
+      "camera_target": [
+        0.52,
+        1.16,
+        3
+      ],
+      "fov_degrees": 44
+    },
+    {
+      "time": 4.05,
+      "camera_pos": [
+        1.9,
+        1.23,
+        1.74
+      ],
+      "camera_target": [
+        -0.16,
+        0.99,
+        6.87
+      ],
+      "fov_degrees": 51
+    },
+    {
+      "time": 9.09,
+      "camera_pos": [
+        1.48,
+        1.0,
+        -2.67
+      ],
+      "camera_target": [
+        -0.1,
+        0.97,
+        0.65
+      ],
+      "fov_degrees": 48
+    },
+    {
+      "time": 9.1,
+      "camera_pos": [
+        -1,
+        1.74,
+        3.52
+      ],
+      "camera_target": [
+        -2.25,
+        1.4,
+        -0.25
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "time": 12.29,
+      "camera_pos": [
+        -1.86,
+        1.4,
+        2.38
+      ],
+      "camera_target": [
+        -2.3,
+        1.37,
+        -0.22
+      ],
+      "fov_degrees": 38
+    },
+    {
+      "time": 12.3,
+      "camera_pos": [
+        -0.23,
+        1.65,
+        3.68
+      ],
+      "camera_target": [
+        -0.62,
+        1.07,
+        0.24
+      ],
+      "fov_degrees": 43
+    },
+    {
+      "time": 16.23,
+      "camera_pos": [
+        0.09,
+        1.41,
+        3.26
+      ],
+      "camera_target": [
+        -0.42,
+        1.04,
+        0.3
+      ],
+      "fov_degrees": 43
+    },
+    {
+      "time": 16.24,
+      "camera_pos": [
+        -0.7911089634299912,
+        1.445,
+        0.9614786296860878
+      ],
+      "camera_target": [
+        0.88,
+        1.19,
+        0.32
+      ],
+      "fov_degrees": 38
+    },
+    {
+      "time": 20.99,
+      "camera_pos": [
+        -0.5914256184245151,
+        1.36,
+        0.659126303084902
+      ],
+      "camera_target": [
+        0.88,
+        1.23,
+        0.32
+      ],
+      "fov_degrees": 36
+    },
+    {
+      "time": 21,
+      "camera_pos": [
+        0.612139027421539,
+        1.365,
+        1.1367598989900491
+      ],
+      "camera_target": [
+        -1.1,
+        1.19,
+        0.41
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "time": 25.91,
+      "camera_pos": [
+        0.36835415308949604,
+        1.28,
+        0.802856311015654
+      ],
+      "camera_target": [
+        -1.1,
+        1.23,
+        0.41
+      ],
+      "fov_degrees": 35
+    },
+    {
+      "time": 25.92,
+      "camera_pos": [
+        0.15,
+        2.38,
+        4.82
+      ],
+      "camera_target": [
+        0.04,
+        0.93,
+        -0.39
+      ],
+      "fov_degrees": 49
+    },
+    {
+      "time": 30.34,
+      "camera_pos": [
+        -0.12,
+        1.87,
+        1.28
+      ],
+      "camera_target": [
+        0.14,
+        1.02,
+        -3.25
+      ],
+      "fov_degrees": 49
+    },
+    {
+      "time": 30.35,
+      "camera_pos": [
+        -0.2,
+        1.34,
+        0.93
+      ],
+      "camera_target": [
+        0.27,
+        1.15,
+        -2.83
+      ],
+      "fov_degrees": 43
+    },
+    {
+      "time": 32.57,
+      "camera_pos": [
+        0.33,
+        1.08,
+        0.28
+      ],
+      "camera_target": [
+        0.26,
+        1.34,
+        -2.8
+      ],
+      "fov_degrees": 41
+    },
+    {
+      "time": 32.58,
+      "camera_pos": [
+        0.25,
+        2.31,
+        1.99
+      ],
+      "camera_target": [
+        -0.1,
+        1.12,
+        -2.8
+      ],
+      "fov_degrees": 48
+    },
+    {
+      "time": 36.24,
+      "camera_pos": [
+        -0.78,
+        1.42,
+        1.78
+      ],
+      "camera_target": [
+        -0.22,
+        0.95,
+        -2.8
+      ],
+      "fov_degrees": 46
+    },
+    {
+      "time": 36.25,
+      "camera_pos": [
+        -2.59,
+        1.54,
+        -1.58
+      ],
+      "camera_target": [
+        1.17,
+        0.99,
+        -2.82
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "time": 40.39,
+      "camera_pos": [
+        -2.36,
+        1.31,
+        -1.74
+      ],
+      "camera_target": [
+        1.21,
+        1.1,
+        -2.82
+      ],
+      "fov_degrees": 34
+    },
+    {
+      "time": 40.4,
+      "camera_pos": [
+        -0.5565179461237431,
+        1.285,
+        -2.18977754074385
+      ],
+      "camera_target": [
+        1.26,
+        1.19,
+        -2.78
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "time": 44.99,
+      "camera_pos": [
+        -0.20746012872010144,
+        1.2,
+        -2.5218125281568
+      ],
+      "camera_target": [
+        1.26,
+        1.23,
+        -2.78
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "time": 45,
+      "camera_pos": [
+        0.42387046311867826,
+        1.395,
+        -2.1567822496099787
+      ],
+      "camera_target": [
+        -1.68,
+        1.19,
+        -2.8
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "time": 50.14,
+      "camera_pos": [
+        0.018924366861842623,
+        1.31,
+        -2.531567521184398
+      ],
+      "camera_target": [
+        -1.68,
+        1.23,
+        -2.8
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "time": 50.15,
+      "camera_pos": [
+        -0.04,
+        2.39,
+        1.08
+      ],
+      "camera_target": [
+        0,
+        1.24,
+        -5.5
+      ],
+      "fov_degrees": 45
+    },
+    {
+      "time": 54.39,
+      "camera_pos": [
+        0.22,
+        1.81,
+        -2.35
+      ],
+      "camera_target": [
+        0,
+        1,
+        -8.7
+      ],
+      "fov_degrees": 45
+    },
+    {
+      "time": 54.4,
+      "camera_pos": [
+        0.36800403070680776,
+        1.405,
+        -4.457600426431961
+      ],
+      "camera_target": [
+        1.26,
+        1.19,
+        -2.78
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "time": 56.01,
+      "camera_pos": [
+        0.6484125006283606,
+        1.32,
+        -4.4622784343301625
+      ],
+      "camera_target": [
+        1.26,
+        1.23,
+        -2.78
+      ],
+      "fov_degrees": 38
+    },
+    {
+      "time": 56.02,
+      "camera_pos": [
+        -2.4,
+        1.44,
+        -1.6
+      ],
+      "camera_target": [
+        0.35,
+        1.2,
+        -5
+      ],
+      "fov_degrees": 51
+    },
+    {
+      "time": 60.0,
+      "camera_pos": [
+        -0.09,
+        1.04,
+        -6.42
+      ],
+      "camera_target": [
+        0,
+        1.55,
+        -9.5
+      ],
+      "fov_degrees": 47
+    }
+  ],
+  "cuts": [
+    4.05,
+    9.1,
+    12.3,
+    16.24,
+    21,
+    25.92,
+    30.35,
+    32.58,
+    36.25,
+    40.4,
+    45,
+    50.15,
+    54.4,
+    56.02
+  ],
+  "actors": [
+    {
+      "target": "Kaze",
+      "keys": [
+        {
+          "time": 0,
+          "position": [
+            -0.79,
+            0.85,
+            8.5
+          ],
+          "yaw": 179,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 2.9,
+          "position": [
+            -0.79,
+            0.85,
+            8.5
+          ],
+          "yaw": 179,
+          "clip": "Walk",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 8.94,
+          "position": [
+            -1.1,
+            0.85,
+            0.43
+          ],
+          "yaw": 180,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 9.62,
+          "position": [
+            -1.1,
+            0.85,
+            0.41
+          ],
+          "yaw": 254,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 14.61,
+          "position": [
+            -1.1,
+            0.85,
+            0.41
+          ],
+          "yaw": 261,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 15.33,
+          "position": [
+            -1.1,
+            0.85,
+            0.41
+          ],
+          "yaw": 77,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 23,
+          "position": [
+            -1.1,
+            0.85,
+            0.41
+          ],
+          "yaw": 91,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 26,
+          "position": [
+            -1.1,
+            0.85,
+            0.41
+          ],
+          "yaw": 91,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 28,
+          "position": [
+            -1.1,
+            0.85,
+            0.41
+          ],
+          "yaw": 156,
+          "clip": "Walk",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 30.3,
+          "position": [
+            -0.67,
+            0.85,
+            -2.8
+          ],
+          "yaw": 154,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 31,
+          "position": [
+            -0.67,
+            0.85,
+            -2.8
+          ],
+          "yaw": 88,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 32.1,
+          "position": [
+            -0.67,
+            0.85,
+            -2.8
+          ],
+          "yaw": 87,
+          "clip": "Slash",
+          "speed": 0.67,
+          "ease": false
+        },
+        {
+          "time": 32.6,
+          "position": [
+            -0.67,
+            0.85,
+            -2.8
+          ],
+          "yaw": 92,
+          "clip": "Hit",
+          "speed": 0.48,
+          "ease": false
+        },
+        {
+          "time": 33.1,
+          "position": [
+            -1.51,
+            0.85,
+            -2.8
+          ],
+          "yaw": 90,
+          "clip": "Dodge",
+          "speed": 0.54,
+          "ease": false
+        },
+        {
+          "time": 33.66,
+          "position": [
+            -1.8,
+            0.85,
+            -2.8
+          ],
+          "yaw": 88,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 37,
+          "position": [
+            -1.68,
+            0.85,
+            -2.8
+          ],
+          "yaw": 89,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 45,
+          "position": [
+            -1.68,
+            0.85,
+            -2.8
+          ],
+          "yaw": 88,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 49,
+          "position": [
+            -1.68,
+            0.85,
+            -2.8
+          ],
+          "yaw": 93,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 51,
+          "position": [
+            -1.68,
+            0.85,
+            -2.8
+          ],
+          "yaw": 167,
+          "clip": "Walk",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 53,
+          "position": [
+            -0.82,
+            0.85,
+            -5.38
+          ],
+          "yaw": 164,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 54.36,
+          "position": [
+            -0.34,
+            0.85,
+            -9.7
+          ],
+          "yaw": 172,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 55,
+          "position": [
+            -0.23,
+            0.85,
+            -12.6
+          ],
+          "yaw": 176,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 55.1,
+          "position": [
+            -0.23,
+            -6,
+            -12.6
+          ],
+          "yaw": 176,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        }
+      ]
+    },
+    {
+      "target": "Yoru",
+      "keys": [
+        {
+          "time": 0,
+          "position": [
+            0.85,
+            0.85,
+            8.64
+          ],
+          "yaw": 181,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 3.3,
+          "position": [
+            0.85,
+            0.85,
+            8.64
+          ],
+          "yaw": 181,
+          "clip": "Walk",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 9.9,
+          "position": [
+            0.88,
+            0.85,
+            0.32
+          ],
+          "yaw": 181,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 10.2,
+          "position": [
+            0.88,
+            0.85,
+            0.32
+          ],
+          "yaw": -87,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 20,
+          "position": [
+            0.88,
+            0.85,
+            0.32
+          ],
+          "yaw": -94,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 24,
+          "position": [
+            0.88,
+            0.85,
+            0.32
+          ],
+          "yaw": -97,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 26,
+          "position": [
+            0.88,
+            0.85,
+            0.32
+          ],
+          "yaw": -157,
+          "clip": "Walk",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 29.12,
+          "position": [
+            1.26,
+            0.85,
+            -2.78
+          ],
+          "yaw": -159,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 30,
+          "position": [
+            1.26,
+            0.85,
+            -2.78
+          ],
+          "yaw": -95,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 32,
+          "position": [
+            1.26,
+            0.85,
+            -2.78
+          ],
+          "yaw": -94,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 36.6,
+          "position": [
+            1.26,
+            0.85,
+            -2.78
+          ],
+          "yaw": -91,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 39.7,
+          "position": [
+            1.26,
+            0.85,
+            -2.78
+          ],
+          "yaw": -96,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 44,
+          "position": [
+            1.26,
+            0.85,
+            -2.78
+          ],
+          "yaw": -89,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 50,
+          "position": [
+            1.26,
+            0.85,
+            -2.78
+          ],
+          "yaw": -90,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 54,
+          "position": [
+            1.26,
+            0.85,
+            -2.78
+          ],
+          "yaw": -173,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 56.16,
+          "position": [
+            1.26,
+            0.85,
+            -2.78
+          ],
+          "yaw": -169,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 58.6,
+          "position": [
+            0.12,
+            0.85,
+            -10.4
+          ],
+          "yaw": -178,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 59.1,
+          "position": [
+            0.12,
+            0.85,
+            -12
+          ],
+          "yaw": -178,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 59.2,
+          "position": [
+            0.12,
+            -7,
+            -12
+          ],
+          "yaw": -178,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        }
+      ]
+    },
+    {
+      "target": "Luz",
+      "keys": [
+        {
+          "time": 0,
+          "position": [
+            0,
+            1,
+            6
+          ],
+          "yaw": 0,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 8,
+          "position": [
+            -2.2,
+            1.14,
+            -0.18
+          ],
+          "yaw": 190,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 14,
+          "position": [
+            -2.2,
+            1.33,
+            -0.18
+          ],
+          "yaw": 305,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 19,
+          "position": [
+            -2.2,
+            1.16,
+            -0.18
+          ],
+          "yaw": 370,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 25,
+          "position": [
+            -2.2,
+            1.18,
+            -0.18
+          ],
+          "yaw": 470,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 29,
+          "position": [
+            0.26,
+            1.28,
+            -2.8
+          ],
+          "yaw": 675,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 32,
+          "position": [
+            0.26,
+            1.18,
+            -2.8
+          ],
+          "yaw": 740,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 32.62,
+          "position": [
+            0.26,
+            2.75,
+            -2.8
+          ],
+          "yaw": 825,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 35,
+          "position": [
+            0.26,
+            1.28,
+            -2.8
+          ],
+          "yaw": 970,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 41,
+          "position": [
+            0.26,
+            1.2,
+            -3.72
+          ],
+          "yaw": 1080,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 48,
+          "position": [
+            0.26,
+            1.28,
+            -3.72
+          ],
+          "yaw": 1210,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 51,
+          "position": [
+            0,
+            1.59,
+            -9.45
+          ],
+          "yaw": 1390,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        },
+        {
+          "time": 57,
+          "position": [
+            0,
+            1.59,
+            -9.45
+          ],
+          "yaw": 1450,
+          "clip": "",
+          "speed": 1,
+          "ease": true
+        }
+      ]
+    }
+  ],
+  "effects": [
+    {
+      "time": 0.14,
+      "kind": "nova",
+      "origin": [
+        0,
+        0.2,
+        8.5
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 3,
+      "duration": 1.76
+    },
+    {
+      "time": 9.27,
+      "kind": "impact",
+      "origin": [
+        -2.2,
+        1.32,
+        -0.18
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 0.42,
+      "duration": 0.36
+    },
+    {
+      "time": 9.84,
+      "kind": "impact",
+      "origin": [
+        -2.2,
+        1.32,
+        -0.18
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 0.42,
+      "duration": 0.36
+    },
+    {
+      "time": 10.44,
+      "kind": "impact",
+      "origin": [
+        -2.2,
+        1.32,
+        -0.18
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 0.82,
+      "duration": 1.18
+    },
+    {
+      "time": 26.5,
+      "kind": "dash",
+      "origin": [
+        -2.2,
+        1.35,
+        -0.18
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 0.67,
+      "duration": 2.39,
+      "target": [
+        0.26,
+        1.3,
+        -2.8
+      ]
+    },
+    {
+      "time": 30.41,
+      "kind": "charge",
+      "origin": [
+        0.26,
+        0.12,
+        -2.8
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 1.25,
+      "duration": 2.21
+    },
+    {
+      "time": 32.12,
+      "kind": "slash",
+      "origin": [
+        -0.67,
+        0.94,
+        -2.8
+      ],
+      "color": [
+        1,
+        0.49,
+        0.056
+      ],
+      "radius": 1.1,
+      "duration": 0.52,
+      "target": [
+        0.26,
+        1.12,
+        -2.8
+      ]
+    },
+    {
+      "time": 32.38,
+      "kind": "impact",
+      "origin": [
+        0.26,
+        1.2,
+        -2.8
+      ],
+      "color": [
+        1,
+        0.49,
+        0.056
+      ],
+      "radius": 1.2,
+      "duration": 0.61
+    },
+    {
+      "time": 32.51,
+      "kind": "nova",
+      "origin": [
+        0.26,
+        0.22,
+        -2.8
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 3.76,
+      "duration": 1.5
+    },
+    {
+      "time": 32.55,
+      "kind": "lightning",
+      "origin": [
+        0.26,
+        1.2,
+        -2.8
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 0.64,
+      "duration": 0.56,
+      "target": [
+        -0.65,
+        0.93,
+        -2.8
+      ]
+    },
+    {
+      "time": 32.66,
+      "kind": "shield",
+      "origin": [
+        1.26,
+        0.95,
+        -2.8
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 1.13,
+      "duration": 2.39
+    },
+    {
+      "time": 49,
+      "kind": "lightning",
+      "origin": [
+        0.26,
+        1.29,
+        -3.72
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 0.69,
+      "duration": 1.35,
+      "target": [
+        0,
+        1.5,
+        -9.5
+      ]
+    },
+    {
+      "time": 50,
+      "kind": "shield",
+      "origin": [
+        0,
+        1.49,
+        -9.5
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 1.81,
+      "duration": 9.85
+    },
+    {
+      "time": 54.3,
+      "kind": "impact",
+      "origin": [
+        0,
+        1.41,
+        -9.5
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 1.19,
+      "duration": 0.7
+    },
+    {
+      "time": 58.45,
+      "kind": "impact",
+      "origin": [
+        0,
+        1.13,
+        -9.32
+      ],
+      "color": [
+        0.63,
+        0.24,
+        1
+      ],
+      "radius": 1.69,
+      "duration": 1.71
+    }
+  ]
+}

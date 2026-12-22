@@ -109,6 +109,9 @@ impl InputMap {
                 InputSource::GamepadButton("RightThumb".into()),
             ],
         );
+        for (action,key) in [("nova","R"),("lightning","Z"),("shield","X")] {
+            actions.insert(action.into(),vec![InputSource::Key(key.into())]);
+        }
         actions.insert("choice_1".to_string(), vec![InputSource::Key("1".into())]);
         actions.insert("choice_2".to_string(), vec![InputSource::Key("2".into())]);
         actions.insert("choice_3".to_string(), vec![InputSource::Key("3".into())]);
@@ -126,6 +129,7 @@ impl InputMap {
             ("attack", "Atacar / Disparar"),
             ("interact", "Interactuar / Hablar / Portal"),
             ("use_potion", "Usar Poción de Vida"),
+            ("nova","Nova"), ("lightning","Rayo"), ("shield","Escudo"),
             ("dodge", "Esquivar / Dash (i-frames)"),
             ("block", "Escudo / Parry Perfecto"),
             ("lock_on", "Fijar Objetivo (Lock-On)"),
@@ -168,7 +172,13 @@ impl InputMap {
 
     pub fn load_from_file(path: impl AsRef<std::path::Path>) -> Result<Self, String> {
         let text = std::fs::read_to_string(path).map_err(|e| format!("I/O error: {e}"))?;
-        serde_json::from_str(&text).map_err(|e| format!("Parse error: {e}"))
+        let mut saved:Self=serde_json::from_str(&text).map_err(|e| format!("Parse error: {e}"))?;
+        for (action,sources) in Self::default_action_map().actions {
+            if matches!(action.as_str(),"nova"|"lightning"|"shield") {
+                saved.actions.entry(action).or_insert(sources);
+            }
+        }
+        Ok(saved)
     }
 }
 

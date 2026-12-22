@@ -181,6 +181,12 @@ impl LuroEditorApp {
                     ("Esfera 3D", "Sphere", "builtin://sphere", 0.5, false, None),
                     ("Luz Puntual", "PointLight", "point_light", 2.8, false, None),
                     ("Casa", "Cottage", "builtin://house", 0.0, false, None),
+                    ("Palmera", "Palm", "builtin://desert_palm", 0.0, false, None),
+                    ("Pradera", "Meadow", "builtin://meadow", 0.0, false, None),
+                    ("Basalto", "Basalt", "builtin://basalt", 0.0, false, None),
+                    ("Cumbre", "Summit", "builtin://summit", 0.0, false, None),
+                    ("Obelisco", "Spire", "builtin://spire", 0.0, false, None),
+                    ("Anillo", "HaloGate", "builtin://halo_gate", 0.0, false, None),
                     ("Torre", "WatchTower", "builtin://tower", 0.0, false, None),
                     ("Árbol Pino", "PineTree", "builtin://pine_tree", 0.0, false, None),
                     ("Cristal", "Crystal", "builtin://crystal", 0.45, false, Some("Collectible")),
@@ -589,7 +595,23 @@ impl LuroEditorApp {
                 }
             });
         } else {
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.add_enabled_ui(self.live_ai.is_none() && self.session.play_state == EditorPlayState::Editing, |ui| {
+                    ui.menu_button("Nuevo 3D", |ui| {
+                        ui.label("Previsualizar en la escena actual");
+                        for (label, style) in [("Bosque", "bosque"), ("Oasis", "oasis"), ("Alpes", "nieve"), ("Neón", "neón")] {
+                            ui.horizontal(|ui| {
+                                ui.set_min_width(180.0);
+                                for (button, mode) in [("Aventura", "de aventura"), ("FPS", "FPS")] {
+                                    if ui.button(format!("{label} · {button}")).clicked() {
+                                        self.preview_prompt(format!("Crea un juego 3D {mode} en {style}"), true);
+                                        ui.close_menu();
+                                    }
+                                }
+                            });
+                        }
+                    });
+                });
                 ui.label(egui::RichText::new("Acciones:").size(11.0).color(egui::Color32::from_rgb(148, 163, 184)));
                 for (idx, cat_name) in ["Biomas", "Mundo", "Ambiente"].iter().enumerate() {
                     if ui.selectable_label(self.ai_quick_category == idx, egui::RichText::new(*cat_name).size(11.0)).clicked() {

@@ -63,6 +63,7 @@ impl HudVertex {
 /// Snapshot of gameplay HUD data rendered over the 3D/2D frame in standalone runtime.
 #[derive(Debug, Clone, Default)]
 pub struct StandaloneHudState {
+    pub skills: Option<[f32;3]>,
     pub player_hp: f32,
     pub player_max_hp: f32,
     pub score: u32,
@@ -373,6 +374,18 @@ impl GpuHudRenderer {
             batch.text(px + 12.0, py + 5.0, 1.5, label, col);
         }
 
+        if let Some(cds)=hud.skills {
+            for (i, key) in ["R NOVA","Z RAYO","X ESCUDO"].iter().enumerate() {
+                let x=14.0+i as f32*100.;
+                let y=h-53.;
+                let ready=cds[i]<=0.;
+                let label=if ready {key.to_string()} else {format!("{key} {:.0}",cds[i].ceil())};
+                let tint=if ready {[0.38,0.95,0.9,1.]}else{[0.65,0.68,0.72,1.]};
+                batch.rect(x,y,96.,23.,[0.035,0.07,0.14,0.92]);
+                batch.rect(x,y+21.,96.*(1.-cds[i]/[4.,3.,7.][i]),2.,tint);
+                batch.text(x+6.,y+6.,1.28,&label,tint);
+            }
+        }
         // 7. Bottom-left Controls / Mods micro-pill
         let footer = if hud.loaded_mods_count > 0 {
             format!("WASD:MOVE F:ATK V/RMB:BLK TAB:LOCK C:DASH E:USE Q:POT P:PAUSE | MODS:{}", hud.loaded_mods_count)
@@ -604,6 +617,7 @@ mod tests {
         let doc = luro_core::SceneDocument::default_starter(SceneMode::D3);
         let world = LuroWorld::from_scene(&doc);
         let state = StandaloneHudState {
+            skills: None,
             player_hp: 85.0,
             player_max_hp: 100.0,
             score: 250,

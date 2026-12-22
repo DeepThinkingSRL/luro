@@ -163,6 +163,18 @@ impl Default for EditorSession {
 }
 
 impl EditorSession {
+    /// Called only for a reload of the same file. Never undo across project paths.
+    pub fn record_live_reload(&mut self, before: SceneDocument, world: &LuroWorld, label: String) {
+        self.selected_entities.retain(|id| world.entity_by_uuid(*id).is_some());
+        self.selected_entity = self.selected_entity
+            .filter(|id| world.entity_by_uuid(*id).is_some())
+            .or_else(|| self.selected_entities.last().copied());
+        let after = world.to_scene_document();
+        if before != after {
+            self.undo_stack.push(EditorCommand::SceneSnapshot { label, before, after });
+        }
+    }
+
     pub fn select_single(&mut self, id: Option<Uuid>) {
         self.selected_entity = id;
         self.selected_entities.clear();
@@ -268,6 +280,31 @@ impl EditorSession {
 mod tests {
     use super::*;
     use luro_core::SceneMode;
+
+    #[test]
+    fn live_reload_keeps_prior_edits_and_only_surviving_selections() {
+        let doc = SceneDocument::default_starter(SceneMode::D3);
+        let mut world = LuroWorld::from_scene(&doc);
+        let mut session = EditorSession::default();
+        let id = doc.entities[0].uuid;
+        session.select_single(Some(id));
+        session.translate_entity(&mut world, id, Vec3::X);
+        let before = world.to_scene_document();
+        world.post_process.exposure = 0.8;
+        session.record_live_reload(before.clone(), &world, "Look".into());
+        assert_eq!(session.selected_entity, Some(id));
+        let graded = world.to_scene_document();
+        let mut deleted = graded.clone();
+        deleted.entities.retain(|e| e.uuid != id);
+        world = LuroWorld::from_scene(&deleted);
+        session.record_live_reload(graded.clone(), &world, "Delete".into());
+        assert!(session.selected_entity.is_none() && session.selected_entities.is_empty());
+        assert!(session.undo_stack.undo(&mut world));
+        assert_eq!(world.to_scene_document(), graded);
+        assert!(session.undo_stack.undo(&mut world));
+        assert_eq!(world.to_scene_document(), before);
+        assert!(session.undo_stack.undo(&mut world));
+    }
 
     #[test]
     fn undo_redo_and_play_snapshot_restore_scene_cleanly() {

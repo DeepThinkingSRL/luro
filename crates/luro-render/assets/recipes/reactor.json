@@ -1,0 +1,115 @@
+{
+  "name": "reactor",
+  "parts": [
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.211,
+        0.0
+      ],
+      "size": [
+        1.85,
+        0.422,
+        1.85
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        1.454,
+        0.0
+      ],
+      "size": [
+        1.04,
+        2.35,
+        1.04
+      ],
+      "color": "#4CEAF0",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.731,
+        1.473,
+        0.0
+      ],
+      "size": [
+        0.18,
+        2.56,
+        0.165
+      ],
+      "color": "#402639",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 6
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        2.719,
+        0.0
+      ],
+      "size": [
+        1.85,
+        0.412,
+        1.85
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        2.96,
+        0.0
+      ],
+      "size": [
+        1.582,
+        0.096,
+        1.582
+      ],
+      "color": "#FAB347",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

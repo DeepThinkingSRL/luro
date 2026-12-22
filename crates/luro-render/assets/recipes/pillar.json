@@ -1,0 +1,115 @@
+{
+  "name": "pillar",
+  "parts": [
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        0.195,
+        0.0
+      ],
+      "size": [
+        1.39,
+        0.39,
+        1.39
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        1.778,
+        0.0
+      ],
+      "size": [
+        0.913,
+        2.9,
+        0.913
+      ],
+      "color": "#9CA9AC",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.44,
+        1.73,
+        0.0
+      ],
+      "size": [
+        0.133,
+        2.69,
+        0.133
+      ],
+      "color": "#FFDF9D",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 10
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        3.115,
+        0.0
+      ],
+      "size": [
+        1.118,
+        0.145,
+        1.118
+      ],
+      "color": "#FAB347",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        3.38,
+        0.0
+      ],
+      "size": [
+        1.39,
+        0.39,
+        1.39
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

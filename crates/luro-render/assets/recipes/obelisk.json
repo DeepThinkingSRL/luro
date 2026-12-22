@@ -1,0 +1,115 @@
+{
+  "name": "obelisk",
+  "parts": [
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        0.15,
+        0.0
+      ],
+      "size": [
+        1.48,
+        0.3,
+        1.48
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        1.39,
+        0.0
+      ],
+      "size": [
+        0.725,
+        2.48,
+        0.725
+      ],
+      "color": "#402639",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.365,
+        1.47,
+        0.0
+      ],
+      "size": [
+        0.046,
+        1.74,
+        0.091
+      ],
+      "color": "#4CEAF0",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 4
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        2.689,
+        0.0
+      ],
+      "size": [
+        1.0,
+        0.123,
+        1.0
+      ],
+      "color": "#FAB347",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "gem",
+      "position": [
+        0.0,
+        3.22,
+        0.0
+      ],
+      "size": [
+        0.81,
+        1.01,
+        0.808
+      ],
+      "color": "#4CEAF0",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

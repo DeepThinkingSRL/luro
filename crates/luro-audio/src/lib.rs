@@ -152,6 +152,10 @@ pub enum ProceduralSfxPreset {
     VictoryFanfare,
     ShieldParry,
     CrateBreak,
+    Nova,
+    Lightning,
+    Charge,
+    Dash,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -184,6 +188,10 @@ pub fn synthesize_sfx(preset: ProceduralSfxPreset) -> (u32, Vec<f32>) {
         ProceduralSfxPreset::VictoryFanfare => 0.68,
         ProceduralSfxPreset::ShieldParry => 0.34,
         ProceduralSfxPreset::CrateBreak => 0.22,
+        ProceduralSfxPreset::Nova => 1.28,
+        ProceduralSfxPreset::Lightning => 0.61,
+        ProceduralSfxPreset::Charge => 1.05,
+        ProceduralSfxPreset::Dash => 0.31,
     };
 
     let count = (sample_rate as f32 * duration_s) as usize;
@@ -191,6 +199,7 @@ pub fn synthesize_sfx(preset: ProceduralSfxPreset) -> (u32, Vec<f32>) {
     let mut phase = 0.0f32;
     let mut rng_state = 0x1234_5678u32;
 
+    let mut air = 0.0;
     for i in 0..count {
         let t = i as f32 / count as f32;
         let env = (1.0 - t).powf(1.6);
@@ -228,6 +237,27 @@ pub fn synthesize_sfx(preset: ProceduralSfxPreset) -> (u32, Vec<f32>) {
                 phase += TAU * freq / sample_rate as f32;
                 let blade = phase.sin() * 0.25 + noise * 0.30 * (1.0 - t);
                 blade * (t * 14.0).min(1.0) * (1.0 - t).powf(1.3)
+            }
+            ProceduralSfxPreset::Nova | ProceduralSfxPreset::Lightning | ProceduralSfxPreset::Dash => {
+                rng_state = rng_state.wrapping_mul(1664525).wrapping_add(1013904223);
+                let noise = ((rng_state >> 16) as f32 / 32768.0) - 1.0;
+                air += (noise - air) * (0.036 + 0.2 * (1.0 - t).powi(9));
+                phase += TAU * (48.0 + 148.0 * (-22.0 * t).exp()) / sample_rate as f32;
+                let body = phase.sin() + 0.25 * (phase * 2.05).sin();
+                let attack = (t * 240.0).min(1.0);
+                match preset {
+                    ProceduralSfxPreset::Nova => (0.48 * body + 0.77 * air) * env * attack,
+                    ProceduralSfxPreset::Lightning => {
+                        let crack = (t * 48.0).fract();
+                        (0.3 * body + 0.5 * air + 0.54 * noise * (-7.0 * crack).exp()) * env * attack
+                    }
+                    _ => air * 1.7 * (t * 7.0).min(1.0) * env,
+                }
+            }
+            ProceduralSfxPreset::Charge => {
+                phase += TAU * (122.0 + 198.0 * t * t) / sample_rate as f32;
+                let swell = (t * std::f32::consts::PI).sin();
+                (phase.sin() + 0.55 * (phase * 1.504).sin() + 0.26 * (phase * 3.0).sin()) * 0.19 * swell
             }
             ProceduralSfxPreset::EnemyHit => {
                 // Punchy impact thud + crisp harmonic click
@@ -331,6 +361,18 @@ pub fn synthesize_ambient_loop(mood: AmbientMusicMood) -> (u32, Vec<f32>) {
     (sample_rate, samples)
 }
 
+struct MovieStream<I>(I);
+impl<I:Iterator<Item=f32>> Iterator for MovieStream<I>{
+    type Item=f32;
+    fn next(&mut self)->Option<f32>{self.0.next()}
+}
+impl<I:Iterator<Item=f32>> rodio::Source for MovieStream<I>{
+    fn current_frame_len(&self)->Option<usize>{None}
+    fn channels(&self)->u16{2}
+    fn sample_rate(&self)->u32{44100}
+    fn total_duration(&self)->Option<std::time::Duration>{None}
+}
+
 pub struct AudioEngine {
     pub muted: bool,
     pub master_volume: f32,
@@ -343,6 +385,7 @@ pub struct AudioEngine {
     music_sink: Option<Sink>,
     music_stem_sinks: [Option<Sink>; 3],
     voice_sink: Option<Sink>,
+    movie_sink: Option<(Sink,f32)>,
     file_cache: HashMap<String, Arc<Vec<u8>>>,
     pitch_rng: u32,
 }
@@ -365,6 +408,27 @@ fn default_bus_volumes() -> HashMap<AudioBus, f32> {
 }
 
 impl AudioEngine {
+    pub fn has_output(&self)->bool {self.handle.is_some()&&!self.muted}
+    pub fn start_movie(&mut self,stream:impl Iterator<Item=f32>+Send+'static,start:f32){
+        self.stop_movie();
+        let Some(handle)=&self.handle else{return};
+        if let Ok(sink)=Sink::try_new(handle){
+            sink.set_volume(self.master_volume);
+            if let Some(music)=&self.music_sink{music.pause();}
+            sink.append(MovieStream(stream));
+            self.movie_sink=Some((sink,start));
+        }
+    }
+    pub fn movie_position(&self)->Option<f32>{
+        self.movie_sink.as_ref().map(|(s,start)|if s.empty(){f32::MAX}else{start+s.get_pos().as_secs_f32()})
+    }
+    pub fn stop_movie(&mut self){
+        if let Some((s,_))=self.movie_sink.take(){
+            s.stop();
+            if let Some(music)=&self.music_sink{music.play();}
+        }
+    }
+
     /// Initializes audio hardware if available; degrades safely in headless environments.
     pub fn new_with_hardware() -> Self {
         match OutputStream::try_default() {
@@ -379,6 +443,7 @@ impl AudioEngine {
                 handle: Some(handle),
                 music_sink: None,
                 music_stem_sinks: [None, None, None],
+                movie_sink: None,
                 voice_sink: None,
                 file_cache: HashMap::new(),
                 pitch_rng: 0x5EED_CAFE,
@@ -400,6 +465,7 @@ impl AudioEngine {
             music_sink: None,
             music_stem_sinks: [None, None, None],
             voice_sink: None,
+            movie_sink: None,
             file_cache: HashMap::new(),
             pitch_rng: 0x5EED_CAFE,
         }
@@ -410,6 +476,7 @@ impl AudioEngine {
         self.bus_volumes.insert(bus, clamped);
         if bus == AudioBus::Master {
             self.master_volume = clamped;
+            if let Some((sink,_))=&self.movie_sink {sink.set_volume(clamped);}
         }
         if let Some(sink) = &self.music_sink {
             sink.set_volume(self.effective_bus_gain(AudioBus::Music));

@@ -1,0 +1,71 @@
+{
+  "name": "coin",
+  "parts": [
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.35,
+        0.0
+      ],
+      "size": [
+        0.7,
+        0.102,
+        0.7
+      ],
+      "color": "#FAB347",
+      "rotation_deg": [
+        90.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.35,
+        0.0
+      ],
+      "size": [
+        0.553,
+        0.119,
+        0.553
+      ],
+      "color": "#CA8243",
+      "rotation_deg": [
+        90.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "gem",
+      "position": [
+        0.0,
+        0.35,
+        0.061
+      ],
+      "size": [
+        0.32,
+        0.48,
+        0.11
+      ],
+      "color": "#FFDF9D",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

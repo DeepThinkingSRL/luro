@@ -1,0 +1,93 @@
+{
+  "name": "beacon",
+  "parts": [
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.137,
+        0.0
+      ],
+      "size": [
+        0.837,
+        0.275,
+        0.837
+      ],
+      "color": "#402639",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.877,
+        0.0
+      ],
+      "size": [
+        0.143,
+        1.499,
+        0.143
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        1.743,
+        0.0
+      ],
+      "size": [
+        0.455,
+        0.619,
+        0.455
+      ],
+      "color": "#4CEAF0",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        2.095,
+        0.0
+      ],
+      "size": [
+        0.552,
+        0.112,
+        0.552
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

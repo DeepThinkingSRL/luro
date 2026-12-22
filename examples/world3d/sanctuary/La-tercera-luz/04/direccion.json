@@ -1,0 +1,2484 @@
+{
+  "scene_path": "examples/world3d/sanctuary/scenes/luz-4.lscene",
+  "title": "El tercer golpe",
+  "autoplay": true,
+  "cameras": [
+    {
+      "time": 0,
+      "camera_pos": [
+        0.6,
+        5.97,
+        13.2
+      ],
+      "camera_target": [
+        0,
+        0.7,
+        1.37
+      ],
+      "fov_degrees": 49
+    },
+    {
+      "time": 3.42,
+      "camera_pos": [
+        0.27,
+        2.27,
+        7.13
+      ],
+      "camera_target": [
+        0,
+        1.1,
+        -1
+      ],
+      "fov_degrees": 45
+    },
+    {
+      "time": 3.43,
+      "camera_pos": [
+        0.3892503505681514,
+        1.4949999999999999,
+        1.4025194542332344
+      ],
+      "camera_target": [
+        0,
+        1.19,
+        -0.6
+      ],
+      "fov_degrees": 42
+    },
+    {
+      "time": 7.1,
+      "camera_pos": [
+        0.08521899994642558,
+        1.41,
+        1.0377843942497837
+      ],
+      "camera_target": [
+        0,
+        1.23,
+        -0.6
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "time": 7.11,
+      "camera_pos": [
+        -1.2755573188876324,
+        1.365,
+        1.927734759215351
+      ],
+      "camera_target": [
+        -2.1,
+        1.19,
+        3.87
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "time": 11.46,
+      "camera_pos": [
+        -1.2238908424948869,
+        1.28,
+        2.4131428539023876
+      ],
+      "camera_target": [
+        -2.1,
+        1.23,
+        3.87
+      ],
+      "fov_degrees": 38
+    },
+    {
+      "time": 11.47,
+      "camera_pos": [
+        -3.49,
+        1.33,
+        2.55
+      ],
+      "camera_target": [
+        -1.4,
+        0.86,
+        1.51
+      ],
+      "fov_degrees": 60
+    },
+    {
+      "time": 13.53,
+      "camera_pos": [
+        -3.69,
+        1.57,
+        2.76
+      ],
+      "camera_target": [
+        -1.41,
+        0.86,
+        1.04
+      ],
+      "fov_degrees": 47
+    },
+    {
+      "time": 13.54,
+      "camera_pos": [
+        2.81,
+        2.06,
+        2.81
+      ],
+      "camera_target": [
+        -0.95,
+        1,
+        1.15
+      ],
+      "fov_degrees": 44
+    },
+    {
+      "time": 16.76,
+      "camera_pos": [
+        1.87,
+        1.43,
+        4.03
+      ],
+      "camera_target": [
+        -0.63,
+        1,
+        1.09
+      ],
+      "fov_degrees": 44
+    },
+    {
+      "time": 16.77,
+      "camera_pos": [
+        0.32,
+        5.93,
+        4.7
+      ],
+      "camera_target": [
+        0,
+        0.6,
+        0.37
+      ],
+      "fov_degrees": 49
+    },
+    {
+      "time": 19.44,
+      "camera_pos": [
+        -0.54,
+        4.9,
+        5.28
+      ],
+      "camera_target": [
+        0,
+        0.84,
+        0.01
+      ],
+      "fov_degrees": 49
+    },
+    {
+      "time": 19.45,
+      "camera_pos": [
+        -0.9199999999999999,
+        1.555,
+        4.973486742963367
+      ],
+      "camera_target": [
+        0,
+        1.19,
+        3.38
+      ],
+      "fov_degrees": 42
+    },
+    {
+      "time": 23.29,
+      "camera_pos": [
+        -0.9547316144827191,
+        1.47,
+        4.601060008479198
+      ],
+      "camera_target": [
+        0,
+        1.23,
+        3.38
+      ],
+      "fov_degrees": 40
+    },
+    {
+      "time": 23.3,
+      "camera_pos": [
+        -1.67,
+        2.41,
+        6.6
+      ],
+      "camera_target": [
+        0.12,
+        1.26,
+        0.31
+      ],
+      "fov_degrees": 47
+    },
+    {
+      "time": 26.57,
+      "camera_pos": [
+        0.32,
+        2.04,
+        6.49
+      ],
+      "camera_target": [
+        0.05,
+        1.03,
+        -0.08
+      ],
+      "fov_degrees": 52
+    },
+    {
+      "time": 26.58,
+      "camera_pos": [
+        2.45,
+        1.15,
+        4.72
+      ],
+      "camera_target": [
+        1.59,
+        1,
+        1.55
+      ],
+      "fov_degrees": 52
+    },
+    {
+      "time": 28.41,
+      "camera_pos": [
+        1.75,
+        1.32,
+        4.72
+      ],
+      "camera_target": [
+        2.05,
+        1.06,
+        1.33
+      ],
+      "fov_degrees": 52
+    },
+    {
+      "time": 28.42,
+      "camera_pos": [
+        -4.34,
+        1.65,
+        1.66
+      ],
+      "camera_target": [
+        -2.57,
+        1,
+        -1.63
+      ],
+      "fov_degrees": 52
+    },
+    {
+      "time": 29.39,
+      "camera_pos": [
+        -3.75,
+        1.54,
+        2.11
+      ],
+      "camera_target": [
+        -2.44,
+        1.05,
+        -1.55
+      ],
+      "fov_degrees": 52
+    },
+    {
+      "time": 29.4,
+      "camera_pos": [
+        -0.86,
+        1.72,
+        2.47
+      ],
+      "camera_target": [
+        0,
+        0.94,
+        -1.2
+      ],
+      "fov_degrees": 44
+    },
+    {
+      "time": 30.69,
+      "camera_pos": [
+        -1.58,
+        1.41,
+        2.11
+      ],
+      "camera_target": [
+        0,
+        1.14,
+        -1.57
+      ],
+      "fov_degrees": 44
+    },
+    {
+      "time": 30.7,
+      "camera_pos": [
+        0.45,
+        4.86,
+        7.9
+      ],
+      "camera_target": [
+        0,
+        1.17,
+        0.13
+      ],
+      "fov_degrees": 45
+    },
+    {
+      "time": 33.29,
+      "camera_pos": [
+        1.5,
+        2.77,
+        6.47
+      ],
+      "camera_target": [
+        0.06,
+        1.1,
+        -1.23
+      ],
+      "fov_degrees": 45
+    },
+    {
+      "time": 33.3,
+      "camera_pos": [
+        1.6817972232341145,
+        1.385,
+        0.5980379340828007
+      ],
+      "camera_target": [
+        3.36,
+        1.19,
+        -0.08
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "time": 36.04,
+      "camera_pos": [
+        1.9141247779998647,
+        1.3,
+        0.27992338407786144
+      ],
+      "camera_target": [
+        3.36,
+        1.23,
+        -0.08
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "time": 36.05,
+      "camera_pos": [
+        -0.8873516097166245,
+        1.375,
+        0.974823736238701
+      ],
+      "camera_target": [
+        -2.64,
+        1.19,
+        0.12
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "time": 38.87,
+      "camera_pos": [
+        -0.9849608641777392,
+        1.29,
+        0.657071186060753
+      ],
+      "camera_target": [
+        -2.64,
+        1.23,
+        0.12
+      ],
+      "fov_degrees": 37
+    },
+    {
+      "time": 38.88,
+      "camera_pos": [
+        -0.68,
+        2.14,
+        5.83
+      ],
+      "camera_target": [
+        0,
+        1,
+        -1.03
+      ],
+      "fov_degrees": 50
+    },
+    {
+      "time": 42.62,
+      "camera_pos": [
+        0.59,
+        1.12,
+        5.04
+      ],
+      "camera_target": [
+        0,
+        1.08,
+        -0.84
+      ],
+      "fov_degrees": 47
+    },
+    {
+      "time": 42.63,
+      "camera_pos": [
+        -0.42,
+        5.88,
+        2.93
+      ],
+      "camera_target": [
+        0,
+        0.35,
+        -0.31
+      ],
+      "fov_degrees": 61
+    },
+    {
+      "time": 45.09,
+      "camera_pos": [
+        0.03,
+        4.94,
+        2.78
+      ],
+      "camera_target": [
+        0,
+        0.67,
+        -0.65
+      ],
+      "fov_degrees": 61
+    },
+    {
+      "time": 45.1,
+      "camera_pos": [
+        1.82,
+        1.63,
+        4.93
+      ],
+      "camera_target": [
+        0,
+        1,
+        -0.21
+      ],
+      "fov_degrees": 50
+    },
+    {
+      "time": 48.8,
+      "camera_pos": [
+        0.72,
+        1.81,
+        4.93
+      ],
+      "camera_target": [
+        0,
+        1,
+        -0.38
+      ],
+      "fov_degrees": 50
+    },
+    {
+      "time": 48.81,
+      "camera_pos": [
+        0.82,
+        1.47,
+        0.01
+      ],
+      "camera_target": [
+        -0.48,
+        1.26,
+        -1
+      ],
+      "fov_degrees": 43
+    },
+    {
+      "time": 52.41,
+      "camera_pos": [
+        0.99,
+        1.28,
+        0.21
+      ],
+      "camera_target": [
+        -0.56,
+        1.19,
+        -1
+      ],
+      "fov_degrees": 39
+    },
+    {
+      "time": 52.42,
+      "camera_pos": [
+        -1.29,
+        1.28,
+        5.87
+      ],
+      "camera_target": [
+        0,
+        0.98,
+        -0.3
+      ],
+      "fov_degrees": 48
+    },
+    {
+      "time": 56.37,
+      "camera_pos": [
+        -0.58,
+        1.77,
+        4.69
+      ],
+      "camera_target": [
+        0,
+        0.89,
+        -0.29
+      ],
+      "fov_degrees": 48
+    },
+    {
+      "time": 56.38,
+      "camera_pos": [
+        1.11,
+        4.94,
+        6.5
+      ],
+      "camera_target": [
+        0,
+        0.72,
+        -0.56
+      ],
+      "fov_degrees": 52
+    },
+    {
+      "time": 60.0,
+      "camera_pos": [
+        0,
+        2.65,
+        3.41
+      ],
+      "camera_target": [
+        0,
+        0.54,
+        -0.82
+      ],
+      "fov_degrees": 50
+    }
+  ],
+  "cuts": [
+    3.43,
+    7.11,
+    11.47,
+    13.54,
+    16.77,
+    19.45,
+    23.3,
+    26.58,
+    28.42,
+    29.4,
+    30.7,
+    33.3,
+    36.05,
+    38.88,
+    42.63,
+    45.1,
+    48.81,
+    52.42,
+    56.38
+  ],
+  "actors": [
+    {
+      "target": "Kaze",
+      "keys": [
+        {
+          "time": 0,
+          "position": [
+            -1.42,
+            0.85,
+            9.88
+          ],
+          "yaw": 188,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 2.1,
+          "position": [
+            -2.1,
+            0.85,
+            3.87
+          ],
+          "yaw": 180,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 6,
+          "position": [
+            -2.1,
+            0.85,
+            3.87
+          ],
+          "yaw": 180,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 7.4,
+          "position": [
+            -2.1,
+            0.85,
+            3.87
+          ],
+          "yaw": 105,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 11,
+          "position": [
+            -2.1,
+            0.85,
+            3.87
+          ],
+          "yaw": 97,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 11.7,
+          "position": [
+            -2.1,
+            0.85,
+            3.87
+          ],
+          "yaw": 167,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 12.48,
+          "position": [
+            -1.46,
+            0.85,
+            1.4
+          ],
+          "yaw": 170,
+          "clip": "Slash",
+          "speed": 0.59,
+          "ease": false
+        },
+        {
+          "time": 13.06,
+          "position": [
+            -1.34,
+            0.85,
+            1.2
+          ],
+          "yaw": 170,
+          "clip": "Hit",
+          "speed": 0.41,
+          "ease": false
+        },
+        {
+          "time": 13.68,
+          "position": [
+            -1.85,
+            0.85,
+            2.65
+          ],
+          "yaw": 174,
+          "clip": "Dodge",
+          "speed": 0.72,
+          "ease": false
+        },
+        {
+          "time": 14.1,
+          "position": [
+            -1.9,
+            0.85,
+            2.79
+          ],
+          "yaw": 167,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 17.22,
+          "position": [
+            -1.9,
+            0.85,
+            2.79
+          ],
+          "yaw": 161,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 18.3,
+          "position": [
+            -1.9,
+            0.85,
+            2.79
+          ],
+          "yaw": 68,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 22.79,
+          "position": [
+            -1.9,
+            0.85,
+            2.79
+          ],
+          "yaw": 73,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 24.31,
+          "position": [
+            -1.9,
+            0.85,
+            2.79
+          ],
+          "yaw": 123,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 26.41,
+          "position": [
+            -1.9,
+            0.85,
+            2.79
+          ],
+          "yaw": 116,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 27.15,
+          "position": [
+            0.32,
+            0.85,
+            1.7
+          ],
+          "yaw": 105,
+          "clip": "Dodge",
+          "speed": 0.62,
+          "ease": false
+        },
+        {
+          "time": 27.65,
+          "position": [
+            1.54,
+            0.85,
+            1.47
+          ],
+          "yaw": 102,
+          "clip": "Backslash",
+          "speed": 0.74,
+          "ease": false
+        },
+        {
+          "time": 28.16,
+          "position": [
+            1.67,
+            0.85,
+            1.4
+          ],
+          "yaw": 107,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 31.3,
+          "position": [
+            1.67,
+            0.85,
+            1.4
+          ],
+          "yaw": 115,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 32.22,
+          "position": [
+            3.36,
+            0.85,
+            -0.08
+          ],
+          "yaw": -134,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 33,
+          "position": [
+            3.36,
+            0.85,
+            -0.08
+          ],
+          "yaw": -141,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 34.6,
+          "position": [
+            3.36,
+            0.85,
+            -0.08
+          ],
+          "yaw": -80,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 38.7,
+          "position": [
+            3.36,
+            0.85,
+            -0.08
+          ],
+          "yaw": -86,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 40,
+          "position": [
+            3.36,
+            0.85,
+            -0.08
+          ],
+          "yaw": -163,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 43,
+          "position": [
+            3.36,
+            0.85,
+            -0.08
+          ],
+          "yaw": -132,
+          "clip": "Hit",
+          "speed": 0.38,
+          "ease": false
+        },
+        {
+          "time": 43.84,
+          "position": [
+            3.86,
+            0.85,
+            0.82
+          ],
+          "yaw": -124,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 46.55,
+          "position": [
+            3.86,
+            0.85,
+            0.82
+          ],
+          "yaw": -85,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 47.52,
+          "position": [
+            1.54,
+            0.85,
+            1.1
+          ],
+          "yaw": -103,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 49.71,
+          "position": [
+            1.54,
+            0.85,
+            1.1
+          ],
+          "yaw": -116,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 52,
+          "position": [
+            1.54,
+            0.85,
+            1.1
+          ],
+          "yaw": -119,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 55,
+          "position": [
+            1.54,
+            0.85,
+            1.1
+          ],
+          "yaw": -126,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 57,
+          "position": [
+            1.54,
+            0.85,
+            1.1
+          ],
+          "yaw": -123,
+          "clip": "Hit",
+          "speed": 0.45,
+          "ease": false
+        },
+        {
+          "time": 57.6,
+          "position": [
+            1.62,
+            0.85,
+            1.89
+          ],
+          "yaw": -145,
+          "clip": "Dodge",
+          "speed": 0.44,
+          "ease": false
+        }
+      ]
+    },
+    {
+      "target": "Yoru",
+      "keys": [
+        {
+          "time": 0,
+          "position": [
+            1.34,
+            0.85,
+            10
+          ],
+          "yaw": 180,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 2.35,
+          "position": [
+            2.13,
+            0.85,
+            3.9
+          ],
+          "yaw": 183,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 7,
+          "position": [
+            2.13,
+            0.85,
+            3.9
+          ],
+          "yaw": -93,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 11,
+          "position": [
+            2.13,
+            0.85,
+            3.9
+          ],
+          "yaw": -92,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 13.1,
+          "position": [
+            2.13,
+            0.85,
+            3.9
+          ],
+          "yaw": -147,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 13.85,
+          "position": [
+            0.85,
+            0.85,
+            1.7
+          ],
+          "yaw": -136,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 16,
+          "position": [
+            0.85,
+            0.85,
+            1.7
+          ],
+          "yaw": -109,
+          "clip": "Slash",
+          "speed": 0.57,
+          "ease": false
+        },
+        {
+          "time": 16.58,
+          "position": [
+            0.63,
+            0.85,
+            1.42
+          ],
+          "yaw": -109,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 18.1,
+          "position": [
+            0.63,
+            0.85,
+            1.42
+          ],
+          "yaw": -108,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 23,
+          "position": [
+            0.63,
+            0.85,
+            1.42
+          ],
+          "yaw": -98,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 24,
+          "position": [
+            0.63,
+            0.85,
+            1.42
+          ],
+          "yaw": -140,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 25.7,
+          "position": [
+            -2.64,
+            0.85,
+            -0.35
+          ],
+          "yaw": 180,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 27.67,
+          "position": [
+            -2.64,
+            0.85,
+            -0.35
+          ],
+          "yaw": 180,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 28.6,
+          "position": [
+            -2.64,
+            0.85,
+            -0.35
+          ],
+          "yaw": 181,
+          "clip": "Finisher",
+          "speed": 0.83,
+          "ease": false
+        },
+        {
+          "time": 29.13,
+          "position": [
+            -2.64,
+            0.85,
+            -0.8
+          ],
+          "yaw": 178,
+          "clip": "Hit",
+          "speed": 0.38,
+          "ease": false
+        },
+        {
+          "time": 29.92,
+          "position": [
+            -2.64,
+            0.85,
+            0.12
+          ],
+          "yaw": 170,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 32.26,
+          "position": [
+            -2.64,
+            0.85,
+            0.12
+          ],
+          "yaw": 85,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 37.71,
+          "position": [
+            -2.64,
+            0.85,
+            0.12
+          ],
+          "yaw": 85,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 39,
+          "position": [
+            -2.64,
+            0.85,
+            0.12
+          ],
+          "yaw": 159,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 39.7,
+          "position": [
+            -2.02,
+            0.85,
+            -0.9
+          ],
+          "yaw": 102,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 41.7,
+          "position": [
+            -2.02,
+            0.85,
+            -0.9
+          ],
+          "yaw": 94,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 43.06,
+          "position": [
+            -2.02,
+            0.85,
+            -0.9
+          ],
+          "yaw": 97,
+          "clip": "Finisher",
+          "speed": 0.48,
+          "ease": false
+        },
+        {
+          "time": 43.8,
+          "position": [
+            -1.12,
+            0.85,
+            -0.87
+          ],
+          "yaw": 107,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 45.6,
+          "position": [
+            -1.12,
+            0.85,
+            -0.87
+          ],
+          "yaw": 130,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 48,
+          "position": [
+            -0.58,
+            0.85,
+            -1
+          ],
+          "yaw": 77,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 50.71,
+          "position": [
+            -0.58,
+            0.85,
+            -1
+          ],
+          "yaw": 72,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 52.6,
+          "position": [
+            -0.58,
+            0.85,
+            -1
+          ],
+          "yaw": 175,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 55.63,
+          "position": [
+            -0.58,
+            0.85,
+            -1
+          ],
+          "yaw": 190,
+          "clip": "Hit",
+          "speed": 0.36,
+          "ease": false
+        },
+        {
+          "time": 56.47,
+          "position": [
+            -0.48,
+            0.85,
+            -0.24
+          ],
+          "yaw": 175,
+          "clip": "Death",
+          "speed": 0.7,
+          "ease": false
+        }
+      ]
+    },
+    {
+      "target": "Iris",
+      "keys": [
+        {
+          "time": 0,
+          "position": [
+            0,
+            0.85,
+            8.78
+          ],
+          "yaw": 180,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 1.67,
+          "position": [
+            0,
+            0.85,
+            3.38
+          ],
+          "yaw": 180,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 6,
+          "position": [
+            0,
+            0.85,
+            3.38
+          ],
+          "yaw": 180,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 7,
+          "position": [
+            0,
+            0.85,
+            3.38
+          ],
+          "yaw": -56,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 13.5,
+          "position": [
+            0,
+            0.85,
+            3.38
+          ],
+          "yaw": -48,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 18.5,
+          "position": [
+            0,
+            0.85,
+            3.38
+          ],
+          "yaw": -53,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 23.6,
+          "position": [
+            0,
+            0.85,
+            3.38
+          ],
+          "yaw": -41,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 25,
+          "position": [
+            0,
+            0.85,
+            3.38
+          ],
+          "yaw": 180,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 26.1,
+          "position": [
+            0,
+            0.85,
+            -0.16
+          ],
+          "yaw": 180,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 29.28,
+          "position": [
+            0,
+            0.85,
+            -0.16
+          ],
+          "yaw": 180,
+          "clip": "Slash",
+          "speed": 0.56,
+          "ease": false
+        },
+        {
+          "time": 29.9,
+          "position": [
+            0,
+            0.85,
+            -0.6
+          ],
+          "yaw": 180,
+          "clip": "Hit",
+          "speed": 0.38,
+          "ease": false
+        },
+        {
+          "time": 30.68,
+          "position": [
+            0,
+            0.85,
+            0.04
+          ],
+          "yaw": 176,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 33,
+          "position": [
+            0,
+            0.85,
+            0.04
+          ],
+          "yaw": 76,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 37,
+          "position": [
+            0,
+            0.85,
+            0.04
+          ],
+          "yaw": 86,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 39.8,
+          "position": [
+            0,
+            0.85,
+            0.04
+          ],
+          "yaw": 121,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 43.24,
+          "position": [
+            0,
+            0.85,
+            0.04
+          ],
+          "yaw": 168,
+          "clip": "Hit",
+          "speed": 0.5,
+          "ease": false
+        },
+        {
+          "time": 44,
+          "position": [
+            -0.11,
+            0.85,
+            1.41
+          ],
+          "yaw": -167,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 46.56,
+          "position": [
+            -0.11,
+            0.85,
+            1.41
+          ],
+          "yaw": -141,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 50,
+          "position": [
+            -0.11,
+            0.85,
+            1.41
+          ],
+          "yaw": -166,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 55.5,
+          "position": [
+            -0.11,
+            0.85,
+            1.41
+          ],
+          "yaw": -168,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 57.22,
+          "position": [
+            -0.11,
+            0.85,
+            1.41
+          ],
+          "yaw": -162,
+          "clip": "Dodge",
+          "speed": 1,
+          "ease": false
+        }
+      ]
+    },
+    {
+      "target": "Volt",
+      "keys": [
+        {
+          "time": 0,
+          "position": [
+            0,
+            0.85,
+            -0.6
+          ],
+          "yaw": 0,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 6.71,
+          "position": [
+            0,
+            0.85,
+            -0.6
+          ],
+          "yaw": -12,
+          "clip": "Idle",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 11.6,
+          "position": [
+            0,
+            0.85,
+            -0.6
+          ],
+          "yaw": -14,
+          "clip": "Walk",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 12.4,
+          "position": [
+            -1.26,
+            0.85,
+            0.21
+          ],
+          "yaw": -9,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 13,
+          "position": [
+            -1.26,
+            0.85,
+            0.21
+          ],
+          "yaw": -11,
+          "clip": "Slash",
+          "speed": 0.6,
+          "ease": false
+        },
+        {
+          "time": 14.62,
+          "position": [
+            -1.26,
+            0.85,
+            0.21
+          ],
+          "yaw": 55,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 16,
+          "position": [
+            -0.58,
+            0.85,
+            0.66
+          ],
+          "yaw": 52,
+          "clip": "Backslash",
+          "speed": 0.68,
+          "ease": false
+        },
+        {
+          "time": 16.6,
+          "position": [
+            -0.47,
+            0.85,
+            0.62
+          ],
+          "yaw": 36,
+          "clip": "Hit",
+          "speed": 0.6,
+          "ease": false
+        },
+        {
+          "time": 17.21,
+          "position": [
+            -0.21,
+            0.85,
+            -0.34
+          ],
+          "yaw": 11,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 23.26,
+          "position": [
+            -0.21,
+            0.85,
+            -0.34
+          ],
+          "yaw": 9,
+          "clip": "Run",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 24.77,
+          "position": [
+            2.72,
+            0.85,
+            1.3
+          ],
+          "yaw": -80,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 27.4,
+          "position": [
+            2.72,
+            0.85,
+            1.3
+          ],
+          "yaw": -92,
+          "clip": "Finisher",
+          "speed": 0.81,
+          "ease": false
+        },
+        {
+          "time": 28.01,
+          "position": [
+            2.72,
+            0.85,
+            1.3
+          ],
+          "yaw": -86,
+          "clip": "Hit",
+          "speed": 0.42,
+          "ease": false
+        },
+        {
+          "time": 28.8,
+          "position": [
+            4.11,
+            0.85,
+            1.24
+          ],
+          "yaw": -71,
+          "clip": "Dodge",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 29.4,
+          "position": [
+            4.23,
+            0.85,
+            1.3
+          ],
+          "yaw": -75,
+          "clip": "Guard",
+          "speed": 1,
+          "ease": false
+        },
+        {
+          "time": 31,
+          "position": [
+            4.23,
+            0.85,
+            1.3
+          ],
+          "yaw": -81,
+          "clip": "Hit",
+          "speed": 0.44,
+          "ease": false
+        },
+        {
+          "time": 31.77,
+          "position": [
+            4.42,
+            0.85,
+            1.39
+          ],
+          "yaw": -89,
+          "clip": "Death",
+          "speed": 1,
+          "ease": false
+        }
+      ]
+    }
+  ],
+  "effects": [
+    {
+      "time": 2.25,
+      "kind": "lightning",
+      "origin": [
+        0,
+        6,
+        0
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 0.71,
+      "duration": 0.61,
+      "target": [
+        0,
+        1.41,
+        -0.58
+      ]
+    },
+    {
+      "time": 4.9,
+      "kind": "charge",
+      "origin": [
+        0,
+        0.1,
+        -0.6
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 1.47,
+      "duration": 3.51
+    },
+    {
+      "time": 12.54,
+      "kind": "slash",
+      "origin": [
+        -1.43,
+        0.94,
+        1.35
+      ],
+      "color": [
+        1,
+        0.49,
+        0.056
+      ],
+      "radius": 1,
+      "duration": 0.6,
+      "target": [
+        -1.22,
+        1.13,
+        0
+      ]
+    },
+    {
+      "time": 12.88,
+      "kind": "impact",
+      "origin": [
+        -1.26,
+        1.13,
+        0.79
+      ],
+      "color": [
+        1,
+        0.49,
+        0.056
+      ],
+      "radius": 1.4,
+      "duration": 0.57
+    },
+    {
+      "time": 13,
+      "kind": "lightning",
+      "origin": [
+        -1,
+        0.85,
+        0.4
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 0.67,
+      "duration": 0.71,
+      "target": [
+        -1.89,
+        0.89,
+        2.34
+      ]
+    },
+    {
+      "time": 13.84,
+      "kind": "shield",
+      "origin": [
+        0.84,
+        0.99,
+        1.72
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 1.1,
+      "duration": 2.37
+    },
+    {
+      "time": 16.11,
+      "kind": "slash",
+      "origin": [
+        0.69,
+        0.81,
+        1.65
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 1.14,
+      "duration": 0.52,
+      "target": [
+        -0.3,
+        0.88,
+        0.67
+      ]
+    },
+    {
+      "time": 16.35,
+      "kind": "impact",
+      "origin": [
+        0.09,
+        1.11,
+        0.98
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 1,
+      "duration": 0.61
+    },
+    {
+      "time": 17.45,
+      "kind": "charge",
+      "origin": [
+        0,
+        0.15,
+        -0.44
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 1.67,
+      "duration": 3.23
+    },
+    {
+      "time": 23.8,
+      "kind": "dash",
+      "origin": [
+        -0.21,
+        0.83,
+        -0.4
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 1,
+      "duration": 1.2,
+      "target": [
+        2.72,
+        0.88,
+        1.3
+      ]
+    },
+    {
+      "time": 26.58,
+      "kind": "dash",
+      "origin": [
+        -1.93,
+        0.85,
+        2.8
+      ],
+      "color": [
+        1,
+        0.49,
+        0.056
+      ],
+      "radius": 1.1,
+      "duration": 1.03,
+      "target": [
+        1.52,
+        0.88,
+        1.67
+      ]
+    },
+    {
+      "time": 27.57,
+      "kind": "slash",
+      "origin": [
+        1.56,
+        0.92,
+        1.47
+      ],
+      "color": [
+        1,
+        0.49,
+        0.056
+      ],
+      "radius": 1.18,
+      "duration": 0.56,
+      "target": [
+        2.62,
+        1,
+        1.3
+      ]
+    },
+    {
+      "time": 27.87,
+      "kind": "impact",
+      "origin": [
+        2.35,
+        1.06,
+        1.33
+      ],
+      "color": [
+        1,
+        0.49,
+        0.056
+      ],
+      "radius": 1.38,
+      "duration": 0.64
+    },
+    {
+      "time": 28.84,
+      "kind": "lightning",
+      "origin": [
+        -2.6,
+        1,
+        -0.7
+      ],
+      "color": [
+        1,
+        0.49,
+        0.056
+      ],
+      "radius": 1,
+      "duration": 0.47,
+      "target": [
+        -2.6,
+        1.88,
+        -2
+      ]
+    },
+    {
+      "time": 28.94,
+      "kind": "impact",
+      "origin": [
+        -2.6,
+        1.46,
+        -1.71
+      ],
+      "color": [
+        1,
+        0.49,
+        0.056
+      ],
+      "radius": 1,
+      "duration": 0.56
+    },
+    {
+      "time": 29.09,
+      "kind": "charge",
+      "origin": [
+        -2.6,
+        0.28,
+        -2
+      ],
+      "color": [
+        1,
+        0.49,
+        0.056
+      ],
+      "radius": 1,
+      "duration": 10
+    },
+    {
+      "time": 29.65,
+      "kind": "lightning",
+      "origin": [
+        0,
+        1,
+        -0.7
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 1,
+      "duration": 0.47,
+      "target": [
+        0,
+        1.88,
+        -2
+      ]
+    },
+    {
+      "time": 29.75,
+      "kind": "impact",
+      "origin": [
+        0,
+        1.46,
+        -1.71
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 1,
+      "duration": 0.56
+    },
+    {
+      "time": 29.9,
+      "kind": "charge",
+      "origin": [
+        0,
+        0.28,
+        -2
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 1,
+      "duration": 10
+    },
+    {
+      "time": 30.42,
+      "kind": "lightning",
+      "origin": [
+        2.6,
+        1,
+        -0.7
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 1,
+      "duration": 0.47,
+      "target": [
+        2.6,
+        1.88,
+        -2
+      ]
+    },
+    {
+      "time": 30.520000000000003,
+      "kind": "impact",
+      "origin": [
+        2.6,
+        1.46,
+        -1.71
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 1,
+      "duration": 0.56
+    },
+    {
+      "time": 30.67,
+      "kind": "charge",
+      "origin": [
+        2.6,
+        0.28,
+        -2
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 1,
+      "duration": 10
+    },
+    {
+      "time": 30.82,
+      "kind": "lightning",
+      "origin": [
+        2.6,
+        1.7,
+        -2
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 0.84,
+      "duration": 0.81,
+      "target": [
+        4.14,
+        1.06,
+        1.3
+      ]
+    },
+    {
+      "time": 32,
+      "kind": "shield",
+      "origin": [
+        2.64,
+        1,
+        -2
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 1.7,
+      "duration": 7.5
+    },
+    {
+      "time": 39.8,
+      "kind": "shield",
+      "origin": [
+        0,
+        1.18,
+        -0.3
+      ],
+      "color": [
+        0.63,
+        0.24,
+        1
+      ],
+      "radius": 2.38,
+      "duration": 6
+    },
+    {
+      "time": 40.0,
+      "kind": "lightning",
+      "origin": [
+        -2.6,
+        1.5,
+        -2
+      ],
+      "color": [
+        1,
+        0.49,
+        0.056
+      ],
+      "radius": 0.62,
+      "duration": 0.94,
+      "target": [
+        0,
+        1.48,
+        -0.44
+      ]
+    },
+    {
+      "time": 41.23,
+      "kind": "lightning",
+      "origin": [
+        0.0,
+        1.5,
+        -2
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 0.62,
+      "duration": 0.94,
+      "target": [
+        0,
+        1.48,
+        -0.44
+      ]
+    },
+    {
+      "time": 42.46,
+      "kind": "lightning",
+      "origin": [
+        2.6,
+        1.5,
+        -2
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 0.62,
+      "duration": 0.94,
+      "target": [
+        0,
+        1.48,
+        -0.44
+      ]
+    },
+    {
+      "time": 43.17,
+      "kind": "nova",
+      "origin": [
+        0,
+        0.28,
+        -0.28
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 4.71,
+      "duration": 1.63
+    },
+    {
+      "time": 43.37,
+      "kind": "slash",
+      "origin": [
+        -1.48,
+        1,
+        -0.98
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 1.1,
+      "duration": 0.77,
+      "target": [
+        0,
+        1,
+        -0.97
+      ]
+    },
+    {
+      "time": 43.7,
+      "kind": "impact",
+      "origin": [
+        -0.16,
+        0.94,
+        -0.86
+      ],
+      "color": [
+        1,
+        0.035,
+        0.33
+      ],
+      "radius": 1.75,
+      "duration": 0.8
+    },
+    {
+      "time": 44.18,
+      "kind": "charge",
+      "origin": [
+        -0.55,
+        0.23,
+        -1.01
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 1.29,
+      "duration": 10.6
+    },
+    {
+      "time": 45,
+      "kind": "lightning",
+      "origin": [
+        -0.5,
+        0.93,
+        -1.1
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 0.65,
+      "duration": 5,
+      "target": [
+        2.6,
+        1.56,
+        -2
+      ]
+    },
+    {
+      "time": 52.65,
+      "kind": "shield",
+      "origin": [
+        0,
+        1.13,
+        -1.02
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 1.75,
+      "duration": 5.8
+    },
+    {
+      "time": 55.67,
+      "kind": "impact",
+      "origin": [
+        -0.49,
+        0.87,
+        -0.76
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 2,
+      "duration": 0.72
+    },
+    {
+      "time": 56.79,
+      "kind": "nova",
+      "origin": [
+        0,
+        0.33,
+        -0.62
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 6.1,
+      "duration": 2.83
+    },
+    {
+      "time": 58.18,
+      "kind": "impact",
+      "origin": [
+        0,
+        1.36,
+        1.21
+      ],
+      "color": [
+        0.06,
+        0.72,
+        1
+      ],
+      "radius": 2.87,
+      "duration": 2.4
+    }
+  ]
+}

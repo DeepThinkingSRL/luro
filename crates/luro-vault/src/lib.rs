@@ -732,3 +732,57 @@ mod tests {
         assert!(local.get("community.shader.lava_flow").is_some());
     }
 }
+
+
+/// Local, reusable GLBs. Each consuming project gets its own copy.
+impl VaultIndex {
+    fn model_dir(&self) -> Result<PathBuf,String> {
+        std::env::var_os("LURO_MODEL_LIBRARY").map(PathBuf::from)
+            .or_else(||self.storage_dir.as_ref().map(|d|d.join("models")))
+            .ok_or_else(||"No persistent Vault directory".into())
+    }
+
+    pub fn model_ids(&self) -> Vec<String> {
+        let mut ids=Vec::new();
+        if let Ok(entries)=self.model_dir().and_then(|d|std::fs::read_dir(d).map_err(|e|e.to_string())) {
+            for item in entries.flatten(){
+                let p=item.path();
+                if p.extension().is_some_and(|e|e=="glb") && p.is_file(){
+                    if let Some(id)=p.file_stem().and_then(|s|s.to_str()){ ids.push(id.to_string()); }
+                }
+            }
+        }
+        ids.sort();
+        ids
+    }
+
+    pub fn store_model(&self, id:&str, path:&Path) -> Result<PathBuf,String> {
+        let dir=self.model_dir()?;
+        Self::copy_model(id,path,&dir)
+    }
+
+    pub fn install_model(&self, id:&str, project:&Path) -> Result<PathBuf,String> {
+        let src=self.model_dir()?.join(format!("{id}.glb"));
+        Self::copy_model(id,&src,&project.join("assets/models"))
+    }
+
+    fn copy_model(id:&str,src:&Path,dir:&Path)->Result<PathBuf,String>{
+        if !(1..=96).contains(&id.len())||!id.bytes().all(|b|b.is_ascii_alphanumeric()||b==b'_'||b==b'-'){
+            return Err("Choose an ASCII model id with letters, numbers, - or _".into());
+        }
+        let bytes=std::fs::read(src).map_err(|e|e.to_string())?;
+        if !bytes.starts_with(b"glTF") {return Err("Expected a binary GLB".into())}
+        std::fs::create_dir_all(dir).map_err(|e|e.to_string())?;
+        let dst=dir.join(format!("{id}.glb"));
+        match File::create_new(&dst){
+            Ok(mut f)=>f.write_all(&bytes).map_err(|e|e.to_string())?,
+            Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{
+                if std::fs::read(&dst).map_err(|e|e.to_string())?!=bytes{
+                    return Err(format!("A different model already exists at {}",dst.display()))
+                }
+            }
+            Err(e)=>return Err(e.to_string())
+        }
+        Ok(dst)
+    }
+}

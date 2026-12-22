@@ -11,6 +11,9 @@ bytemuck.workspace = true
 glam.workspace = true
 gltf.workspace = true
 image.workspace = true
+base64 = "0.22.1"
+serde_json.workspace = true
+luro-audio.workspace = true
 luro-core.workspace = true
 naga.workspace = true
 pollster.workspace = true
@@ -18,6 +21,7 @@ serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
 wgpu.workspace = true
+zip.workspace = true
 
 [dev-dependencies]
 pollster.workspace = true

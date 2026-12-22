@@ -1,0 +1,115 @@
+{
+  "name": "potion",
+  "parts": [
+    {
+      "shape": "sphere",
+      "position": [
+        0.0,
+        0.249,
+        0.0
+      ],
+      "size": [
+        0.503,
+        0.498,
+        0.503
+      ],
+      "color": "#9D4BC1",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.51,
+        0.0
+      ],
+      "size": [
+        0.25,
+        0.22,
+        0.25
+      ],
+      "color": "#9D4BC1",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.6,
+        0.0
+      ],
+      "size": [
+        0.29,
+        0.083,
+        0.29
+      ],
+      "color": "#FAB347",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.68,
+        0.0
+      ],
+      "size": [
+        0.185,
+        0.12,
+        0.185
+      ],
+      "color": "#804226",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "gem",
+      "position": [
+        0.0,
+        0.26,
+        0.25
+      ],
+      "size": [
+        0.173,
+        0.21,
+        0.061
+      ],
+      "color": "#FFDF9D",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

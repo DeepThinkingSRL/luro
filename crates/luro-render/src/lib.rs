@@ -6,12 +6,31 @@
 
 pub mod hdri;
 pub mod hud_renderer;
+pub mod library;
+pub mod foley;
+pub mod speech;
+pub mod soundstage;
+mod performance;
+pub mod movie;
 pub mod mesh;
 pub mod shader_graph;
 pub mod skeleton;
 pub mod terrain;
 pub mod textures;
 pub mod wgpu_renderer;
+
+/// Resolve once per draw item without changing the URI saved by the editor.
+pub fn model_uri(world: &luro_core::LuroWorld, uri: &str) -> String {
+    if uri.starts_with("assets/models/") && uri.ends_with(".glb") {
+        if let Some(root) = &world.asset_root {
+            if root.extension().is_some_and(|e| e == "lpak") {
+                return format!("lpak://{}#{uri}", root.display());
+            }
+            return root.join(uri).to_string_lossy().replace('\\', "/");
+        }
+    }
+    uri.into()
+}
 
 use glam::{Mat4, Vec3, Vec4};
 use luro_core::{LuroWorld, SceneMode};
@@ -28,7 +47,7 @@ pub use shader_graph::{validate_wgsl_with_naga, ShaderGraph, ShaderLink, ShaderN
 pub use skeleton::{AnimCrossFadeState, AnimationClip, BeastAnimState, Bone, SkinnedAsset};
 pub use terrain::{EditableTerrain, TerrainBrush};
 pub use wgpu_renderer::{
-    render_world_to_png_bytes, GizmoAxis, GizmoVisualMode, PostProcessSettings, RenderDebugMode,
+    render_player_poses, render_world_to_png_bytes, render_world_views_to_png, GizmoAxis, GizmoVisualMode, PostProcessSettings, RenderDebugMode,
     RenderOverlayOptions, WgpuSceneRenderer,
 };
 

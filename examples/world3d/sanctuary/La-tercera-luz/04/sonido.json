@@ -1,0 +1,197 @@
+{
+  "scene_path": "examples/world3d/sanctuary/scenes/luz-4.lscene",
+  "score": {
+    "language": "es",
+    "source": "es",
+    "theme": "eclipse",
+    "room": "interior",
+    "surface": "metal",
+    "footsteps": true,
+    "cast": {
+      "Narrator": "atlas",
+      "Kaze": "sol",
+      "Yoru": "shade",
+      "Iris": "volt",
+      "Volt": "brann"
+    },
+    "music": 0.22,
+    "ambience": 0.45,
+    "effects": 0.56,
+    "duck": 0.15,
+    "lines": [
+      {
+        "time": 0.42,
+        "speaker": "Narrator",
+        "text": "En el corazón de la torre, algo despertó.",
+        "delivery": "cinematic",
+        "speed": 1.06,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 3.65,
+        "speaker": "Volt",
+        "text": "Intrusos. El agua pertenece a la torre.",
+        "delivery": "cinematic",
+        "speed": 1.17,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 7.45,
+        "speaker": "Kaze",
+        "text": "¡Yo lo distraigo! Vosotros abrid los cauces.",
+        "delivery": "shout",
+        "speed": 0.83,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 14.39,
+        "speaker": "Yoru",
+        "text": "¡A tu izquierda!",
+        "delivery": "shout",
+        "speed": 0.84,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 19.74,
+        "speaker": "Iris",
+        "text": "La tercera cerradura está rota. ¡No va a aguantar!",
+        "delivery": "angry",
+        "speed": 0.99,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 23.81,
+        "speaker": "Kaze",
+        "text": "¡Preparados!",
+        "delivery": "shout",
+        "speed": 0.76,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 28.44,
+        "speaker": "Yoru",
+        "text": "¡Una!",
+        "delivery": "shout",
+        "speed": 0.83,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 29.39,
+        "speaker": "Iris",
+        "text": "¡Dos!",
+        "delivery": "shout",
+        "speed": 0.93,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 31.28,
+        "speaker": "Iris",
+        "text": "¡Falta la tercera!",
+        "delivery": "shout",
+        "speed": 0.94,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 33.51,
+        "speaker": "Kaze",
+        "text": "Puedo sostenerla.",
+        "delivery": "neutral",
+        "speed": 0.73,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 36.31,
+        "speaker": "Yoru",
+        "text": "No. Esta vez me quedo yo.",
+        "delivery": "cinematic",
+        "speed": 0.84,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 40.48,
+        "speaker": "Iris",
+        "text": "¡Sal de ahí! ¡Te va a destruir!",
+        "delivery": "shout",
+        "speed": 1.02,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 46.13,
+        "speaker": "Kaze",
+        "text": "¡Dame la mano!",
+        "delivery": "shout",
+        "speed": 0.86,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 49,
+        "speaker": "Yoru",
+        "text": "Prométeme que la llevarás a casa.",
+        "delivery": "sad",
+        "speed": 0.87,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 53.31,
+        "speaker": "Kaze",
+        "text": "¡No voy a dejarte!",
+        "delivery": "shout",
+        "speed": 0.73,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      }
+    ],
+    "beds": [
+      {
+        "kind": "storm",
+        "time": 0,
+        "duration": 58,
+        "gain": 0.86,
+        "fade": 1.2
+      },
+      {
+        "kind": "adaptive",
+        "time": 0,
+        "duration": 55,
+        "gain": 0.7,
+        "fade": 1.2
+      },
+      {
+        "kind": "combat",
+        "time": 10,
+        "duration": 35,
+        "gain": 0.68,
+        "fade": 1.2
+      }
+    ]
+  }
+}

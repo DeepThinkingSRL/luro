@@ -174,8 +174,8 @@ impl LuroEditorApp {
 
                     ui.add_space(4.0);
                     if ui
-                        .small_button(egui::RichText::new("Hub").strong().color(egui::Color32::from_rgb(125, 211, 252)))
-                        .on_hover_text("Luro Project Hub (Proyectos recientes & Crear Nuevo Proyecto)")
+                        .small_button(egui::RichText::new("Proyectos").strong().color(egui::Color32::from_rgb(125, 211, 252)))
+                        .on_hover_text("Abrir una demo, retomar un proyecto o crear desde una descripción")
                         .clicked()
                     {
                         self.show_project_hub = !self.show_project_hub;
@@ -316,6 +316,9 @@ impl LuroEditorApp {
                                 self.foliage_mode = false;
                                 self.tilemap_mode = false;
                                 self.pre_play_camera = Some(self.camera.clone());
+                                self.sync_terrain_document();
+                                self.world.cinematic_cursor = None;
+                                self.cinematic_playing = false;
                                 self.session.enter_play_mode(&self.world);
                                 if luro_stdlib::is_fixed_camera_2d(&self.world) {
                                     self.fit_fixed_2d_camera();
@@ -349,7 +352,7 @@ impl LuroEditorApp {
                                 if luro_stdlib::is_fixed_camera_2d(&self.world) {
                                     self.toast("Modo Juego 2D: W/S o ↑/↓ Apuntar Cañón | Espacio/F/Clic Disparar | E Reiniciar");
                                 } else {
-                                    self.toast("Modo Juego: WASD Mover | Shift Correr | Espacio Saltar | F Atacar");
+                                    self.toast("Modo Juego: WASD Mover | Shift Correr | Espacio Saltar | F Atacar | R Nova | Z Rayo | X Escudo");
                                 }
                             }
                             EditorPlayState::Playing => self.session.play_state = EditorPlayState::Paused,
@@ -367,6 +370,8 @@ impl LuroEditorApp {
                     {
                         if let Some(restored) = self.session.stop_play_mode() {
                             self.world = restored;
+                            self.terrain = EditableTerrain::from_data(self.world.terrain_data.as_ref(), 64);
+                            self.terrain_dirty = true;
                             if let Some(cam) = self.pre_play_camera.take() {
                                 self.camera = cam;
                             }

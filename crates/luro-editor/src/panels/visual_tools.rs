@@ -545,7 +545,121 @@ impl LuroEditorApp {
         });
     }
 
+    pub(crate) fn switch_character(&mut self, uri: &str) -> Result<(), String> {
+        let resolved = luro_render::model_uri(&self.world, uri);
+        let rig = SkinnedAsset::load_character(&resolved)?;
+        if rig.action_clip(luro_core::Action::Idle).is_none() || rig.action_clip(luro_core::Action::Walk).is_none() {
+            return Err("El GLB necesita Idle y Walk o Run".into());
+        }
+        self.sync_terrain_document();
+        let before = self.world.to_scene_document();
+        let mut after = before.clone();
+        after.set_character(uri, uri.starts_with("builtin://").then_some(3.1))?;
+        self.session.undo_stack.push(EditorCommand::SceneSnapshot {
+            label: "Cambiar personaje".into(), before, after: after.clone(),
+        });
+        self.world = LuroWorld::from_scene(&after);
+        self.motion_preview_playing = true;
+        Ok(())
+    }
+
+    fn player_animator(&mut self, ui: &mut egui::Ui) -> bool {
+        let player = self.world.ecs.query::<(&Tag, &MeshComponent, &Transform3D)>()
+            .iter().find(|(_, (tag, _, _))| tag.0 == "Player")
+            .map(|(_, (_, mesh, t))| (mesh.mesh_uri.clone(), *t));
+        let Some((uri, t)) = player else { return false };
+        let editing = self.session.play_state == EditorPlayState::Editing;
+        let mut change = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Personaje");
+            ui.add_enabled_ui(editing, |ui| {
+                egui::ComboBox::from_id_salt("character_select").selected_text("Cambiar modelo")
+                    .show_ui(ui, |ui| {
+                        for a in luro_render::library::ASSETS.iter().filter(|a|a.character()) {
+                            if ui.selectable_label(uri == a.uri,format!("{} · 12 movimientos",a.name)).clicked() {
+                                change=Some(a.uri.into());
+                            }
+                        }
+                        for (name, path) in &self.saved_glb_models {
+                            if path.ends_with(".glb") && ui.selectable_label(uri.ends_with(&format!("/{name}.glb")), name).clicked() {
+                                change = Some(format!("assets/models/{name}.glb"));
+                            }
+                        }
+                    });
+                if ui.button("Encuadrar").clicked() {
+                    self.camera.target = t.position;
+                    self.camera.position = t.position + (t.rotation * Vec3::new(-1.88, 0.0, 2.55)
+                        + Vec3::Y * 0.54) * t.scale.y.abs().max(0.1);
+                }
+            });
+            ui.weak(&uri);
+        });
+        if let Some(uri) = change {
+            match self.switch_character(&uri) {
+                Ok(()) => self.toast("Personaje listo · Ctrl+S para guardar"),
+                Err(err) => self.toast(err),
+            }
+            return true;
+        }
+        if !luro_render::library::get(&uri).is_some_and(|a|a.character()) && !uri.ends_with(".glb") { return false; }
+        let key = luro_render::model_uri(&self.world, &uri);
+        let Some(result) = self.renderer.player_rig(&key) else {
+            ui.weak("Abre el visor 3D para cargar el personaje.");
+            return true;
+        };
+        let rig = match result {
+            Ok(rig) => rig,
+            Err(e) => { ui.label(format!("Modelo estático · {e}")); return true; }
+        };
+        let motion = &mut self.world.player_motion;
+        let active = rig.action_clip(motion.action).unwrap_or(0);
+        let (mut index, mut time) = motion.preview.unwrap_or((active, motion.seconds));
+        if index >= rig.clips.len() { index = 0; }
+        let clip = &rig.clips[index];
+        let end = clip.duration.max(0.01);
+        if time > end && (editing || motion.action.looping()) { time %= end; }
+        time = time.min(end);
+        ui.horizontal_wrapped(|ui| {
+            ui.weak(format!("{} huesos   /   {} clips", rig.bones.len(), rig.clips.len()));
+            ui.strong(&clip.name);
+            if !editing { ui.label("Controlado por el juego"); }
+        });
+        if !editing {
+            ui.add(egui::ProgressBar::new(time / end));
+            return true;
+        }
+        ui.horizontal_wrapped(|ui| {
+            if ui.button(if self.motion_preview_playing {"Pausar"} else {"Reproducir"}).clicked() {
+                self.motion_preview_playing = !self.motion_preview_playing;
+            }
+            ui.add(egui::Slider::new(&mut self.motion_preview_rate, 0.1..=2.0).text("Velocidad"));
+            if ui.add(egui::Slider::new(&mut time, 0.0..=end).suffix(" s")).changed() {
+                self.motion_preview_playing = false;
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (i, c) in rig.clips.iter().enumerate() {
+                if ui.selectable_label(index == i, &c.name).clicked() {
+                    index = i;
+                    time = 0.0;
+                    self.motion_preview_playing = true;
+                }
+            }
+        });
+        motion.preview = Some((index, time));
+        true
+    }
+
     pub(crate) fn ui_animator(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.movie_tab,false,"Personaje");
+            ui.selectable_value(&mut self.movie_tab,true,"Cine y video");
+        });
+        if self.movie_tab {
+            egui::ScrollArea::vertical().show(ui,|ui|self.ui_sequence(ui));
+            return;
+        }
+        if self.world.mode == SceneMode::D3 && self.player_animator(ui) { return; }
         ui.horizontal_wrapped(|ui| {
             ui.strong(format!("Rig: {} ({} huesos | GPU Skinning)", self.skinned_rig.name, self.skinned_rig.bones.len()));
             ui.separator();
@@ -744,9 +858,11 @@ impl LuroEditorApp {
             );
         });
 
-        ui.separator();
+    }
+
+    fn ui_sequence(&mut self,ui:&mut egui::Ui) {
         ui.horizontal_wrapped(|ui| {
-            ui.strong("Secuenciador Cinemático (Cámara + FOV + Clima + Subtítulos):");
+            ui.strong("Cámara");
             if ui.small_button("Preset: Boss Reveal").clicked() {
                 self.world.cinematic_track = Some(CinematicTrack::preset_boss_reveal());
                 self.cinematic_time = 0.0;
@@ -763,6 +879,7 @@ impl LuroEditorApp {
                     .cinematic_track
                     .get_or_insert_with(|| CinematicTrack {
                         name: "CustomCutscene".into(),
+                        effects: vec![], actors: vec![], cuts: vec![], score: Default::default(), takes: vec![],
                         autoplay_on_enter: true,
                         keyframes: Vec::new(),
                     });
@@ -785,15 +902,24 @@ impl LuroEditorApp {
                 ui.checkbox(&mut track.autoplay_on_enter, "Autoplay al entrar");
                 let dur = track.duration().max(0.1);
                 if self.cinematic_playing {
-                    if ui.small_button("⏹ Detener").clicked() {
+                    if ui.small_button("Pausar").clicked() {
                         self.cinematic_playing = false;
                         self.cinematic_subtitle = None;
                     }
                 } else if ui.small_button("▶ Previsualizar").clicked() {
-                    self.cinematic_playing = true;
-                    self.cinematic_time = 0.0;
+                    self.cinematic_playing = track.check_takes().is_ok();
+                    self.audio.stop_movie();
+                    if self.cinematic_time>=dur {self.cinematic_time = 0.0;}
+                }
+                if ui.button("Salir de la toma").clicked() {
+                    self.cinematic_playing=false;
+                    self.world.cinematic_cursor=None;
+                    self.cinematic_time=0.0;
+                    self.cinematic_subtitle=None;
                 }
                 if ui.add(egui::Slider::new(&mut self.cinematic_time, 0.0..=dur).text("Tiempo (s)")).changed() {
+                    self.cinematic_playing = false;
+                    self.world.cinematic_cursor = Some(self.cinematic_time);
                     if let Some(s) = track.sample(self.cinematic_time) {
                         self.camera.position = Vec3::from_array(s.camera_pos);
                         self.camera.target = Vec3::from_array(s.camera_target);
@@ -804,6 +930,141 @@ impl LuroEditorApp {
                 ui.label(format!("{} keyframes ({:.1}s)", track.keyframes.len(), dur));
             }
         });
+        self.ui_soundtrack(ui);
+        let selected=self.session.selected_entity.and_then(|id|self.world.entity_by_uuid(id));
+        if let Some(track)=&mut self.world.cinematic_track {
+            ui.separator();
+            ui.collapsing("Planos",|ui|{
+                if let Some(last)=track.keyframes.last() {
+                    let end=last.time;
+                    let mut duration=end;
+                    let lower=track.keyframes.iter().rev().nth(1).map_or(0.,|k|k.time+0.01);
+                    if ui.add(egui::DragValue::new(&mut duration).prefix("Fin de la secuencia ").suffix(" s").speed(0.01).range(lower.min(600.)..=600.)).changed(){
+                        track.keyframes.last_mut().unwrap().time=duration;
+                        for t in &mut track.cuts{if *t==end{*t=duration;}}
+                        self.cinematic_time=self.cinematic_time.min(duration);
+                    }
+                }
+                for k in &mut track.keyframes {
+                    ui.horizontal_wrapped(|ui|{
+                        ui.label(format!("{:.2} s",k.time));
+                        if ui.button("Usar vista").clicked(){
+                            k.camera_pos=self.camera.position.to_array();
+                            k.camera_target=self.camera.target.to_array();
+                        }
+                        ui.add(egui::DragValue::new(&mut k.fov_degrees).range(10.0..=135.).suffix("°"));
+                        let mut cut=track.cuts.contains(&k.time);
+                        if ui.checkbox(&mut cut,"Corte").changed(){
+                            if cut {track.cuts.push(k.time)} else {track.cuts.retain(|t|*t!=k.time)}
+                        }
+                    });
+                }
+            });
+            if let Some(entity)=selected {
+                if ui.button("Añadir pose del objeto seleccionado").clicked() {
+                    if let (Ok(n),Ok(t))=(self.world.ecs.get::<&luro_core::Name>(entity),self.world.ecs.get::<&Transform3D>(entity)) {
+                        if !track.actors.iter().any(|a|a.target==n.0) {
+                            track.actors.push(luro_core::ActorTrack{target:n.0.clone(),keys:vec![]});
+                        }
+                        let a=track.actors.iter_mut().find(|a|a.target==n.0).unwrap();
+                        let time=self.cinematic_time;
+                        a.keys.retain(|k|(k.time-time).abs()>0.0001);
+                        a.keys.push(luro_core::ActorKey{time,position:t.position.to_array(),
+                            yaw:t.rotation.to_euler(EulerRot::YXZ).0.to_degrees(),clip:String::new(),speed:1.,ease:false});
+                        a.keys.sort_by(|a,b|a.time.total_cmp(&b.time));
+                    }
+                }
+            }
+            for actor in &mut track.actors {
+                ui.collapsing(format!("{} · {} poses",actor.target,actor.keys.len()),|ui|{
+                    let mut remove=None;
+                    for (idx,k) in actor.keys.iter_mut().enumerate() {
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label(format!("{:.2} s",k.time));
+                            ui.add(egui::TextEdit::singleline(&mut k.clip).hint_text("Run").desired_width(85.));
+                            for (v,axis) in k.position.iter_mut().zip(["X ","Y ","Z "]) {
+                                ui.add(egui::DragValue::new(v).speed(0.02).prefix(axis));
+                            }
+                            ui.add(egui::DragValue::new(&mut k.yaw).suffix("°"));
+                            ui.add(egui::DragValue::new(&mut k.speed).speed(0.01).range(0.0..=10.0).suffix("x"));
+                            ui.checkbox(&mut k.ease,"Suave");
+                            if ui.small_button("Quitar").clicked(){remove=Some(idx);}
+                        });
+                    }
+                    if let Some(i)=remove{actor.keys.remove(i);}
+                });
+            }
+            track.actors.retain(|a|!a.keys.is_empty());
+            ui.collapsing(format!("Efectos · {}",track.effects.len()),|ui|{
+                use luro_core::FxKind::*;
+                let kinds=[(Slash,"Corte"),(Impact,"Impacto"),(Lightning,"Rayo"),(Nova,"Nova"),
+                           (Shield,"Escudo"),(Dash,"Estela"),(Charge,"Carga")];
+                let end=(track.duration()-0.001).max(0.);
+                if ui.add_enabled(end>0. && track.effects.len()<256, egui::Button::new("+ Efecto en el foco de cámara")).clicked(){
+                    track.effects.push(luro_core::EffectCue {
+                        kind:Impact, time:self.cinematic_time.min(end), duration:0.4,
+                        radius:1., origin:self.camera.target.to_array(), target:None, color:[1.,0.52,0.08]
+                    });
+                    self.world.cinematic_cursor=Some(self.cinematic_time);
+                }
+                let mut remove=None;
+                let mut seek=false;
+                for (idx,fx) in track.effects.iter_mut().enumerate(){
+                    ui.push_id(idx,|ui|{
+                        ui.horizontal_wrapped(|ui|{
+                            egui::ComboBox::from_id_salt("fx")
+                                .selected_text(kinds.iter().find(|v|v.0==fx.kind).unwrap().1)
+                                .show_ui(ui,|ui|{
+                                    for (kind,name) in kinds{ui.selectable_value(&mut fx.kind,kind,name);}
+                                });
+                            ui.add(egui::DragValue::new(&mut fx.time).speed(0.01).range(0.0..=end).prefix("Inicio ").suffix(" s"));
+                            ui.add(egui::DragValue::new(&mut fx.duration).speed(0.01).range(0.01..=30.).prefix("Duración ").suffix(" s"));
+                            ui.add(egui::DragValue::new(&mut fx.radius).speed(0.02).range(0.01..=100.).prefix("Radio ").suffix(" m"));
+                            ui.color_edit_button_rgb(&mut fx.color);
+                            if ui.small_button("Ver").clicked(){
+                                self.cinematic_playing=false;
+                                self.cinematic_time=(fx.time+fx.duration*0.3).min(end);
+                                self.world.cinematic_cursor=Some(self.cinematic_time);
+                                seek=true;
+                            }
+                            if ui.small_button("Quitar").clicked(){remove=Some(idx);}
+                        });
+                        ui.horizontal_wrapped(|ui|{
+                            ui.label("Origen");
+                            for v in &mut fx.origin{ui.add(egui::DragValue::new(v).speed(0.02));}
+                            let mut directed=fx.target.is_some();
+                            if ui.checkbox(&mut directed,"Destino").changed(){
+                                fx.target=directed.then(||[fx.origin[0],fx.origin[1],fx.origin[2]+1.]);
+                            }
+                            if let Some(to)=&mut fx.target{
+                                for v in to{ui.add(egui::DragValue::new(v).speed(0.02));}
+                            }
+                        });
+                        ui.separator();
+                    });
+                }
+                if let Some(idx)=remove{track.effects.remove(idx);}
+                if seek {
+                    if let Some(s)=track.sample(self.cinematic_time){
+                        self.camera.position=Vec3::from_array(s.camera_pos);
+                        self.camera.target=Vec3::from_array(s.camera_target);
+                        self.camera.fov_degrees=s.fov_degrees;
+                    }
+                }
+            });
+            if self.movie_job.is_some() {
+                ui.spinner();
+                ui.label("Renderizando en segundo plano");
+            } else if ui.button("Exportar MP4 · 720p · 30 fps").on_hover_text("Video con mezcla estéreo mediante FFmpeg, junto a la escena").clicked() {
+                self.sync_terrain_document();
+                let doc=self.world.to_scene_document();
+                let path=PathBuf::from(&self.scene_path).with_extension(format!("{}.mp4",&uuid::Uuid::new_v4().simple().to_string()[..8]));
+                self.movie_job=Some(std::thread::spawn(move||{
+                    let frames=luro_render::movie::export(&doc,&path,1280,720,30)?;
+                    Ok(format!("Video · {} · {frames} fotogramas",path.display()))
+                }));
+            }
+        }
     }
 
     pub(crate) fn ui_multimodal_ai(&mut self, ui: &mut egui::Ui) {

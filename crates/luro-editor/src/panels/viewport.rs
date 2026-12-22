@@ -150,7 +150,7 @@ impl LuroEditorApp {
                     brush_ring,
                     msaa_4x: self.msaa_4x,
                     graphics_quality: self.graphics_quality,
-                    post_process: self.post_process,
+                    post_process: self.world.post_process,
                     clear_color: [0.08, 0.10, 0.15, 1.0],
                 },
             );
@@ -984,32 +984,35 @@ impl LuroEditorApp {
                         ui.separator();
                         ui.label(egui::RichText::new("POST-PROCESADO & COLOR GRADING").size(10.5).color(egui::Color32::from_rgb(148, 163, 184)));
                         ui.horizontal(|ui| {
-                            if ui.small_button("UE5 Cine").clicked() {
-                                self.post_process = PostProcessSettings::cinematic_ue5();
+                            if ui.small_button("Dorado").clicked() {
+                                self.world.post_process = PostProcessSettings::golden_hour();
+                            }
+                            if ui.small_button("Cine").clicked() {
+                                self.world.post_process = PostProcessSettings::cinematic_ue5();
                             }
                             if ui.small_button("Fantasia").clicked() {
-                                self.post_process = PostProcessSettings::vibrant_fantasy();
+                                self.world.post_process = PostProcessSettings::vibrant_fantasy();
                             }
                             if ui.small_button("Noir").clicked() {
-                                self.post_process = PostProcessSettings::noir_moody();
+                                self.world.post_process = PostProcessSettings::noir_moody();
                             }
                             if ui.small_button("Neon").clicked() {
-                                self.post_process = PostProcessSettings::cyber_neon();
+                                self.world.post_process = PostProcessSettings::cyber_neon();
                             }
                         });
-                        ui.add(egui::Slider::new(&mut self.post_process.exposure, 0.4..=2.2).text("Exposición"));
-                        ui.add(egui::Slider::new(&mut self.post_process.bloom_intensity, 0.0..=1.8).text("Bloom"));
-                        ui.add(egui::Slider::new(&mut self.post_process.ssao_strength, 0.0..=1.5).text("SSAO"));
-                        ui.add(egui::Slider::new(&mut self.post_process.saturation, 0.0..=1.8).text("Saturación"));
-                        ui.add(egui::Slider::new(&mut self.post_process.contrast, 0.7..=1.5).text("Contraste"));
-                        ui.add(egui::Slider::new(&mut self.post_process.vignette, 0.0..=0.9).text("Viñeta"));
-                        ui.add(egui::Slider::new(&mut self.post_process.chromatic_aberration, 0.0..=0.015).text("Aberración Crom."));
-                        ui.add(egui::Slider::new(&mut self.post_process.dof_strength, 0.0..=1.2).text("DOF Bokeh"));
-                        if self.post_process.dof_strength > 0.01 {
-                            ui.add(egui::Slider::new(&mut self.post_process.dof_focus_distance, 2.0..=60.0).text("DOF Foco (m)"));
-                            ui.add(egui::Slider::new(&mut self.post_process.dof_focus_range, 2.0..=30.0).text("DOF Rango (m)"));
+                        ui.add(egui::Slider::new(&mut self.world.post_process.exposure, 0.4..=2.2).text("Exposición"));
+                        ui.add(egui::Slider::new(&mut self.world.post_process.bloom_intensity, 0.0..=1.8).text("Bloom"));
+                        ui.add(egui::Slider::new(&mut self.world.post_process.ssao_strength, 0.0..=1.5).text("SSAO"));
+                        ui.add(egui::Slider::new(&mut self.world.post_process.saturation, 0.0..=1.8).text("Saturación"));
+                        ui.add(egui::Slider::new(&mut self.world.post_process.contrast, 0.7..=1.5).text("Contraste"));
+                        ui.add(egui::Slider::new(&mut self.world.post_process.vignette, 0.0..=0.9).text("Viñeta"));
+                        ui.add(egui::Slider::new(&mut self.world.post_process.chromatic_aberration, 0.0..=0.015).text("Aberración Crom."));
+                        ui.add(egui::Slider::new(&mut self.world.post_process.dof_strength, 0.0..=1.2).text("DOF Bokeh"));
+                        if self.world.post_process.dof_strength > 0.01 {
+                            ui.add(egui::Slider::new(&mut self.world.post_process.dof_focus_distance, 2.0..=60.0).text("DOF Foco (m)"));
+                            ui.add(egui::Slider::new(&mut self.world.post_process.dof_focus_range, 2.0..=30.0).text("DOF Rango (m)"));
                         }
-                        ui.add(egui::Slider::new(&mut self.post_process.fog_scale, 0.0..=2.5).text("Niebla"));
+                        ui.add(egui::Slider::new(&mut self.world.post_process.fog_scale, 0.0..=2.5).text("Niebla"));
                     });
                     }
                 });
@@ -1190,7 +1193,7 @@ impl LuroEditorApp {
                         if luro_stdlib::is_fixed_camera_2d(&self.world) {
                             "JUGANDO 2D | W/S o ↑/↓ Apuntar Cañón | Espacio / F / Clic: Disparar | E: Reiniciar".into()
                         } else {
-                            "JUGANDO | WASD Mover | Shift Correr | Espacio Saltar | F Atacar".into()
+                            format!("WASD · F Atacar · R Nova {:.0} · Z Rayo {:.0} · X Escudo {:.0}",self.world.cooldowns[0].ceil(),self.world.cooldowns[1].ceil(),self.world.cooldowns[2].ceil())
                         }
                     }
                     EditorPlayState::Paused => "PAUSADO".into(),
@@ -1687,6 +1690,11 @@ impl LuroEditorApp {
                 if pause_ui.button("Detener y Volver al Editor").clicked() {
                     if let Some(restored) = self.session.stop_play_mode() {
                         self.world = restored;
+                        self.terrain = EditableTerrain::from_data(self.world.terrain_data.as_ref(), 64);
+                        self.terrain_dirty = true;
+                        if let Some(cam) = self.pre_play_camera.take() {
+                            self.camera = cam;
+                        }
                         self.physics.reset(self.world.mode);
                         self.stdlib.reset();
                         self.scripts.reset_runtime_state();

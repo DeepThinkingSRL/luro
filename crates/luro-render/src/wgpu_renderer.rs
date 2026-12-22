@@ -1,5 +1,7 @@
 use crate::hdri::{self, HdriImage, HdriPreset};
 use crate::mesh::{self, LineVertex, MeshData, Vertex3D};
+#[path="effects.rs"]
+mod effects;
 use crate::skeleton::SkinnedAsset;
 use crate::textures;
 use crate::{FrameStats, Frustum, GraphicsQuality, ViewportCamera};
@@ -161,92 +163,7 @@ pub enum GizmoVisualMode {
     Scale,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct PostProcessSettings {
-    pub exposure: f32,
-    pub bloom_intensity: f32,
-    pub ssao_strength: f32,
-    pub saturation: f32,
-    pub contrast: f32,
-    pub vignette: f32,
-    pub chromatic_aberration: f32,
-    pub fog_scale: f32,
-    pub dof_strength: f32,
-    pub dof_focus_distance: f32,
-    pub dof_focus_range: f32,
-}
-
-impl Default for PostProcessSettings {
-    fn default() -> Self {
-        Self::cinematic_ue5()
-    }
-}
-
-impl PostProcessSettings {
-    pub fn cinematic_ue5() -> Self {
-        Self {
-            exposure: 1.05,
-            bloom_intensity: 0.52,
-            ssao_strength: 1.0,
-            saturation: 1.07,
-            contrast: 1.02,
-            vignette: 0.24,
-            chromatic_aberration: 0.0,
-            fog_scale: 1.0,
-            dof_strength: 0.0,
-            dof_focus_distance: 14.0,
-            dof_focus_range: 10.0,
-        }
-    }
-
-    pub fn vibrant_fantasy() -> Self {
-        Self {
-            exposure: 1.15,
-            bloom_intensity: 0.68,
-            ssao_strength: 0.85,
-            saturation: 1.28,
-            contrast: 1.06,
-            vignette: 0.16,
-            chromatic_aberration: 0.0,
-            fog_scale: 0.75,
-            dof_strength: 0.25,
-            dof_focus_distance: 16.0,
-            dof_focus_range: 12.0,
-        }
-    }
-
-    pub fn noir_moody() -> Self {
-        Self {
-            exposure: 0.88,
-            bloom_intensity: 0.32,
-            ssao_strength: 1.30,
-            saturation: 0.35,
-            contrast: 1.24,
-            vignette: 0.58,
-            chromatic_aberration: 0.0025,
-            fog_scale: 1.45,
-            dof_strength: 0.45,
-            dof_focus_distance: 12.0,
-            dof_focus_range: 8.0,
-        }
-    }
-
-    pub fn cyber_neon() -> Self {
-        Self {
-            exposure: 1.12,
-            bloom_intensity: 1.05,
-            ssao_strength: 1.05,
-            saturation: 1.36,
-            contrast: 1.15,
-            vignette: 0.38,
-            chromatic_aberration: 0.0045,
-            fog_scale: 1.15,
-            dof_strength: 0.35,
-            dof_focus_distance: 14.0,
-            dof_focus_range: 9.0,
-        }
-    }
-}
+pub use luro_core::PostProcessSettings;
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -411,6 +328,9 @@ pub struct WgpuSceneRenderer {
     custom_shader_pipelines: HashMap<String, (wgpu::RenderPipeline, wgpu::RenderPipeline)>,
     meshes: HashMap<String, GpuMesh>,
     skinned_meshes: HashMap<String, GpuSkinnedMesh>,
+    actor_rigs: HashMap<String, (String, Result<SkinnedAsset, String>)>,
+    pose_override: Option<(usize, f32)>,
+    film_time: Option<f32>,
     shadow_instance_buffer: Option<(usize, wgpu::Buffer)>,
     main_instance_buffer: Option<(usize, wgpu::Buffer)>,
     skinned_shadow_instance_buffer: Option<(usize, wgpu::Buffer)>,
@@ -1178,6 +1098,9 @@ impl WgpuSceneRenderer {
             custom_shader_pipelines: HashMap::new(),
             meshes: HashMap::new(),
             skinned_meshes: HashMap::new(),
+            actor_rigs: HashMap::new(),
+            pose_override: None,
+            film_time: None,
             shadow_instance_buffer: None,
             main_instance_buffer: None,
             skinned_shadow_instance_buffer: None,
@@ -1191,7 +1114,7 @@ impl WgpuSceneRenderer {
         };
 
         // Pre-synthesize procedural PBR textures (Albedo + Normal Map pairs, 0 external files!)
-        for tex_key in ["tex://grass", "tex://stone", "tex://wood", "tex://metal", "tex://crystal"] {
+        for tex_key in ["tex://soil", "tex://grass", "tex://stone", "tex://wood", "tex://metal", "tex://crystal"] {
             let gen = textures::generate_pbr_texture(tex_key);
             let mat = Self::create_material_textures(
                 device,
@@ -1216,6 +1139,12 @@ impl WgpuSceneRenderer {
         renderer.upload_mesh(device, "builtin://pyramid", &mesh::pyramid());
         renderer.upload_mesh(device, "builtin://quad2d", &mesh::quad_2d());
         renderer.upload_mesh(device, "builtin://hero", &mesh::stylized_hero());
+        renderer.upload_mesh(device, "builtin://summit", &mesh::summit());
+        renderer.upload_mesh(device, "builtin://basalt", &mesh::basalt());
+        renderer.upload_mesh(device, "builtin://desert_palm", &mesh::desert_palm());
+        renderer.upload_mesh(device, "builtin://halo_gate", &mesh::halo_gate());
+        renderer.upload_mesh(device, "builtin://meadow", &mesh::meadow());
+        renderer.upload_mesh(device, "builtin://spire", &mesh::spire());
         renderer.upload_mesh(device, "builtin://pine_tree", &mesh::stylized_pine_tree());
         renderer.upload_mesh(device, "builtin://crystal", &mesh::stylized_crystal());
         renderer.upload_mesh(device, "builtin://ruin_arch", &mesh::stylized_ruin_arch());
@@ -1852,11 +1781,46 @@ impl WgpuSceneRenderer {
         }
     }
 
+    pub fn player_rig(&self, uri: &str) -> Option<&Result<SkinnedAsset, String>> {
+        self.actor_rigs.get("runtime://player").filter(|(key, _)| key == uri).map(|(_, rig)| rig)
+    }
+
+    fn prepare_actor(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, slot:&str,
+        uri: &str, mut motion: luro_core::PlayerMotion, sample: Option<&luro_core::ActorSample<'_>>, performance:(&str, f32, Option<&luro_core::CinematicTrack>)) -> bool {
+        if !self.actor_rigs.get(slot).is_some_and(|(key,_)|key==uri) {
+            let rig = if uri == "builtin://hero" { Ok(SkinnedAsset::procedural_rigged_hero()) }
+                else { SkinnedAsset::load_character(uri) };
+            self.remove_skinned_asset(slot);
+            if let Ok(asset) = &rig {
+                self.upload_skinned_asset(device, slot, asset);
+                if uri.ends_with(".glb") { self.ensure_mesh_loaded(device, queue, uri); }
+            }
+            self.actor_rigs.insert(slot.into(),(uri.into(),rig));
+        }
+        let Some((_, Ok(rig))) = self.actor_rigs.get(slot) else { return false };
+        if self.pose_override.is_some() { motion.preview = self.pose_override; }
+        let mut pose = if let Some(s) = sample.filter(|s| !s.clip.is_empty()) {
+            rig.directed_pose(s)
+        } else { rig.player_pose(motion) };
+        rig.perform(&mut pose, performance.2, performance.0, performance.1);
+        self.update_skin_pose(queue, slot, &pose);
+        true
+    }
+
+    /// Let the editor pick up a Blender re-export under the same file name.
+    pub fn invalidate_model(&mut self, uri: &str) {
+        self.actor_rigs.retain(|_,(key,_)|key!=uri);
+        self.skinned_meshes.retain(|key,_| !key.starts_with("runtime://") || self.actor_rigs.contains_key(key));
+        self.meshes.remove(uri);
+        self.materials.remove(&format!("gltf_mat::{uri}"));
+    }
+
     fn ensure_mesh_loaded(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, uri: &str) {
         if self.meshes.contains_key(uri) {
             return;
         }
-        if (uri.ends_with(".glb") || uri.ends_with(".gltf")) && std::path::Path::new(uri).exists() {
+        if crate::library::get(uri).is_some() || ((uri.ends_with(".glb") || uri.ends_with(".gltf"))
+            && (uri.starts_with("lpak://") || std::path::Path::new(uri).exists())) {
             if let Ok(asset) = mesh::load_gltf_asset(uri) {
                 self.upload_mesh(device, uri, &asset.mesh);
                 if asset.base_color_tex.is_some() || asset.normal_tex.is_some() {
@@ -2092,7 +2056,10 @@ impl WgpuSceneRenderer {
         let effective_shadows = overlay.enable_shadows && world.mode == SceneMode::D3;
         let effective_bloom = overlay.enable_bloom && overlay.graphics_quality != GraphicsQuality::LowMobile;
 
-        let elapsed = self.started_at.elapsed().as_secs_f32();
+        let cursor = self.film_time.or(world.cinematic_cursor);
+        let elapsed = cursor.unwrap_or_else(||self.started_at.elapsed().as_secs_f32());
+        let weather = cursor.and_then(|t| world.cinematic_track.as_ref()?.sample(t)?.weather)
+            .unwrap_or(world.environment.weather);
 
         // Extract directional light + up to 128 dynamic point lights via GPU Storage Buffer!
         let mut light_dir = Vec3::new(-0.48, -0.80, -0.36).normalize();
@@ -2178,8 +2145,16 @@ impl WgpuSceneRenderer {
         let mut images_to_load = Vec::new();
         let mut particle_anchors: Vec<(Vec3, [f32; 4])> = Vec::new();
 
+        let direction = cursor.zip(world.cinematic_track.as_ref());
+        let mut used_slots = std::collections::HashSet::new();
         for (entity, (stable, global)) in world.ecs.query::<(&StableId, &GlobalTransform)>().iter() {
-            let (scale, _r, world_pos) = global.0.to_scale_rotation_translation();
+            let sample = direction.and_then(|(time,track)| {
+                let name=world.ecs.get::<&luro_core::Name>(entity).ok()?;
+                track.actors.iter().find(|a|a.target==name.0)?
+                    .sample(time,global.0.to_scale_rotation_translation().0)
+            });
+            let model = sample.as_ref().map_or(global.0, |s|s.model);
+            let (scale, _r, world_pos) = model.to_scale_rotation_translation();
             let max_scale = scale.x.abs().max(scale.y.abs()).max(scale.z.abs()).max(0.1);
             let is_primary_selected = overlay.selected_entity == Some(stable.0);
             let is_selected = is_primary_selected || overlay.multi_selected.contains(&stable.0);
@@ -2188,8 +2163,31 @@ impl WgpuSceneRenderer {
             }
 
             if let Ok(mesh_comp) = world.ecs.get::<&MeshComponent>(entity) {
-                if !self.meshes.contains_key(mesh_comp.mesh_uri.as_str()) {
-                    uris_to_load.push(mesh_comp.mesh_uri.clone());
+                let mut model_uri = crate::model_uri(world, &mesh_comp.mesh_uri);
+                let builtin_actor = crate::library::get(&model_uri).is_some_and(|a|a.character());
+                let player = world.ecs.get::<&luro_core::Tag>(entity).is_ok_and(|t| t.0 == "Player");
+                let directed = sample.as_ref().is_some_and(|s|!s.clip.is_empty());
+                let candidate = builtin_actor || model_uri.ends_with(".glb")
+                    || (model_uri == "builtin://hero" && (directed || !self.has_gpu_skinned_mesh("builtin://hero")));
+                let mut skin_tex = None;
+                let mut animated=false;
+                if candidate && world.mode==SceneMode::D3 && (player || directed || (builtin_actor && world.scene_name != "ThumbnailStudio")) {
+                    let slot=if player {"runtime://player".to_string()} else {format!("runtime://actor/{}",stable.0)};
+                    let motion=if player {world.player_motion} else {
+                        luro_core::PlayerMotion { seconds:elapsed, ..Default::default() }
+                    };
+                    let name=world.ecs.get::<&luro_core::Name>(entity).ok();
+                    let performance=(name.as_ref().map_or("",|n|n.0.as_str()),cursor.unwrap_or(elapsed),direction.map(|(_,t)|t));
+                    if self.prepare_actor(device,queue,&slot,&model_uri,motion,sample.as_ref(),performance) {
+                        let key=format!("gltf_mat::{model_uri}");
+                        if self.materials.contains_key(&key) { skin_tex=Some(key); }
+                        model_uri=slot.clone();
+                        animated=true;
+                    }
+                    used_slots.insert(slot);
+                }
+                if !animated && !self.meshes.contains_key(model_uri.as_str()) {
+                    uris_to_load.push(model_uri.clone());
                 }
 
                 // Auto-attach dynamic point lights & glowing particle anchors (up to 128 dynamic lights!)
@@ -2224,7 +2222,7 @@ impl WgpuSceneRenderer {
                     .is_some_and(|u| u.starts_with("emissive://"));
                 let surface_mode = if is_water {
                     3.0
-                } else if mesh_comp.mesh_uri == "builtin://pine_tree" {
+                } else if matches!(mesh_comp.mesh_uri.as_str(), "builtin://pine_tree" | "builtin://desert_palm" | "builtin://meadow") {
                     4.0
                 } else if mesh_comp.mesh_uri == "procedural://terrain" {
                     5.0
@@ -2241,10 +2239,11 @@ impl WgpuSceneRenderer {
                 let mat_key = mesh_comp
                     .material_uri
                     .clone()
+                    .or(skin_tex)
                     .unwrap_or_else(|| default_material_for_mesh(&mesh_comp.mesh_uri).to_string());
 
                 items.push(DrawItem {
-                    mesh_uri: mesh_comp.mesh_uri.clone(),
+                    mesh_uri: model_uri,
                     mat_key,
                     sort_order: 0,
                     cast_shadows: mesh_comp.cast_shadows && !is_water,
@@ -2252,7 +2251,7 @@ impl WgpuSceneRenderer {
                     world_pos,
                     max_scale,
                     instance: InstanceGpuData {
-                        model: global.0.to_cols_array_2d(),
+                        model: model.to_cols_array_2d(),
                         base_color: mesh_comp.base_color,
                         material_flags: [
                             mesh_comp.metallic,
@@ -2319,15 +2318,42 @@ impl WgpuSceneRenderer {
             }
         }
 
+        if world.mode == SceneMode::D3 && world.scene_name != "ThumbnailStudio" {
+            self.actor_rigs.retain(|slot,_|used_slots.contains(slot));
+            self.skinned_meshes.retain(|key,_| !key.starts_with("runtime://") || used_slots.contains(key));
+        }
+
+        let (cues, fx_time) = direction.map_or((world.effects.as_slice(),world.fx_time),|(t,track)|(track.effects.as_slice(),t));
+        let active_fx:Vec<_>=cues.iter().filter(|fx|fx.active(fx_time)).take(48).collect();
+        if overlay.enable_particles {
+            for fx in &active_fx {
+                if pl_count>=MAX_POINT_LIGHTS {break;}
+                let [r,g,b]=fx.color;
+                let [x,y,z]=fx.origin;
+                let strength=(1.-fx.progress(fx_time))*if fx.kind==luro_core::FxKind::Impact {6.} else {1.4};
+                point_lights[pl_count]=PointLightGpu{ pos_radius:[x,y+0.24,z,3.8],color_intensity:[r,g,b,strength],
+                    dir_inner:[0.,-1.,0.,0.],spot_params:[0.;4]};
+                pl_count+=1;
+            }
+        }
         let amb = world.ambient_color;
         let (mut fog_params, sky_params) = if world.mode == SceneMode::D2 {
             ([0.11, 0.13, 0.18, 0.0], [0.07, 0.09, 0.13, elapsed])
-        } else if amb[2] > amb[0] + 0.06 {
-            ([0.15, 0.13, 0.34, 0.015], [0.04, 0.05, 0.15, elapsed])
-        } else if amb[0] > amb[2] + 0.06 {
-            ([0.84, 0.56, 0.36, 0.012], [0.24, 0.22, 0.44, elapsed])
         } else {
-            ([0.52, 0.72, 0.88, 0.010], [0.14, 0.34, 0.64, elapsed])
+            // Crossfade the sky as the sun sets. Ambient temperature also lets artists
+            // choose a warmer or cooler palette with a frozen day/night cycle.
+            let elevation = ((world.environment.time_of_day - 6.0) * std::f32::consts::PI / 12.0).sin();
+            let night = ((0.14 - elevation) / 0.36).clamp(0.0, 1.0);
+            let warmth = ((amb[0] - amb[2] + 0.02) * 6.0).clamp(0.0, 1.0)
+                .max((1.0 - elevation.abs() * 3.0).clamp(0.0, 1.0));
+            let blend = |day: [f32; 4], dusk: [f32; 4], dark: [f32; 4]| {
+                glam::Vec4::from_array(day).lerp(glam::Vec4::from_array(dusk), warmth)
+                    .lerp(glam::Vec4::from_array(dark), night).to_array()
+            };
+            (
+                blend([0.52, 0.72, 0.88, 0.010], [0.84, 0.46, 0.28, 0.012], [0.15, 0.13, 0.34, 0.015]),
+                blend([0.14, 0.34, 0.64, elapsed], [0.18, 0.16, 0.40, elapsed], [0.04, 0.05, 0.15, elapsed]),
+            )
         };
         fog_params[3] *= overlay.post_process.fog_scale.clamp(0.0, 3.0);
 
@@ -2557,6 +2583,7 @@ impl WgpuSceneRenderer {
             let forward = (camera.target - camera.position).normalize_or_zero();
             let right = forward.cross(camera.up).normalize_or_zero();
             let up = right.cross(forward).normalize_or_zero();
+            for fx in active_fx { effects::draw(&mut particle_verts,fx,fx_time,right,up); }
             for (anchor_idx, (center, color)) in particle_anchors.iter().enumerate() {
                 for p in 0..4 {
                     let phase = elapsed * 1.4 + (anchor_idx as f32) * 1.7 + (p as f32) * 1.57;
@@ -2644,7 +2671,7 @@ impl WgpuSceneRenderer {
             }
 
             // Camera-centered Dynamic GPU Weather System (Rain, Snow, Volcanic Embers)
-            if world.environment.weather != WeatherKind::Clear {
+            if weather != WeatherKind::Clear {
                 let weather_origin = camera.target;
                 let w_count = 96u32;
                 for i in 0..w_count {
@@ -2653,7 +2680,7 @@ impl WgpuSceneRenderer {
                     let rx = (s1.fract().abs() * 2.0 - 1.0) * 16.0;
                     let rz = (s2.fract().abs() * 2.0 - 1.0) * 16.0;
                     let phase = (i as f32) / (w_count as f32);
-                    match world.environment.weather {
+                    match weather {
                         WeatherKind::Rain => {
                             let fall = (elapsed * 1.45 + phase).fract();
                             let pos = weather_origin + Vec3::new(rx - fall * 1.8, (1.0 - fall) * 13.0, rz);
@@ -3358,6 +3385,36 @@ pub fn render_world_to_png_bytes(
     width: u32,
     height: u32,
 ) -> Result<Vec<u8>, crate::RenderError> {
+    let views = [(camera, world.post_process)];
+    render_world_views_to_png(world, terrain, &views, width, height).map(|mut images| images.remove(0))
+}
+
+/// Render a contact sheet's views using a single device, mesh cache and readback buffer.
+pub fn render_world_views_to_png(
+    world: &LuroWorld,
+    terrain: Option<&crate::terrain::EditableTerrain>,
+    views: &[(&ViewportCamera, PostProcessSettings)],
+    width: u32,
+    height: u32,
+) -> Result<Vec<Vec<u8>>, crate::RenderError> {
+    render_frames(world, terrain, views, &[], width, height, &[], None)
+}
+
+/// Sample multiple clip times on a single GPU without changing the simulation.
+pub fn render_player_poses(
+    world: &LuroWorld, terrain: Option<&crate::terrain::EditableTerrain>,
+    camera: &ViewportCamera, poses: &[(usize, f32)], width: u32, height: u32,
+) -> Result<Vec<Vec<u8>>, crate::RenderError> {
+    let views = vec![(camera, world.post_process); poses.len()];
+    render_frames(world, terrain, &views, poses, width, height, &[], None)
+}
+
+pub(crate) fn render_frames(
+    world: &LuroWorld, terrain: Option<&crate::terrain::EditableTerrain>,
+    views: &[(&ViewportCamera, PostProcessSettings)], poses: &[(usize, f32)],
+    width: u32, height: u32,
+    times: &[f32], mut output: Option<&mut dyn std::io::Write>,
+) -> Result<Vec<Vec<u8>>, crate::RenderError> {
     let w = width.clamp(64, 1920);
     let h = height.clamp(64, 1080);
 
@@ -3401,28 +3458,6 @@ pub fn render_world_to_png_bytes(
     });
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
 
-    let mut cam = camera.clone();
-    cam.aspect_ratio = w as f32 / h as f32;
-    let _stats = renderer.render_to_view(
-        &device,
-        &queue,
-        &view,
-        w,
-        h,
-        world,
-        &cam,
-        RenderOverlayOptions {
-            show_grid: false,
-            show_colliders: false,
-            enable_shadows: true,
-            enable_bloom: true,
-            enable_particles: true,
-            msaa_4x: false,
-            debug_mode: RenderDebugMode::LitPbr,
-            ..Default::default()
-        },
-    );
-
     let bytes_per_pixel = 4u32;
     let unpadded_bpr = w * bytes_per_pixel;
     let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -3435,56 +3470,89 @@ pub fn render_world_to_png_bytes(
         mapped_at_creation: false,
     });
 
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("luro_mcp_screenshot_copy"),
-    });
-    encoder.copy_texture_to_buffer(
-        wgpu::ImageCopyTexture {
-            texture: &tex,
-            mip_level: 0,
-            origin: wgpu::Origin3d::ZERO,
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::ImageCopyBuffer {
-            buffer: &staging,
-            layout: wgpu::ImageDataLayout {
-                offset: 0,
-                bytes_per_row: Some(padded_bpr),
-                rows_per_image: Some(h),
+    let mut images = Vec::with_capacity(views.len());
+    for (i, &(camera, post_process)) in views.iter().enumerate() {
+        renderer.pose_override = poses.get(i).copied();
+        renderer.film_time = times.get(i).copied();
+        let mut cam = camera.clone();
+        cam.aspect_ratio = w as f32 / h as f32;
+        let _stats = renderer.render_to_view(
+            &device,
+            &queue,
+            &view,
+            w,
+            h,
+            world,
+            &cam,
+            RenderOverlayOptions {
+                show_grid: false,
+                show_colliders: false,
+                enable_shadows: true,
+                enable_bloom: true,
+                enable_particles: true,
+                msaa_4x: false,
+                debug_mode: RenderDebugMode::LitPbr,
+                post_process,
+                ..Default::default()
             },
-        },
-        wgpu::Extent3d {
-            width: w,
-            height: h,
-            depth_or_array_layers: 1,
-        },
-    );
-    queue.submit(Some(encoder.finish()));
+        );
 
-    let slice = staging.slice(..);
-    let (tx, rx) = std::sync::mpsc::channel();
-    slice.map_async(wgpu::MapMode::Read, move |res| {
-        let _ = tx.send(res);
-    });
-    device.poll(wgpu::Maintain::Wait);
-    rx.recv()
-        .map_err(|e| crate::RenderError::BackendInit(format!("GPU map channel error: {e}")))?
-        .map_err(|e| crate::RenderError::BackendInit(format!("GPU buffer map failed: {e}")))?;
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("luro_mcp_screenshot_copy"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::ImageCopyTexture {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::ImageCopyBuffer {
+                buffer: &staging,
+                layout: wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_bpr),
+                    rows_per_image: Some(h),
+                },
+            },
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(encoder.finish()));
 
-    let mapped = slice.get_mapped_range();
-    let mut rgba = Vec::with_capacity((w * h * 4) as usize);
-    for row in 0..h as usize {
-        let start = row * padded_bpr as usize;
-        rgba.extend_from_slice(&mapped[start..start + unpadded_bpr as usize]);
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        device.poll(wgpu::Maintain::Wait);
+        rx.recv()
+            .map_err(|e| crate::RenderError::BackendInit(format!("GPU map channel error: {e}")))?
+            .map_err(|e| crate::RenderError::BackendInit(format!("GPU buffer map failed: {e}")))?;
+
+        let mapped = slice.get_mapped_range();
+        let mut rgba = Vec::with_capacity((w * h * 4) as usize);
+        for row in 0..h as usize {
+            let start = row * padded_bpr as usize;
+            rgba.extend_from_slice(&mapped[start..start + unpadded_bpr as usize]);
+        }
+        drop(mapped);
+        staging.unmap();
+
+        if let Some(writer) = output.as_deref_mut() {
+            writer.write_all(&rgba).map_err(|e|crate::RenderError::BackendInit(format!("FFmpeg: {e}")))?;
+            continue;
+        }
+        let img = image::RgbaImage::from_raw(w, h, rgba)
+            .ok_or_else(|| crate::RenderError::BackendInit("Failed to assemble RGBA image".into()))?;
+        let mut png_bytes = Vec::new();
+        let mut cursor = std::io::Cursor::new(&mut png_bytes);
+        img.write_to(&mut cursor, image::ImageFormat::Png)
+            .map_err(|e| crate::RenderError::BackendInit(format!("PNG encode failed: {e}")))?;
+        images.push(png_bytes);
     }
-    drop(mapped);
-    staging.unmap();
-
-    let img = image::RgbaImage::from_raw(w, h, rgba)
-        .ok_or_else(|| crate::RenderError::BackendInit("Failed to assemble RGBA image".into()))?;
-    let mut png_bytes = Vec::new();
-    let mut cursor = std::io::Cursor::new(&mut png_bytes);
-    img.write_to(&mut cursor, image::ImageFormat::Png)
-        .map_err(|e| crate::RenderError::BackendInit(format!("PNG encode failed: {e}")))?;
-    Ok(png_bytes)
+    Ok(images)
 }

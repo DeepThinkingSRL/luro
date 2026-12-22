@@ -1831,17 +1831,21 @@ dependencies = [
 name = "luro-render"
 version = "0.2.0-alpha.1"
 dependencies = [
+ "base64 0.22.1",
  "bytemuck",
  "glam",
  "gltf",
  "image",
+ "luro-audio",
  "luro-core",
  "naga",
  "pollster",
  "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "uuid",
  "wgpu",
+ "zip",
 ]
 
 [[package]]

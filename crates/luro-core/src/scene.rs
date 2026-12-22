@@ -864,6 +864,16 @@ pub struct CinematicTrack {
     #[serde(default)]
     pub autoplay_on_enter: bool,
     pub keyframes: Vec<CinematicKeyframe>,
+    #[serde(default)]
+    pub actors: Vec<crate::ActorTrack>,
+    #[serde(default)]
+    pub cuts: Vec<f32>,
+    #[serde(default)]
+    pub effects: Vec<crate::EffectCue>,
+    #[serde(default)]
+    pub score: crate::score::Score,
+    #[serde(default)]
+    pub takes: Vec<crate::score::Take>,
 }
 
 impl CinematicTrack {
@@ -907,6 +917,7 @@ impl CinematicTrack {
         }
         let a = sorted[seg];
         let b = sorted[seg + 1];
+        let b = if clamped_t < b.time && self.cuts.contains(&b.time) { a } else { b };
         let span = (b.time - a.time).max(1e-4);
         let u = ((clamped_t - a.time) / span).clamp(0.0, 1.0);
         let s = u * u * (3.0 - 2.0 * u); // cubic smoothstep ease-in-out
@@ -938,6 +949,7 @@ impl CinematicTrack {
     pub fn preset_boss_reveal() -> Self {
         Self {
             name: "BossTitanReveal".into(),
+            effects: vec![], actors: Vec::new(), cuts: vec![], score: Default::default(), takes: vec![],
             autoplay_on_enter: true,
             keyframes: vec![
                 CinematicKeyframe {
@@ -980,6 +992,7 @@ impl CinematicTrack {
     pub fn preset_valley_pan() -> Self {
         Self {
             name: "EmeraldValleyIntro".into(),
+            effects: vec![], actors: Vec::new(), cuts: vec![], score: Default::default(), takes: vec![],
             autoplay_on_enter: false,
             keyframes: vec![
                 CinematicKeyframe {
@@ -1025,6 +1038,11 @@ pub struct TerrainHeightData {
 /// Root `.lscene` file format (Git-friendly RON).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SceneDocument {
+    /// Location of project-relative models at runtime. Never persist machine paths.
+    #[serde(skip)]
+    pub asset_root: Option<std::path::PathBuf>,
+    #[serde(default)]
+    pub post_process: crate::PostProcessSettings,
     pub name: String,
     pub mode: SceneMode,
     pub ambient_color: [f32; 4],
@@ -1040,8 +1058,37 @@ pub struct SceneDocument {
 }
 
 impl SceneDocument {
+    /// Change only the visual model and optional pace, preserving the controller and collider.
+    pub fn set_character(&mut self, uri: &str, speed: Option<f32>) -> Result<(), String> {
+        if self.mode != SceneMode::D3 || speed.is_some_and(|s| !(0.1..=30.0).contains(&s)) {
+            return Err("Expected a 3D project and walk_speed in 0.1..30".into());
+        }
+        let player = self.entities.iter_mut().find(|e| e.tag.as_deref() == Some("Player"))
+            .ok_or("No Player in scene")?;
+        let controller = player.scripts.iter_mut().find(|s| s.script_uri == "luro.movement.tps_3d")
+            .ok_or("Expected a third-person Player".to_string())?;
+        if let Some(speed) = speed {
+            controller.params.insert("walk_speed".into(), speed.to_string());
+        }
+        let mut mesh = MeshComponent::primitive(uri, [1.0; 4]);
+        mesh.metallic = 0.08;
+        mesh.roughness = 0.55;
+        player.mesh = Some(mesh);
+        Ok(())
+    }
+
+    pub fn project_dir(scene_path: &Path) -> std::path::PathBuf {
+        let parent = scene_path.parent().unwrap_or(Path::new("."));
+        let root = if parent.file_name().is_some_and(|n| n == "scenes") {
+            parent.parent().unwrap_or(parent)
+        } else { parent };
+        if root.as_os_str().is_empty() { ".".into() } else { root.to_owned() }
+    }
+
     pub fn new(name: impl Into<String>, mode: SceneMode) -> Self {
         Self {
+            asset_root: None,
+            post_process: Default::default(),
             name: name.into(),
             mode,
             ambient_color: [0.12, 0.13, 0.16, 1.0],
@@ -1203,8 +1250,11 @@ impl SceneDocument {
     }
 
     pub fn load_from_file(path: impl AsRef<Path>) -> Result<Self, SceneError> {
+        let path = path.as_ref();
         let data = std::fs::read_to_string(path)?;
-        Self::from_ron_str(&data)
+        let mut doc = Self::from_ron_str(&data)?;
+        doc.asset_root = Some(Self::project_dir(path));
+        Ok(doc)
     }
 }
 

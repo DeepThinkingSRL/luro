@@ -1,0 +1,115 @@
+{
+  "name": "cactus",
+  "parts": [
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        1.04,
+        0.0
+      ],
+      "size": [
+        0.499,
+        2.08,
+        0.499
+      ],
+      "color": "#248257",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "sphere",
+      "position": [
+        0.0,
+        2.07,
+        0.0
+      ],
+      "size": [
+        0.51,
+        0.45,
+        0.51
+      ],
+      "color": "#248257",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.87,
+        0.0
+      ],
+      "size": [
+        0.279,
+        1.33,
+        0.279
+      ],
+      "color": "#248257",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        90.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.58,
+        1.21,
+        0.0
+      ],
+      "size": [
+        0.268,
+        0.746,
+        0.268
+      ],
+      "color": "#248257",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 2
+    },
+    {
+      "shape": "sphere",
+      "position": [
+        0.57,
+        1.62,
+        0.0
+      ],
+      "size": [
+        0.243,
+        0.144,
+        0.243
+      ],
+      "color": "#D64339",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 2
+    }
+  ]
+}

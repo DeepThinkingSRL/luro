@@ -1,0 +1,115 @@
+{
+  "name": "barrel",
+  "parts": [
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.51,
+        0.0
+      ],
+      "size": [
+        0.791,
+        1.02,
+        0.791
+      ],
+      "color": "#CA8243",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.14,
+        0.0
+      ],
+      "size": [
+        0.821,
+        0.071,
+        0.821
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.53,
+        0.0
+      ],
+      "size": [
+        0.821,
+        0.071,
+        0.821
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.88,
+        0.0
+      ],
+      "size": [
+        0.821,
+        0.071,
+        0.821
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "torus",
+      "position": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "size": [
+        0.84,
+        0.071,
+        0.84
+      ],
+      "color": "#402639",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

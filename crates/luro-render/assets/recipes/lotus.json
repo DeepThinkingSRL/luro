@@ -1,0 +1,93 @@
+{
+  "name": "lotus",
+  "parts": [
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.027,
+        0.0
+      ],
+      "size": [
+        1.01,
+        0.055,
+        1.01
+      ],
+      "color": "#245343",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "gem",
+      "position": [
+        0.19,
+        0.192,
+        0.0
+      ],
+      "size": [
+        0.144,
+        0.515,
+        0.234
+      ],
+      "color": "#F2759D",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -56.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 8
+    },
+    {
+      "shape": "gem",
+      "position": [
+        0.11,
+        0.202,
+        0.0
+      ],
+      "size": [
+        0.181,
+        0.416,
+        0.18
+      ],
+      "color": "#FFDF9D",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -30.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 7
+    },
+    {
+      "shape": "sphere",
+      "position": [
+        0.0,
+        0.232,
+        0.0
+      ],
+      "size": [
+        0.208,
+        0.215,
+        0.208
+      ],
+      "color": "#FAB347",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

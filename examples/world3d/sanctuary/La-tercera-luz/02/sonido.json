@@ -1,0 +1,177 @@
+{
+  "scene_path": "examples/world3d/sanctuary/scenes/luz-2.lscene",
+  "score": {
+    "language": "es",
+    "source": "es",
+    "theme": "eclipse",
+    "room": "outdoors",
+    "surface": "sand",
+    "footsteps": true,
+    "cast": {
+      "Narrator": "atlas",
+      "Kaze": "sol",
+      "Yoru": "shade",
+      "Iris": "volt",
+      "Volt": "brann"
+    },
+    "music": 0.22,
+    "ambience": 0.45,
+    "effects": 0.56,
+    "duck": 0.15,
+    "lines": [
+      {
+        "time": 0.62,
+        "speaker": "Narrator",
+        "text": "Donde antes corría un río, solo quedaba arena.",
+        "delivery": "cinematic",
+        "speed": 1.03,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 5.53,
+        "speaker": "Kaze",
+        "text": "¡Mira! El cristal va hacia el pozo.",
+        "delivery": "happy",
+        "speed": 0.83,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 12.48,
+        "speaker": "Kaze",
+        "text": "Está seco. ¿Qué le pasó al agua?",
+        "delivery": "neutral",
+        "speed": 0.78,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 16.59,
+        "speaker": "Yoru",
+        "text": "La torre se la llevó. Hasta la última gota.",
+        "delivery": "sad",
+        "speed": 0.91,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 21.32,
+        "speaker": "Kaze",
+        "text": "¿Y mi hermana? ¿Qué tiene que ver con esa torre?",
+        "delivery": "angry",
+        "speed": 0.79,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 26.24,
+        "speaker": "Yoru",
+        "text": "Ella descubrió cómo detenerla.",
+        "delivery": "neutral",
+        "speed": 0.79,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 30.6,
+        "speaker": "Yoru",
+        "text": "¡No lo toques!",
+        "delivery": "shout",
+        "speed": 0.81,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 34.17,
+        "speaker": "Kaze",
+        "text": "¡Eso duele!",
+        "delivery": "shout",
+        "speed": 0.76,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 36.52,
+        "speaker": "Yoru",
+        "text": "La torre devuelve cada golpe con el doble de fuerza.",
+        "delivery": "neutral",
+        "speed": 0.88,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 40.66,
+        "speaker": "Yoru",
+        "text": "Iris se quedó dentro. Me pidió que cerrara la puerta.",
+        "delivery": "sad",
+        "speed": 0.97,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 45.32,
+        "speaker": "Kaze",
+        "text": "Y me dejaste creer que había muerto.",
+        "delivery": "sad",
+        "speed": 0.78,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 49.41,
+        "speaker": "Yoru",
+        "text": "Tenía miedo de que fueras tras ella.",
+        "delivery": "whisper",
+        "speed": 0.88,
+        "gain": 1.5,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 54.55,
+        "speaker": "Yoru",
+        "text": "Otra vez.",
+        "delivery": "sad",
+        "speed": 0.77,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      }
+    ],
+    "beds": [
+      {
+        "kind": "wind",
+        "time": 0,
+        "duration": 60,
+        "gain": 1.18,
+        "fade": 1.2
+      },
+      {
+        "kind": "tension",
+        "time": 3,
+        "duration": 30,
+        "gain": 0.65,
+        "fade": 1.2
+      },
+      {
+        "kind": "adaptive",
+        "time": 32,
+        "duration": 27,
+        "gain": 0.78,
+        "fade": 1.2
+      }
+    ]
+  }
+}

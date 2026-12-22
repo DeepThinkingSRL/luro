@@ -1,0 +1,115 @@
+{
+  "name": "bench",
+  "parts": [
+    {
+      "shape": "box",
+      "position": [
+        0.76,
+        0.26,
+        0.0
+      ],
+      "size": [
+        0.175,
+        0.52,
+        0.53
+      ],
+      "color": "#804226",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 2
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        0.54,
+        0.0
+      ],
+      "size": [
+        2.0,
+        0.119,
+        0.63
+      ],
+      "color": "#CA8243",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        1.0,
+        -0.28
+      ],
+      "size": [
+        2.0,
+        0.22,
+        0.088
+      ],
+      "color": "#CA8243",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        -0.8,
+        0.77,
+        -0.32
+      ],
+      "size": [
+        0.095,
+        0.79,
+        0.096
+      ],
+      "color": "#804226",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.8,
+        0.77,
+        -0.32
+      ],
+      "size": [
+        0.095,
+        0.79,
+        0.096
+      ],
+      "color": "#804226",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

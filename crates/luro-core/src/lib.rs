@@ -1,6 +1,13 @@
 //! Core ECS, transforms, scenes, project manifest, deterministic clock, and event bus
 //! for Luro Engine.
 
+pub mod score;
+mod direction;
+pub use direction::{FxKind, EffectCue, ActorKey, ActorTrack, ActorSample};
+mod motion;
+pub use motion::{Action, PlayerMotion};
+mod look;
+pub use look::PostProcessSettings;
 pub mod events;
 pub mod project;
 pub mod scene;

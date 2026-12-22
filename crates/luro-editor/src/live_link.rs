@@ -83,11 +83,15 @@ impl EditorLiveLink {
                                 .and_then(Value::as_str)
                                 .unwrap_or("MCP Live-Link")
                                 .to_string();
-                            if !path.is_empty() {
+                            if s_bg.lock().is_ok_and(|s| s.play_mode) {
+                                json!({ "ok": false, "error": "Stop Play before reloading" })
+                            } else if !path.is_empty() {
                                 if let Ok(mut q) = q_bg.lock() {
                                     q.push(LiveLinkCommand::ReloadScene { path, label });
+                                    json!({ "ok": true, "queued": true })
+                                } else {
+                                    json!({ "ok": false, "error": "Reload queue unavailable" })
                                 }
-                                json!({ "ok": true, "queued": true })
                             } else {
                                 json!({ "ok": false, "error": "missing path" })
                             }

@@ -31,10 +31,17 @@ pub struct LuroWorld {
     pub ecs: hecs::World,
     pub mode: SceneMode,
     pub scene_name: String,
+    pub asset_root: Option<std::path::PathBuf>,
+    pub effects: Vec<crate::EffectCue>,
+    pub fx_time: f32,
+    pub cooldowns: [f32;3],
+    pub player_motion: crate::PlayerMotion,
+    pub post_process: crate::PostProcessSettings,
     pub ambient_color: [f32; 4],
     pub ui_canvas: UiCanvas,
     pub terrain_data: Option<crate::scene::TerrainHeightData>,
     pub environment: crate::scene::EnvironmentSettings,
+    pub cinematic_cursor: Option<f32>,
     pub cinematic_track: Option<crate::scene::CinematicTrack>,
     uuid_to_entity: HashMap<Uuid, EntityId>,
 }
@@ -45,10 +52,15 @@ impl LuroWorld {
             ecs: hecs::World::new(),
             mode,
             scene_name: scene_name.into(),
+            asset_root: None,
+            effects: Vec::new(), fx_time: 0., cooldowns: [0.;3],
+            player_motion: Default::default(),
+            post_process: Default::default(),
             ambient_color: [0.12, 0.13, 0.16, 1.0],
             ui_canvas: UiCanvas::default_hud(),
             terrain_data: None,
             environment: crate::scene::EnvironmentSettings::default(),
+            cinematic_cursor: None,
             cinematic_track: None,
             uuid_to_entity: HashMap::new(),
         }
@@ -56,6 +68,8 @@ impl LuroWorld {
 
     pub fn from_scene(doc: &SceneDocument) -> Self {
         let mut world = Self::new(&doc.name, doc.mode);
+        world.asset_root = doc.asset_root.clone();
+        world.post_process = doc.post_process;
         world.ambient_color = doc.ambient_color;
         world.ui_canvas = doc.ui_canvas.clone();
         world.terrain_data = doc.terrain_data.clone();
@@ -271,6 +285,9 @@ impl LuroWorld {
             let (y_offset, base_radius) = match mesh_uri.as_str() {
                 "builtin://house" => (1.5 * scale.y, 2.0 * max_extent),
                 "builtin://tower" => (2.6 * scale.y, 2.2 * max_extent),
+                "builtin://basalt" | "builtin://summit" => (0.8 * scale.y, 1.05 * max_extent),
+                "builtin://spire" => (1.75 * scale.y, 1.5 * max_extent),
+                "builtin://halo_gate" | "builtin://desert_palm" => (1.9 * scale.y, 2.0 * max_extent),
                 "builtin://pine_tree" => (1.8 * scale.y, 1.45 * max_extent),
                 "builtin://ruin_arch" => (1.9 * scale.y, 1.9 * max_extent),
                 "builtin://hero" => (0.9 * scale.y, 0.95 * max_extent),
@@ -385,6 +402,8 @@ impl LuroWorld {
 
         SceneDocument {
             name: self.scene_name.clone(),
+            asset_root: self.asset_root.clone(),
+            post_process: self.post_process,
             mode: self.mode,
             ambient_color: self.ambient_color,
             entities,

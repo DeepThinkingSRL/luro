@@ -258,17 +258,20 @@ fn evaluate_procedural_sky(dir: vec3<f32>, include_clouds: bool) -> vec3<f32> {
         }
 
         if (include_clouds && night_factor > 0.12 && dir.y > 0.05) {
-            let star_grid = floor(vec2<f32>(atan2(dir.z, dir.x) * 42.0, asin(clamp(dir.y, -1.0, 1.0)) * 84.0));
+            let star_uv = vec2<f32>(atan2(dir.z, dir.x), asin(clamp(dir.y, -1.0, 1.0))) * 72.0;
+            let star_grid = floor(star_uv);
             let h = hash21(star_grid);
-            if (h > 0.991) {
+            if (h > 0.97) {
+                let offset = fract(star_uv) - vec2<f32>(0.5);
+                let falloff = exp(-dot(offset, offset) * 32.0);
                 let twinkle = 0.55 + 0.45 * sin(frame.sky_params.w * 2.8 + h * 120.0);
-                sky += vec3<f32>(0.84, 0.91, 1.0) * night_factor * elev * twinkle * 1.4;
+                sky += vec3<f32>(0.84, 0.91, 1.0) * night_factor * elev * twinkle * falloff * 2.8;
             }
         }
         return sky;
     } else {
         let below = clamp(-dir.y * 2.6, 0.0, 1.0);
-        return mix(horizon * 0.76, ground_base, below);
+        return mix(horizon + frame.light_color.rgb * 0.20 * (1.0 - night_factor * 0.65), ground_base, below);
     }
 }
 
@@ -365,7 +368,13 @@ fn vs_mesh(in: MeshVertexIn, inst: InstanceIn) -> MeshVertexOut {
     }
     out.clip_position = frame.view_proj * world;
     out.world_pos = world.xyz;
-    out.world_normal = (model * vec4<f32>(in.normal, 0.0)).xyz;
+    // The heightfield already supplies world-space gradients. For TRS instances
+    // cancel scale twice to implement the inverse transpose for normals.
+    let scale_sq = vec3<f32>(dot(model[0].xyz, model[0].xyz),
+                             dot(model[1].xyz, model[1].xyz),
+                             dot(model[2].xyz, model[2].xyz));
+    let local_n = in.normal / max(scale_sq, vec3<f32>(1e-10));
+    out.world_normal = select((model * vec4<f32>(local_n, 0.0)).xyz, in.normal, surface_mode > 4.5);
     out.uv = in.uv;
     out.color = in.color;
     out.base_color = inst.base_color;
@@ -743,7 +752,7 @@ fn vs_particle(in: ParticleVertexIn) -> ParticleOut {
 @fragment
 fn fs_particle(in: ParticleOut) -> @location(0) vec4<f32> {
     let d = length(in.uv - vec2<f32>(0.5));
-    let glow = smoothstep(0.5, 0.0, d);
+    let glow = 1.0 - smoothstep(0.0, 0.5, d);
     let core = glow * glow;
     return vec4<f32>(in.color.rgb * core * 2.2, in.color.a * core);
 }
@@ -902,7 +911,7 @@ fn compute_ssao(uv: vec2<f32>, pixel: vec2<f32>) -> f32 {
         let sample_z = linearize_depth(textureLoad(post_depth, sc, 0));
         let diff = center_z - sample_z;
         if (diff > 0.05 && diff < 1.45) {
-            occ += smoothstep(1.45, 0.05, diff);
+            occ += 1.0 - smoothstep(0.05, 1.45, diff);
         }
     }
     return clamp(1.0 - (occ / 12.0) * 0.46, 0.54, 1.0);

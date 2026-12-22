@@ -1,0 +1,174 @@
+{
+  "scene_path": "examples/world3d/sanctuary/scenes/luz-1.lscene",
+  "score": {
+    "language": "es",
+    "source": "es",
+    "theme": "loto",
+    "room": "outdoors",
+    "surface": "stone",
+    "footsteps": true,
+    "cast": {
+      "Narrator": "atlas",
+      "Kaze": "sol",
+      "Yoru": "shade",
+      "Iris": "volt",
+      "Volt": "brann"
+    },
+    "music": 0.22,
+    "ambience": 0.45,
+    "effects": 0.56,
+    "duck": 0.15,
+    "lines": [
+      {
+        "time": 0.67,
+        "speaker": "Narrator",
+        "text": "Cada mañana, desde que desapareció su hermana, Kaze volvía al mismo lugar.",
+        "delivery": "cinematic",
+        "speed": 1.09,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 9.65,
+        "speaker": "Kaze",
+        "text": "Dos cortas... y una larga.",
+        "delivery": "whisper",
+        "speed": 0.87,
+        "gain": 1.5,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 13.53,
+        "speaker": "Yoru",
+        "text": "Apártate de esa piedra.",
+        "delivery": "angry",
+        "speed": 0.82,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 17.96,
+        "speaker": "Kaze",
+        "text": "Es la señal de Iris. Está viva.",
+        "delivery": "happy",
+        "speed": 0.82,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 21.6,
+        "speaker": "Yoru",
+        "text": "Al otro lado de esa puerta solo queda una tormenta.",
+        "delivery": "cinematic",
+        "speed": 0.94,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 26.24,
+        "speaker": "Kaze",
+        "text": "De pequeños, cuando tenía miedo, llamaba así a mi puerta.",
+        "delivery": "neutral",
+        "speed": 0.9,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 30.56,
+        "speaker": "Kaze",
+        "text": "Escucha. Va a repetirlo.",
+        "delivery": "whisper",
+        "speed": 0.9,
+        "gain": 1.5,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 36.48,
+        "speaker": "Yoru",
+        "text": "Eso es imposible.",
+        "delivery": "sad",
+        "speed": 0.9,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 40.71,
+        "speaker": "Yoru",
+        "text": "Yo mismo cerré el paso hace un año.",
+        "delivery": "neutral",
+        "speed": 0.83,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 44.46,
+        "speaker": "Kaze",
+        "text": "Entonces sabes cómo abrirlo.",
+        "delivery": "angry",
+        "speed": 0.81,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 48.36,
+        "speaker": "Yoru",
+        "text": "Sí. Y esta vez voy contigo.",
+        "delivery": "cinematic",
+        "speed": 0.86,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 54.25,
+        "speaker": "Narrator",
+        "text": "El camino al invierno empezaba en mitad del desierto.",
+        "delivery": "cinematic",
+        "speed": 1.06,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      }
+    ],
+    "beds": [
+      {
+        "kind": "nature",
+        "time": 0,
+        "duration": 15,
+        "gain": 0.45,
+        "fade": 1.2
+      },
+      {
+        "kind": "wind",
+        "time": 6,
+        "duration": 54,
+        "gain": 0.9,
+        "fade": 1.2
+      },
+      {
+        "kind": "calm",
+        "time": 0,
+        "duration": 22,
+        "gain": 0.5,
+        "fade": 1.2
+      },
+      {
+        "kind": "tension",
+        "time": 27,
+        "duration": 32,
+        "gain": 0.49,
+        "fade": 1.2
+      }
+    ]
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "name": "fence",
+  "parts": [
+    {
+      "shape": "box",
+      "position": [
+        1.0,
+        0.57,
+        0.0
+      ],
+      "size": [
+        0.18,
+        1.14,
+        0.2
+      ],
+      "color": "#804226",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 2
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        0.39,
+        0.0
+      ],
+      "size": [
+        2.1,
+        0.15,
+        0.108
+      ],
+      "color": "#CA8243",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        0.86,
+        0.0
+      ],
+      "size": [
+        2.1,
+        0.15,
+        0.108
+      ],
+      "color": "#CA8243",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        0.625,
+        0.0
+      ],
+      "size": [
+        1.97,
+        0.105,
+        0.101
+      ],
+      "color": "#804226",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        14.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

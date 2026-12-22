@@ -1,0 +1,137 @@
+{
+  "name": "tent",
+  "parts": [
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        0.09,
+        0.0
+      ],
+      "size": [
+        2.6,
+        0.18,
+        2.9
+      ],
+      "color": "#804226",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        -0.64,
+        0.81,
+        0.0
+      ],
+      "size": [
+        0.12,
+        2.05,
+        2.75
+      ],
+      "color": "#248257",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -36.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 2
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        1.63,
+        0.0
+      ],
+      "size": [
+        0.15,
+        0.17,
+        3.22
+      ],
+      "color": "#FFDF9D",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.64,
+        0.89,
+        1.41
+      ],
+      "size": [
+        0.09,
+        2.15,
+        0.086
+      ],
+      "color": "#CA8243",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        36.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        -0.64,
+        0.89,
+        1.41
+      ],
+      "size": [
+        0.09,
+        2.15,
+        0.086
+      ],
+      "color": "#CA8243",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        -36.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "box",
+      "position": [
+        0.0,
+        0.81,
+        -1.23
+      ],
+      "size": [
+        0.89,
+        1.33,
+        0.13
+      ],
+      "color": "#245343",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.027,
+      "sides": 12,
+      "repeat": 1
+    }
+  ]
+}

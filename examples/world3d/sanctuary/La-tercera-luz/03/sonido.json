@@ -1,0 +1,187 @@
+{
+  "scene_path": "examples/world3d/sanctuary/scenes/luz-3.lscene",
+  "score": {
+    "language": "es",
+    "source": "es",
+    "theme": "aurora",
+    "room": "interior",
+    "surface": "grass",
+    "footsteps": true,
+    "cast": {
+      "Narrator": "atlas",
+      "Kaze": "sol",
+      "Yoru": "shade",
+      "Iris": "volt",
+      "Volt": "brann"
+    },
+    "music": 0.22,
+    "ambience": 0.45,
+    "effects": 0.56,
+    "duck": 0.15,
+    "lines": [
+      {
+        "time": 0.62,
+        "speaker": "Narrator",
+        "text": "El río estaba allí. Suspendido sobre la montaña, convertido en hielo.",
+        "delivery": "cinematic",
+        "speed": 1.06,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 6.62,
+        "speaker": "Kaze",
+        "text": "¡Iris!",
+        "delivery": "shout",
+        "speed": 0.87,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 8.71,
+        "speaker": "Iris",
+        "text": "¡Espera!",
+        "delivery": "shout",
+        "speed": 0.87,
+        "gain": 0.81,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 11.84,
+        "speaker": "Iris",
+        "text": "Todavía te lanzas de cabeza contra todo.",
+        "delivery": "happy",
+        "speed": 0.92,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 16.43,
+        "speaker": "Kaze",
+        "text": "Y tú sigues sin abrirme la puerta.",
+        "delivery": "happy",
+        "speed": 0.84,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 20.12,
+        "speaker": "Iris",
+        "text": "Has tardado un año en llamar.",
+        "delivery": "sad",
+        "speed": 0.96,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 24.12,
+        "speaker": "Kaze",
+        "text": "Creí que te había perdido.",
+        "delivery": "sad",
+        "speed": 0.8,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 27.66,
+        "speaker": "Iris",
+        "text": "Casi. Se me acaba la fuerza.",
+        "delivery": "whisper",
+        "speed": 0.94,
+        "gain": 1.5,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 31.62,
+        "speaker": "Yoru",
+        "text": "Si el hielo se rompe, el valle se inundará.",
+        "delivery": "neutral",
+        "speed": 0.86,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 35.6,
+        "speaker": "Iris",
+        "text": "La torre tiene tres cerraduras. Una por cada cauce del río.",
+        "delivery": "neutral",
+        "speed": 1.06,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 39.62,
+        "speaker": "Iris",
+        "text": "Hay que abrirlas en orden.",
+        "delivery": "neutral",
+        "speed": 1.09,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 44.98,
+        "speaker": "Iris",
+        "text": "Dos golpes cortos. Y el último hay que mantenerlo.",
+        "delivery": "neutral",
+        "speed": 1.08,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 49.63,
+        "speaker": "Kaze",
+        "text": "Como cuando éramos niños.",
+        "delivery": "happy",
+        "speed": 0.78,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      },
+      {
+        "time": 53.6,
+        "speaker": "Yoru",
+        "text": "Pero nadie ha sobrevivido al tercer golpe.",
+        "delivery": "cinematic",
+        "speed": 0.91,
+        "gain": 1.0,
+        "gaze": 0,
+        "gesture": 0.88
+      }
+    ],
+    "beds": [
+      {
+        "kind": "wind",
+        "time": 0,
+        "duration": 60,
+        "gain": 1.23,
+        "fade": 1.2
+      },
+      {
+        "kind": "calm",
+        "time": 3,
+        "duration": 28,
+        "gain": 0.8,
+        "fade": 1.2
+      },
+      {
+        "kind": "tension",
+        "time": 30,
+        "duration": 29,
+        "gain": 0.79,
+        "fade": 1.2
+      }
+    ]
+  }
+}

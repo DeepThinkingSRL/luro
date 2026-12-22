@@ -798,7 +798,7 @@ impl SkinnedAsset {
     /// Loads a real rigged & animated `.glb`/`.gltf` file (Mixamo, Blender, Tripo, Meshy).
     pub fn load_gltf(path: impl AsRef<Path>) -> Result<Self, String> {
         let (doc, buffers, _images) =
-            gltf::import(path.as_ref()).map_err(|e| format!("glTF import error: {e}"))?;
+            mesh::import_gltf(path.as_ref())?;
 
         let mut node_to_bone: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
         let mut bones = Vec::new();
@@ -865,13 +865,16 @@ impl SkinnedAsset {
                     .unwrap_or_else(|| vec![[1.0, 0.0, 0.0, 0.0]; pos_vec.len()]);
 
                 let base_idx = vertices.len() as u32;
+                let factor = prim.material().pbr_metallic_roughness().base_color_factor();
+                let colors = reader.read_colors(0).map(|v| v.into_rgba_f32().collect::<Vec<_>>());
                 for i in 0..pos_vec.len() {
+                    let color = colors.as_ref().and_then(|v| v.get(i)).copied().unwrap_or([1.0; 4]);
                     vertices.push(SkinnedVertex {
                         base: Vertex3D {
                             position: pos_vec[i],
                             normal: *norm_vec.get(i).unwrap_or(&[0.0, 1.0, 0.0]),
                             uv: *uv_vec.get(i).unwrap_or(&[0.0, 0.0]),
-                            color: [1.0, 1.0, 1.0, 1.0],
+                            color: std::array::from_fn(|i| factor[i] * color[i]),
                         },
                         joints: *joints_vec.get(i).unwrap_or(&[0, 0, 0, 0]),
                         weights: *weights_vec.get(i).unwrap_or(&[1.0, 0.0, 0.0, 0.0]),
@@ -954,6 +957,60 @@ impl SkinnedAsset {
             indices,
             clips,
         })
+    }
+
+    /// A playable GLB needs a compatible skin and at least one usable animation.
+    pub fn load_character(path: impl AsRef<Path>) -> Result<Self, String> {
+        let rig = Self::load_gltf(path)?;
+        if !(1..=64).contains(&rig.bones.len()) || rig.vertices.is_empty() || rig.indices.is_empty() {
+            return Err("Expected a mesh with 1–64 bones".into());
+        }
+        if rig.bones.iter().enumerate().any(|(i,b)| b.parent.is_some_and(|p| p >= i))
+            || rig.vertices.iter().any(|v| v.joints.iter().any(|&j| j as usize >= rig.bones.len()))
+        {
+            return Err("Incompatible joint indices or hierarchy. Export with parents first.".into());
+        }
+        if rig.clips.is_empty() || rig.clips.iter().any(|c| c.channels.is_empty()) {
+            return Err("Expected skeletal animation tracks".into());
+        }
+        Ok(rig)
+    }
+
+    pub fn action_clip(&self, action: luro_core::Action) -> Option<usize> {
+        action.aliases().iter().find_map(|alias| self.clips.iter().position(|c| {
+            c.name.rsplit(['|', ':']).next().unwrap_or("").trim().eq_ignore_ascii_case(alias)
+        }))
+    }
+
+    pub fn directed_pose(&self, sample: &luro_core::ActorSample<'_>) -> Vec<Mat4> {
+        let resolve = |name:&str, time:f32| {
+            let idx=self.clips.iter().position(|c| c.name.eq_ignore_ascii_case(name)).unwrap_or(0);
+            let one_shot=["Land","Slash","Backslash","Finisher","Jump","Hit","Death","Dodge"];
+            let t=if one_shot.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+                time.min(self.clips[idx].duration-0.0001)
+            } else {time};
+            (idx,t)
+        };
+        let (b,tb)=resolve(sample.clip,sample.seconds);
+        let (a,ta)=sample.previous.map(|(name,t)|resolve(name,t)).unwrap_or((b,tb));
+        self.evaluate_blended_skin_matrices(a,ta,b,tb,sample.mix,(0.0,0.0))
+    }
+
+    pub fn player_pose(&self, motion: luro_core::PlayerMotion) -> Vec<Mat4> {
+        if let Some((idx, time)) = motion.preview {
+            // Keep playback running even when the inspector is hidden, but allow
+            // the exact last key to be inspected with the scrubber.
+            let wrap = self.clips.get(idx).is_some_and(|clip| time > clip.duration);
+            return self.evaluate_skin_matrices_mode(idx, time, wrap);
+        }
+        let sample = |action, seconds: f32| {
+            let idx = self.action_clip(action).or_else(|| self.action_clip(luro_core::Action::Idle)).unwrap_or(0);
+            let duration = self.clips.get(idx).map_or(1.0, |c| c.duration);
+            (idx, if action.looping() { seconds } else { seconds.min((duration - 0.0001).max(0.0)) })
+        };
+        let (a, ta) = sample(motion.previous, motion.previous_seconds);
+        let (b, tb) = sample(motion.action, motion.seconds);
+        self.evaluate_blended_skin_matrices(a, ta, b, tb, motion.fade, (0.0, 0.0))
     }
 
     /// Built-in 6-bone rigged Hero with Idle, Run, Jump, and Attack clips (works out of the box!).

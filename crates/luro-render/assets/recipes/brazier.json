@@ -1,0 +1,115 @@
+{
+  "name": "brazier",
+  "parts": [
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.1,
+        0.0
+      ],
+      "size": [
+        0.975,
+        0.2,
+        0.975
+      ],
+      "color": "#42546C",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        0.68,
+        0.0
+      ],
+      "size": [
+        0.456,
+        1.189,
+        0.456
+      ],
+      "color": "#402639",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "cylinder",
+      "position": [
+        0.0,
+        1.21,
+        0.0
+      ],
+      "size": [
+        1.235,
+        0.211,
+        1.235
+      ],
+      "color": "#FAB347",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "gem",
+      "position": [
+        0.0,
+        1.6,
+        0.0
+      ],
+      "size": [
+        0.802,
+        1.05,
+        0.806
+      ],
+      "color": "#D64339",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 1
+    },
+    {
+      "shape": "gem",
+      "position": [
+        0.264,
+        1.61,
+        0.0
+      ],
+      "size": [
+        0.295,
+        0.747,
+        0.303
+      ],
+      "color": "#FAB347",
+      "rotation_deg": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "bevel": 0.0,
+      "sides": 12,
+      "repeat": 5
+    }
+  ]
+}
