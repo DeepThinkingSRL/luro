@@ -863,6 +863,11 @@ pub struct CinematicTrack {
     pub name: String,
     #[serde(default)]
     pub autoplay_on_enter: bool,
+    /// Preserve velocity through intermediate camera keys within each shot.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub camera_rail: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lens: Option<crate::film_lens::FilmLens>,
     pub keyframes: Vec<CinematicKeyframe>,
     #[serde(default)]
     pub actors: Vec<crate::ActorTrack>,
@@ -930,10 +935,20 @@ impl CinematicTrack {
             ]
         };
 
+        let (camera_pos, camera_target, fov_degrees) = if self.camera_rail && !self.cuts.contains(&sorted[seg + 1].time) {
+            crate::camera_rail::sample(&sorted, &self.cuts, seg, u)
+        } else {
+            (
+                lerp3(a.camera_pos, b.camera_pos, s),
+                lerp3(a.camera_target, b.camera_target, s),
+                a.fov_degrees + (b.fov_degrees - a.fov_degrees) * s,
+            )
+        };
+
         Some(CinematicSample {
-            camera_pos: lerp3(a.camera_pos, b.camera_pos, s),
-            camera_target: lerp3(a.camera_target, b.camera_target, s),
-            fov_degrees: a.fov_degrees + (b.fov_degrees - a.fov_degrees) * s,
+            camera_pos,
+            camera_target,
+            fov_degrees,
             weather: b.weather.or(a.weather),
             subtitle: if u >= 0.85 && !b.subtitle.is_empty() {
                 b.subtitle.clone()
@@ -951,6 +966,8 @@ impl CinematicTrack {
             name: "BossTitanReveal".into(),
             effects: vec![], actors: Vec::new(), cuts: vec![], score: Default::default(), takes: vec![],
             autoplay_on_enter: true,
+            camera_rail: false,
+            lens: None,
             keyframes: vec![
                 CinematicKeyframe {
                     time: 0.0,
@@ -994,6 +1011,8 @@ impl CinematicTrack {
             name: "EmeraldValleyIntro".into(),
             effects: vec![], actors: Vec::new(), cuts: vec![], score: Default::default(), takes: vec![],
             autoplay_on_enter: false,
+            camera_rail: false,
+            lens: None,
             keyframes: vec![
                 CinematicKeyframe {
                     time: 0.0,

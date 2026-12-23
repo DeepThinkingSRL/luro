@@ -14,6 +14,14 @@ local asset store ("Luro Vault") are tried before any model is called, and a mod
 (local Ollama, or a key the user brings). The main showcase is *Eternum*, a card-game vertical
 slice in `examples/eternum_vertical_slice`. It has no hosted service and no customers of its own.
 
+## Shared cinematic tracks
+
+Game cutscenes, editor playback, storyboards and exports use the same scene actors and camera
+keys. Rail interpolation and lenses are opt-in. Live optics affect a temporary view only while
+the cinematic cursor is set. MCP camera moves and two-person dialogue compile to ordinary
+tracks, with no model, audio service or Python dependency at playback. See the studio guide
+for framing, focus distances and cue constraints.
+
 ## Architecture
 
 - **Stack:** Rust, edition 2021, one Cargo workspace (`Cargo.toml`) with 16 crates under

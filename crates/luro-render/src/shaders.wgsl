@@ -807,7 +807,7 @@ struct PostParams {
     tone: vec4<f32>,
     // x = vignette_strength, y = contrast, z = chromatic_aberration, w = unused
     fx: vec4<f32>,
-    // x = dof_strength, y = dof_focus_distance, z = dof_focus_range, w = unused
+    // x = dof_strength, y = dof_focus_distance, z = dof_focus_range, w = stable film kernel
     dof: vec4<f32>,
 };
 
@@ -985,6 +985,26 @@ fn apply_cinematic_dof(uv: vec2<f32>, pixel: vec2<f32>, center_rgb: vec3<f32>) -
 
     let inv_res = vec2<f32>(1.0) / max(vec2<f32>(dims_i), vec2<f32>(1.0));
     let radius = coc * 6.5;
+    // Film only: fixed disk weights avoid spatial noise from per-pixel rotation.
+    if (post_params.dof.w > 0.5) {
+        var color_sum = center_rgb;
+        var weight_sum = 1.0;
+        for (var y = -3; y <= 3; y++) {
+            for (var x = -3; x <= 3; x++) {
+                let d2 = x*x + y*y;
+                if (d2 == 0 || d2 > 10) { continue; }
+                let offset = vec2<f32>(f32(x), f32(y)) * (radius * 0.215) * inv_res;
+                let tap = clamp(uv + offset, vec2<f32>(0.0), vec2<f32>(1.0));
+                let at = clamp(vec2<i32>(tap * vec2<f32>(dims_i)), vec2<i32>(0), max_c);
+                let z = linearize_depth(textureLoad(post_depth, at, 0));
+                let visibility = smoothstep(-0.8, -0.1, z - center_z);
+                let weight = exp(-0.18 * f32(d2)) * visibility;
+                color_sum += textureSampleLevel(post_tex_a, post_sampler, tap, 0.0).rgb * weight;
+                weight_sum += weight;
+            }
+        }
+        return color_sum / weight_sum;
+    }
     let rot = ign_noise(pixel) * 6.2831853;
     var acc = center_rgb;
     var total_w = 1.0;

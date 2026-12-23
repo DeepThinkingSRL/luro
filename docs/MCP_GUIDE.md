@@ -180,7 +180,7 @@ See the [3D studio](STUDIO_3D.md) and [audio studio](ESTUDIO_AUDIO.md) guides fo
 | `luro_set_character_3d` | Changes an adventure character and checks available actions |
 | `luro_preview_animation_3d` | Inspects a skeleton and returns up to four clip frames |
 | `luro_playtest_3d` | Simulates input and returns poses, score, cooldowns and screenshots |
-| `luro_direct_3d` | Edits cameras, actors and effects or previews up to six frames |
+| `luro_direct_3d` | Directs cameras, actors and effects. Choose cameras, camera_move (orbit/follow/dolly_zoom/crane) or dialogue. Optional camera_rail and lens for manual shots. Preview up to six frames |
 | `luro_score_3d` | Generates speech, dubbing and stereo mixes with optional WAV preview |
 | `luro_export_video` | Renders MP4 with dialogue, music, ambience and effects |
 | `luro_model_3d` | Creates editable Blender sources and a GLB |

@@ -8,6 +8,7 @@ use std::{
 };
 
 mod layout;
+pub(crate) mod lens;
 pub use layout::{export_batch, preview_camera, Framing, VideoFormat, VideoOutput};
 pub fn validate(doc: &SceneDocument) -> Result<f32, String> {
     let track = doc
@@ -24,6 +25,7 @@ pub fn validate(doc: &SceneDocument) -> Result<f32, String> {
             "Expected a 3D sequence, 2–1024 camera keys, 0.1–600 s and up to 64 actors".into(),
         );
     }
+    if let Some(lens) = &track.lens { lens.validate(duration)?; }
     let mut last = -1.;
     for k in &track.keyframes {
         let dir = Vec3::from_array(k.camera_target) - Vec3::from_array(k.camera_pos);
@@ -121,13 +123,17 @@ fn frames(
     let world = LuroWorld::from_scene(doc);
     let terrain = EditableTerrain::from_data(doc.terrain_data.as_ref(), 64);
     let mut sampler = layout::CameraSampler::default();
-    let cameras = times
+    let mut cameras = times
         .iter()
         .map(|&time| sampler.camera(track, time, width as f32 / height as f32, framing))
         .collect::<Result<Vec<_>, _>>()?;
     let views = cameras
-        .iter()
-        .map(|c| (c, world.post_process))
+        .iter_mut()
+        .zip(times)
+        .map(|(c, &time)| {
+            let post = lens::apply(c, world.post_process, track, time);
+            (&*c, post)
+        })
         .collect::<Vec<_>>();
     crate::wgpu_renderer::render_frames(
         &world,

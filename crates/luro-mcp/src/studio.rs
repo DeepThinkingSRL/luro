@@ -9,11 +9,15 @@ pub(super) fn definitions() -> Vec<Value> {
         score_definition(),
         json!({"name":"luro_library_3d","description":"Search bundled reusable assets in Spanish or English. Use mesh_uri with luro_place_model_3d, or luro_set_character_3d for a player. recipe returns editable Blender JSON for id. save copies a project GLB to personal Vault. install copies a personal id into a project.",
         "inputSchema":{"type":"object","properties":{"op":{"enum":["search","recipe","save","install"]},"query":{"type":"string"},"id":{"type":"string"},"project_dir":{"type":"string"},"mesh_uri":{"type":"string"}}}}),
-        json!({"name":"luro_direct_3d","description":"Direct a 3D film. Provide cameras and optional actors to replace the timeline. Each actor target is a unique existing entity name. Keys are absolute world positions in metres, yaw degrees, time seconds. Set cuts to camera key times for hard cuts. Omit cameras to review existing track. preview=true never saves. times returns 1–6 storyboard frames per format. For both, horizontal frames precede vertical. Use the same framing when exporting.",
+        json!({"name":"luro_direct_3d","description":"Direct a 3D film. Use dialogue for automatic two-person coverage, or provide cameras or a camera_move (orbit/follow/dolly_zoom/crane) and optional actors to replace the timeline. Each actor target is a unique existing entity name. Keys are absolute world positions in metres, yaw degrees, time seconds. Set cuts to camera key times for hard cuts. Omit direction inputs to review existing track. preview=true never saves. times returns 1–6 storyboard frames per format. For both, horizontal frames precede vertical. Use the same framing when exporting.",
             "inputSchema":{"type":"object","required":["scene_path"],"properties":{
             "scene_path":{"type":"string"},"title":{"type":"string"},"preview":{"type":"boolean"},"autoplay":{"type":"boolean"},
             "format":{"enum":["horizontal","vertical","both"]},"framing":{"enum":["auto","native","fit"]},
             "times":{"type":"array","maxItems":6,"items":{"type":"number"}},"cuts":{"type":"array","items":{"type":"number"}},
+            "camera_move":crate::camera_move::schema(),
+            "dialogue":{"type":"object","description":"Exactly two stationary actors. Replaces cameras, camera_move, cuts, camera_rail and lens. Speaker is an actor target or Narrator. Cue times in seconds before duration. No audio generated.","additionalProperties":false,"required":["duration","lines"],"properties":{"duration":{"type":"number","minimum":0.1,"maximum":600},"lines":{"type":"array","maxItems":1024,"items":{"type":"object","additionalProperties":false,"required":["speaker","time"],"properties":{"speaker":{"type":"string"},"time":{"type":"number","minimum":0}}}}}},
+            "lens":{"type":"object","additionalProperties":false,"description":"Cutscene playback, storyboard and export effects. Axial focus distance in meters, handheld gain 0 to 1.","properties":{"handheld":{"type":"number","minimum":0,"maximum":1},"strength":{"type":"number","minimum":0,"maximum":1.5},"range":{"type":"number","minimum":1,"maximum":500},"focus":{"type":"array","maxItems":1024,"items":{"type":"object","required":["time","distance"],"properties":{"time":{"type":"number","minimum":0,"maximum":600},"distance":{"type":"number","minimum":1,"maximum":500}}}}}},
+            "camera_rail":{"type":"boolean","default":false,"description":"Glide through intermediate keys within each shot. Off by default."},
             "cameras":{"type":"array","minItems":2,"items":{"type":"object","required":["time","camera_pos","camera_target","fov_degrees"],"properties":{
                 "time":{"type":"number"},"camera_pos":v,"camera_target":v,"fov_degrees":{"type":"number","minimum":10,"maximum":135}}}},
             "effects":{"type":"array","maxItems":256,"items":{"type":"object","required":["kind","time","duration","origin"],"properties":{
@@ -97,6 +101,10 @@ impl McpServer {
             scene_path: String,
             title: Option<String>,
             cameras: Option<Vec<CinematicKeyframe>>,
+            camera_rail: Option<bool>,
+            lens: Option<luro_core::film_lens::FilmLens>,
+            camera_move: Option<crate::camera_move::Move>,
+            dialogue: Option<crate::dialogue::Dialogue>,
             actors: Option<Vec<ActorTrack>>,
             cuts: Option<Vec<f32>>,
             effects: Option<Vec<luro_core::EffectCue>>,
@@ -110,7 +118,27 @@ impl McpServer {
             #[serde(default)]
             autoplay: bool,
         }
-        let req: Direction = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+        let mut req: Direction = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
+        if let Some(dialogue) = req.dialogue.take() {
+            if req.camera_move.is_some() || req.cameras.is_some() || req.cuts.is_some()
+                || req.camera_rail.is_some() || req.lens.is_some()
+            {
+                return Err("Choose either dialogue or manual camera controls".into());
+            }
+            let (keys, cuts, lens) = dialogue.bake(req.actors.as_deref().unwrap_or_default())?;
+            req.cameras = Some(keys);
+            req.cuts = Some(cuts);
+            req.lens = Some(lens);
+        }
+        if let Some(motion) = req.camera_move.take() {
+            if req.cameras.is_some() || req.cuts.as_ref().is_some_and(|c| !c.is_empty())
+                || req.camera_rail == Some(false)
+            {
+                return Err("Use camera_move without cameras, cuts or camera_rail:false".into());
+            }
+            req.cameras = Some(motion.bake(req.actors.as_deref().unwrap_or_default())?);
+            req.camera_rail = Some(true);
+        }
         let path = &req.scene_path;
         let mut doc = load(path)?;
         let save = req.cameras.is_some() && !req.preview;
@@ -122,11 +150,13 @@ impl McpServer {
                 name: req.title.unwrap_or_else(|| "Film".into()),
                 keyframes: keys,
                 autoplay_on_enter: req.autoplay,
+                camera_rail: req.camera_rail.unwrap_or(false),
+                lens: req.lens,
                 actors: req.actors.unwrap_or_default(),
                 cuts: req.cuts.unwrap_or_default(),
                 effects: req.effects.unwrap_or_default(),
             });
-        } else if req.actors.is_some() || req.cuts.is_some() || req.effects.is_some() {
+        } else if req.lens.is_some() || req.camera_rail.is_some() || req.actors.is_some() || req.cuts.is_some() || req.effects.is_some() {
             return Err("Include the complete camera track to edit".into());
         }
         let duration = movie::validate(&doc)?;
@@ -320,6 +350,29 @@ mod tests {
             bytes
         );
         std::fs::remove_dir_all(tmp).unwrap();
+    }
+
+    #[test]
+    fn rail_preview_preserves_scene_and_save_roundtrips() {
+        let server = McpServer {
+            vault: VaultIndex::with_stdlib(),
+            live_link_addr: String::new(),
+        };
+        let path = std::env::temp_dir().join(format!("luro_rail_{}.lscene", uuid::Uuid::new_v4()));
+        SceneDocument::default_starter(SceneMode::D3).save_to_file(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let mut req = json!({"scene_path":path,"camera_rail":true,"preview":true,"cameras":[
+            {"time":0,"camera_pos":[1,2,3],"camera_target":[0,1,0],"fov_degrees":40},
+            {"time":1,"camera_pos":[2,2,3],"camera_target":[0,1,0],"fov_degrees":42},
+            {"time":3,"camera_pos":[3,2,3],"camera_target":[0,1,0],"fov_degrees":45}]});
+        server.direct(&req).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        req["preview"] = json!(false);
+        server.direct(&req).unwrap();
+        let saved = SceneDocument::load_from_file(&path).unwrap();
+        assert!(saved.cinematic_track.unwrap().camera_rail);
+        assert!(server.direct(&json!({"scene_path":path,"camera_rail":true})).is_err());
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

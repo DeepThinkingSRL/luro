@@ -43,11 +43,17 @@ def create(out, recipe):
     shutil.copytree(SANCTUARY / "assets", out / "assets")
     shutil.copyfile(SANCTUARY / "scenes/duel.lscene", scene)
     write_json(out / "shot.json", recipe)
-    direction = recipe["direction"]
-    if set(direction) - {"title", "autoplay", "cameras", "actors", "cuts", "effects"}:
+    direction = dict(recipe['direction'])
+    if 'dialogue_duration' in direction:
+        if {'cameras', 'camera_move', 'cuts', 'lens'} & direction.keys():
+            raise ValueError('Choose dialogue coverage or manual camera controls')
+        from luro_dialogue import direct
+        direction.update(direct(direction.get('actors', []), recipe['score'].get('lines', []),
+                                direction.pop('dialogue_duration')))
+    if set(direction) - {"title", "autoplay", "camera_rail", "camera_move", "lens", "cameras", "actors", "cuts", "effects"}:
         raise ValueError("Unexpected direction fields. Keep scene_path and preview outside the recipe.")
-    if not direction.get("cameras"):
-        raise ValueError("Missing direction.cameras")
+    if not direction.get("cameras") and not direction.get("camera_move"):
+        raise ValueError("Missing direction.cameras or direction.camera_move")
     call("direct_3d", scene_path=scene.as_posix(), **direction)
     call("score_3d", scene_path=scene.as_posix(), score=recipe["score"])
     return scene

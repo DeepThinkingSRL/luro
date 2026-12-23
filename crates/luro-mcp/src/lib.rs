@@ -33,6 +33,8 @@ pub mod sprites2d;
 mod world3d;
 mod models;
 mod animation;
+mod camera_move;
+mod dialogue;
 mod studio;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";

@@ -10,6 +10,8 @@ mod look;
 pub use look::PostProcessSettings;
 pub mod events;
 pub mod project;
+mod camera_rail;
+pub mod film_lens;
 pub mod scene;
 pub mod time;
 pub mod transform;

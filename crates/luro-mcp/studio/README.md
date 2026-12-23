@@ -57,6 +57,11 @@ recipe produces 144 frames per file at 24 fps. With `both`, `film.mp4` is horizo
    sending the complete direction with its new path and `preview:false`. Supplying cameras
    replaces camera, actor, effect and cut tracks. Keep existing speakers until their lines
    have been reassigned or removed.
+   Set `camera_rail: true` in the direction to glide through intermediate camera keys.
+   Position, target and vertical FOV use bounded cubic interpolation within each shot.
+   Use at least three keys per shot. Reversals ease to rest; cuts isolate tangents.
+   Omit this flag for classic easing at every key. Send it again when replacing a rail.
+   A rail does not detect obstructions: check eyelines, subject clearance and the horizon.
 3. **Time.** Use seconds, world meters, Y up and yaw in degrees. Give every actor a unique existing
    entity name and strictly increasing keys. Use 2–1024 camera keys, FOV 10–135°, each cut at
    a camera key, final key at the desired length (0.1–600 s). Keep effects and audio inside the take.
@@ -105,3 +110,74 @@ Export the saved version with `luro_export_video` to two unused paths.
   `luro_preview_3d`, reuse the seed with `luro_create_game_3d` in a fresh project, inspect
   `luro_review_3d` and `luro_render_screenshot`, exercise controls with `luro_playtest_3d`,
   then run `luro_run_qa_and_smoke` before `luro_export_game`.
+
+
+## Reusable camera moves
+
+In a direction request or a studio recipe, replace cameras with one camera_move object.
+Do not provide cuts or disable camera_rail. Use native framing and match the export fps.
+The move is baked into normal camera keys (up to 1024 including the endpoint).
+Rebake after changing a tracked actor. The runtime needs no new controller.
+
+Orbit a fixed center, Y up, from +Z toward +X with smooth acceleration and braking:
+
+    {"kind":"orbit","duration":6,"fps":24,"fov_degrees":38,"center":[0,1.02,3.65],"radius":4.2,"height":0.55,"start_degrees":-38,"sweep_degrees":76}
+
+Follow an actor in the supplied actors list. Offsets are world-space meters relative to the
+actor origin, not the animated head. Ease the actor keys if the character should slow to a stop.
+This tracks the authored path without obstacle avoidance or artificial lag.
+
+    {"kind":"follow","duration":6,"fps":24,"fov_degrees":38,"actor":"HeroPlayer","offset":[1.25,0.55,3.6],"look_offset":[0.38,0.16,0]}
+
+
+## Dolly zoom and crane
+
+Use one of these objects as camera_move. Keep native framing; auto crop can override the lens.
+The dolly moves along the initial sightline and changes the vertical FOV to preserve the size
+of the plane through the target, not the apparent size of every point on a 3D mesh.
+The request fails if the lens would leave the 10 to 135 degree range.
+
+    {"kind":"dolly_zoom","duration":6,"fps":24,"fov_degrees":21.5,"start":[0,1.02,10.45],"target":[0,1.02,3.65],"end_distance":2.55}
+
+The crane rises or falls on a fixed arm, pans along the shortest yaw arc, and aims at a fixed
+target. Positive pitch lifts the camera. Pitch must stay within +/-89 degrees. Check overhead
+clearance and occlusion in preview; the move does not perform collision avoidance.
+
+    {"kind":"crane","duration":6,"fps":24,"fov_degrees":36,"pivot":[0,0.95,3.65],"target":[0,1.02,3.65],"arm":5.25,"yaw_start":-22,"yaw_end":17,"pitch_start":2,"pitch_end":48}
+
+
+## Focus pulls and handheld
+
+Add a lens object to a complete direction (manual cameras or camera_move). The MCP preview
+and export share it with editor and game cutscene playback. Free gameplay does not use it.
+Omitting the lens preserves the normal
+scene postprocess. Send it again when replacing the timeline.
+
+    "lens": {"handheld":0.7,"strength":1.25,"range":1.15,"focus":[{"time":0,"distance":3},{"time":1.55,"distance":3},{"time":3.65,"distance":5.5},{"time":6,"distance":5.5}]}
+
+Focus is measured along the camera forward axis in meters (1 to 500). The GPU uses depth-buffer
+blur, not ray-traced optics. Strength ranges from 0 to 1.5; range sets the falloff in meters
+(1 to 500). While a focus track is active, chromatic aberration is disabled to keep color channels
+aligned. Keys must increase in time and fit the shot. Equal depths hold focus. Transitions use
+smooth reciprocal distances. Place a key at each cut; a segment spanning a cut holds until its
+next key. An empty focus list preserves the scene DOF. Handheld is independent (0 to 1); use
+0.3 for restrained drift or 0.8 for a visible shoulder camera. It is a reproducible function of
+scene time, applied once per frame. Check clearance after camera framing.
+
+
+## Two-person dialogue coverage
+
+Any MCP client can pass `dialogue` to `luro_direct_3d` with two stationary `actors`.
+Example: `"dialogue":{"duration":6,"lines":[{"time":2,"speaker":"B"},{"time":4,"speaker":"A"}]}`.
+Use existing actor targets A and B at least 0.5 m apart. Do not send manual camera controls.
+Use `preview:true` first. Narrator is reserved and does not trigger a cut. This bakes normal
+camera and lens keys, not audio. For audio use the score tools separately.
+
+For two actors with fixed positions, set dialogue_duration in direction instead of cameras,
+camera_move, lens or cuts. The Python runner reads speaker and time from score.lines, ignores
+the narrator, and writes standard MCP camera keys. It starts wide, then chooses reverse shots
+on the same side of the action axis. Shots last at least two seconds before a cut, with a
+minimum 1.2 seconds left for the final reaction. Repeated lines from the same person do not
+force a cut. Frame with native landscape, check shoulder occlusion in the storyboard and adjust
+the blocking before export. Actor origins should be at torso height. This version does not
+infer emotion from speech, handle roaming actors or inspect obstacles.

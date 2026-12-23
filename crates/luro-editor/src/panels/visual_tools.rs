@@ -881,6 +881,8 @@ impl LuroEditorApp {
                         name: "CustomCutscene".into(),
                         effects: vec![], actors: vec![], cuts: vec![], score: Default::default(), takes: vec![],
                         autoplay_on_enter: true,
+                        camera_rail: false,
+                        lens: None,
                         keyframes: Vec::new(),
                     });
                 let next_t = if track.keyframes.is_empty() {

@@ -2057,6 +2057,8 @@ impl WgpuSceneRenderer {
         let effective_bloom = overlay.enable_bloom && overlay.graphics_quality != GraphicsQuality::LowMobile;
 
         let cursor = self.film_time.or(world.cinematic_cursor);
+        let optics = crate::movie::lens::live(world, self.film_time, camera, overlay.post_process);
+        let camera = optics.as_ref().map_or(camera, |(cam, _)| cam);
         let elapsed = cursor.unwrap_or_else(||self.started_at.elapsed().as_secs_f32());
         let weather = cursor.and_then(|t| world.cinematic_track.as_ref()?.sample(t)?.weather)
             .unwrap_or(world.environment.weather);
@@ -2357,7 +2359,7 @@ impl WgpuSceneRenderer {
         };
         fog_params[3] *= overlay.post_process.fog_scale.clamp(0.0, 3.0);
 
-        let pp = overlay.post_process;
+        let pp = optics.as_ref().map_or(overlay.post_process, |(_, pp)| *pp);
         let ssao_eff = if overlay.graphics_quality == GraphicsQuality::LowMobile {
             0.0
         } else {
@@ -2376,7 +2378,10 @@ impl WgpuSceneRenderer {
                 pp.saturation,
             ],
             fx: [pp.vignette, pp.contrast, pp.chromatic_aberration, 0.0],
-            dof: [dof_eff, pp.dof_focus_distance, pp.dof_focus_range, 0.0],
+            dof: [dof_eff, pp.dof_focus_distance, pp.dof_focus_range,
+                if cursor.is_some() && world.cinematic_track.as_ref()
+                    .and_then(|t| t.lens.as_ref()).is_some_and(|l| !l.focus.is_empty())
+                { 1.0 } else { 0.0 }],
         };
         queue.write_buffer(&self.post_params_buffer, 0, bytemuck::bytes_of(&post_gpu));
 
