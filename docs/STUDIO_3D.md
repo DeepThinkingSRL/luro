@@ -13,7 +13,20 @@ Abre desde la raíz del repositorio con `cargo run --locked -p luro-editor -- ex
 1. En **Animador → Cine y video** pulsa **Previsualizar** o mueve el control de tiempo. En **Planos** ajusta el ángulo de visión, sustituye la cámara por la vista actual o marca un corte.
 2. Selecciona un actor en la jerarquía y añade una pose en el momento deseado. Escribe el nombre de un clip, modifica XYZ, giro y velocidad. **Suave** cambia la interpolación del movimiento. Cada actor necesita un nombre único.
 3. En **Efectos**, coloca un efecto en el foco de cámara. Ajusta su inicio, duración, radio y color. Para un rayo fija también el destino. Pulsa **Ver** para saltar a ese instante. Las coordenadas del efecto se expresan en el mundo. Las pistas de cine son visuales, sin daño sobre los actores.
-4. Guarda con **Ctrl+S**. **Exportar MP4** genera un archivo nuevo junto a la escena a 720p y 30 fps. El editor sigue disponible durante el render. Con MCP puedes elegir hasta 1920 × 1080, 60 fps y 10 minutos. Se requiere FFmpeg con libx264 y AAC en PATH o en `LURO_FFMPEG`. El MP4 incluye la mezcla estéreo de la línea de tiempo, con voces, música, ambiente y efectos. La exportación excluye la interfaz, los subtítulos del visor y el audio de la partida que quede fuera de esas pistas.
+4. Guarda con **Ctrl+S**. Elige el formato y exporta junto a la escena. El editor sigue disponible durante el render. Cada secuencia puede durar hasta 10 minutos. Se requiere FFmpeg con libx264 y AAC en PATH o en `LURO_FFMPEG`. El MP4 incluye la mezcla estéreo de la línea de tiempo, con voces, música, ambiente y efectos. La exportación excluye la interfaz, los subtítulos del visor y el audio de la partida que quede fuera de esas pistas.
+
+## Video horizontal y vertical
+
+En **Animador → Cine y video → Formato de video** elige una salida o **Ambos**. Las dos versiones usan la misma línea de tiempo y se renderizan en 3D con cámaras independientes. El ajuste de formato solo afecta a la vista previa y a la exportación. No modifica las claves de cámara guardadas.
+
+| Destino | HD | Full HD |
+| --- | --- | --- |
+| YouTube horizontal · 16:9 | 1280 × 720 | 1920 × 1080 |
+| TikTok, Reels y Shorts · 9:16 | 720 × 1280 | 1080 × 1920 |
+
+1. Selecciona **Ver encuadre** y mueve el tiempo. Con **Ambos** puedes alternar las vistas 16:9 y 9:16. Las **Guías** dejan espacio para texto y controles superpuestos. Los márgenes son orientativos y solo aparecen en el visor.
+2. En vertical prueba **Automática** para diálogos. Luro estima el espacio que ocupan los actores visibles y mantiene el mismo factor de apertura hasta el corte siguiente. Revisa los movimientos rápidos, los objetos grandes y los efectos cercanos a los bordes. Usa **Todo el ancho** para conservar los extremos de la toma horizontal o **Nativa** si ya diseñaste la cámara para móvil. Pulsa **Volver al visor** para ajustar las claves manualmente.
+3. Elige 24, 30 o 60 fps. Pulsa **Exportar MP4** o **Exportar 2 MP4**. El panel muestra las rutas al terminar. La exportación es local y deja la publicación en tus manos.
 
 ## Cambiar de personaje
 

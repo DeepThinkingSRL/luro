@@ -4,6 +4,10 @@
 client) over the Model Context Protocol: JSON-RPC 2.0 on `stdio`. Clients can create and edit
 scenes, render real GPU screenshots, run QA and export builds.
 
+For short films, start with the [agent workflow](../crates/luro-mcp/studio/README.md) or
+request `luro://studio/guide` through `resources/read`. Clients without resource support can
+read the same Markdown and [JSON recipe](../crates/luro-mcp/studio/shot.json) from disk.
+
 ## 1. Build
 
 ```bash
@@ -23,12 +27,15 @@ path of your clone:
 {
   "mcpServers": {
     "luro-engine": {
-      "command": "<path-to-luro>/target/release/luro-mcp"
+      "command": "<path-to-luro>/target/release/luro-mcp",
+      "cwd": "<path-to-luro>"
     }
   }
 }
 ```
 
+Replace both placeholders with absolute paths and append `.exe` to the binary on Windows.
+After updating the engine, rebuild the configured binary and restart your MCP client.
 Or run it through `cargo`, as in [`mcp_config.example.json`](../mcp_config.example.json) (set `cwd`
 to your clone).
 
@@ -139,6 +146,30 @@ The sanctuary uses these settings.
    with `luro_review_3d`. The package includes each referenced GLB under `assets/models/`
    once. Blender sources stay in the project.
 
+### Preview and export for landscape and portrait screens
+
+Call `luro_direct_3d` with a saved timeline to compare the same moments. With `both`, the
+first group of PNGs shows the requested times at 640 × 360, followed by the same times at 360 × 640.
+
+```json
+{"scene_path":"examples/world3d/sanctuary/scenes/guardian.lscene","times":[4,9],"format":"both","framing":"auto"}
+```
+
+Then call `luro_export_video` with a fresh file name. This example creates `guardian.mp4`
+and `guardian-vertical.mp4` from the same timeline and stereo mix. Read `videos` for paths,
+dimensions and frame counts. Existing files are protected.
+
+```json
+{"scene_path":"examples/world3d/sanctuary/scenes/guardian.lscene","output_path":"guardian.mp4","format":"both","resolution":1080,"fps":30,"framing":"auto"}
+```
+
+- `format` accepts `horizontal` (default), `vertical` or `both`. A single output always uses the given path.
+- `resolution` sets the short side to 720 (default) or 1080. The long side is 1280 or 1920.
+  Alternatively specify even `width` and `height` without `format` or `resolution`. FPS ranges from 1 to 60 and defaults to 30.
+- `framing` affects portrait rendering only. `auto` samples visible actors and holds a zoom factor
+  per shot. `fit` preserves the full 16:9 width. `native` retains the keyed vertical field of view.
+  Preview fast action and props near the edges before rendering. No platform account is required.
+
 ## 5. Tools (34)
 
 See the [3D studio](STUDIO_3D.md) and [audio studio](ESTUDIO_AUDIO.md) guides for workflows.
@@ -182,6 +213,8 @@ See the [3D studio](STUDIO_3D.md) and [audio studio](ESTUDIO_AUDIO.md) guides fo
 
 ### Resources (`resources/read`)
 
+- `luro://studio/guide` — agent workflow in Markdown, including working copies, QA and export.
+- `luro://studio/shot` — editable JSON recipe for the sanctuary actors, with times and export settings.
 - `luro://stdlib/capabilities` — every built-in `luro.*` script and its parameters.
 - `luro://vault/catalog` — the local Luro Vault catalog.
 - `luro://templates/list` — available playable templates.

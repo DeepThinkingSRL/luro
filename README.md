@@ -25,6 +25,21 @@ cargo run -p luro-editor --bin luro-ccg   # Eternum card-game client
 
 To connect an AI client over MCP, see [`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md).
 
+## Start a film with an AI agent
+
+Give the agent the [studio quick start](crates/luro-mcp/studio/README.md) or the MCP resource
+`luro://studio/guide`. To try the [editable scene recipe](crates/luro-mcp/studio/shot.json),
+run these commands from the repository root with Python 3.10+ and a wgpu adapter.
+
+```sh
+cargo build --locked -p luro-mcp
+python tools/luro_studio.py --wav
+```
+
+The command prints the path to a fresh project, a stereo mix, a JSON report and storyboards
+for both 16:9 and 9:16. Add `--export` to render MP4 files with FFmpeg. To keep your work,
+set `--out` to a new folder outside the temporary `target/` directory.
+
 ## Create a 3D game
 
 ![Sanctuary, rendered by Luro](examples/world3d/sanctuary/preview.png)

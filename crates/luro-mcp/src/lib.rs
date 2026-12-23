@@ -1,7 +1,7 @@
 #![recursion_limit = "256"]
 //! Luro Engine Model Context Protocol (MCP) Server (`luro-mcp`).
 //!
-//! Exposes 33 game-creation, rules, balance-simulation, and UI tools, 4 live engine resources, real GPU offscreen
+//! Exposes 34 game, film, rules and UI tools, 6 resources, real GPU offscreen
 //! PNG screenshots (`luro_render_screenshot`), and automatic Editor Live-Link sync (`127.0.0.1:7799`).
 
 use glam::{EulerRot, Quat, Vec3};
@@ -96,7 +96,7 @@ impl McpServer {
                     "name": "luro-mcp",
                     "version": env!("CARGO_PKG_VERSION")
                 },
-                "instructions": "Luro Engine MCP server. Search luro_library_3d before creating assets. For video use luro_direct_3d with preview and times, then save, use luro_score_3d for voices, dubbing and the soundtrack, and luro_export_video. Use luro_playtest_3d for game inputs. For new 3D games use luro_preview_3d then luro_create_game_3d. For an animated adventure use character kaze or luro_set_character_3d then luro_preview_animation_3d. For custom art use luro_model_3d then luro_place_model_3d. Check luro_review_3d for model errors and compare grading before persisting via luro_set_environment. For empty projects use blank_2d/blank_3d (never mix 2D and 3D assets). For fixed-screen 2D games, fit art inside the 16:9 orthographic world x=[-7.11..+7.11], y=[-4.0..+4.0], set explicit sorting_layer values, and tag FixedCamera (or use luro.arcade.cannon_defense_2d) so Play Mode keeps the camera centered at (0,0) with automatic 16:9 fit. Always inspect luro_render_screenshot visually and run luro_run_qa_and_smoke before calling luro_export_game."
+                "instructions": "Luro Engine MCP server. Search luro_library_3d before creating assets. For films read luro://studio/guide and luro://studio/shot (editable JSON). Preview luro_direct_3d with times, save to a working copy, use luro_score_3d for sound, then luro_export_video. Match format (horizontal, vertical, both) and framing between preview and export. Use luro_playtest_3d for game inputs. For new 3D games use luro_preview_3d then luro_create_game_3d. For an animated adventure use character kaze or luro_set_character_3d then luro_preview_animation_3d. For custom art use luro_model_3d then luro_place_model_3d. Check luro_review_3d for model errors and compare grading before persisting via luro_set_environment. For empty projects use blank_2d/blank_3d (never mix 2D and 3D assets). For fixed-screen 2D games, fit art inside the 16:9 orthographic world x=[-7.11..+7.11], y=[-4.0..+4.0], set explicit sorting_layer values, and tag FixedCamera (or use luro.arcade.cannon_defense_2d) so Play Mode keeps the camera centered at (0,0) with automatic 16:9 fit. Always inspect luro_render_screenshot visually and run luro_run_qa_and_smoke before calling luro_export_game."
             })),
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({ "tools": tool_definitions() })),
@@ -126,6 +126,8 @@ impl McpServer {
 
     fn read_resource(&self, uri: &str) -> Result<Value, (i32, String)> {
         let text = match uri {
+            "luro://studio/guide" => include_str!("../studio/README.md").to_owned(),
+            "luro://studio/shot" => include_str!("../studio/shot.json").to_owned(),
             "luro://stdlib/capabilities" => serde_json::to_string_pretty(&builtin_capabilities())
                 .unwrap_or_else(|_| "[]".into()),
             "luro://vault/catalog" => {
@@ -156,7 +158,7 @@ impl McpServer {
         Ok(json!({
             "contents": [{
                 "uri": uri,
-                "mimeType": "application/json",
+                "mimeType": if uri == "luro://studio/guide" { "text/markdown" } else { "application/json" },
                 "text": text
             }]
         }))
@@ -1216,6 +1218,18 @@ pub fn resource_definitions() -> Vec<Value> {
             "mimeType": "application/json"
         }),
         json!({
+            "uri": "luro://studio/guide",
+            "name": "Luro studio quick start",
+            "description": "Direct, score, preview and export a film in landscape and portrait, with or without shell access.",
+            "mimeType": "text/markdown"
+        }),
+        json!({
+            "uri": "luro://studio/shot",
+            "name": "Editable six-second shot",
+            "description": "JSON recipe for HeroPlayer and Yoru in a copy of the sanctuary duel. See luro://studio/guide.",
+            "mimeType": "application/json"
+        }),
+        json!({
             "uri": "luro://editor/status",
             "name": "Live Luro Editor Status",
             "description": "Checks whether luro-editor Live-Link bridge (127.0.0.1:7799) is online",
@@ -1520,7 +1534,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn mcp_initialize_lists_all_34_tools_and_4_resources() {
+    fn mcp_initialize_lists_all_34_tools_and_6_resources() {
         let mut srv = McpServer::new();
         let init_resp: Value = serde_json::from_str(
             &srv.handle_json_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#)
@@ -1541,7 +1555,7 @@ mod tests {
                 .unwrap(),
         )
         .unwrap();
-        assert_eq!(res_resp["result"]["resources"].as_array().unwrap().len(), 4);
+        assert_eq!(res_resp["result"]["resources"].as_array().unwrap().len(), 6);
 
         let cap_resp: Value = serde_json::from_str(
             &srv.handle_json_line(
@@ -1554,6 +1568,41 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("luro.movement.tps_3d"));
+    }
+
+    #[test]
+    fn studio_resources_match_the_editable_scene_and_tool_contracts() {
+        let server = McpServer::new();
+        let read = |uri: &str| {
+            let response = server.read_resource(uri).unwrap();
+            let item = &response["contents"][0];
+            let defs = resource_definitions();
+            let advertised = defs.iter().find(|v| v["uri"] == uri).unwrap();
+            assert_eq!(item["mimeType"], advertised["mimeType"]);
+            item["text"].as_str().unwrap().to_owned()
+        };
+        let guide = read("luro://studio/guide");
+        assert!(guide.contains("luro://studio/shot"));
+        let recipe: Value = serde_json::from_str(&read("luro://studio/shot")).unwrap();
+        let mut args = recipe["direction"].clone();
+        args["scene_path"] = json!(Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/world3d/sanctuary/scenes/duel.lscene"));
+        args["preview"] = json!(true);
+        args["format"] = recipe["export"]["format"].clone();
+        args["framing"] = recipe["export"]["framing"].clone();
+        let response = server.direct(&args).unwrap();
+        let info: Value = serde_json::from_str(response["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(info["saved"], false);
+        assert_eq!(info["sizes"], json!([[640,360], [360,640]]));
+        let mut track: luro_core::CinematicTrack = serde_json::from_value(info["track"].clone()).unwrap();
+        track.score = serde_json::from_value(recipe["score"].clone()).unwrap();
+        track.check_takes().unwrap();
+        assert_eq!(track.duration(), 6.0);
+        let times = recipe["times"].as_array().unwrap();
+        assert!((1..=6).contains(&times.len()));
+        for time in times {
+            assert!((0.0..=6.0).contains(&time.as_f64().unwrap()));
+        }
     }
 
     #[test]

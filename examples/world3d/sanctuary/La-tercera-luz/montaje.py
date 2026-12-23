@@ -8,9 +8,10 @@ import wave
 import numpy as np
 
 OUT = Path("examples/world3d/sanctuary/La-tercera-luz")
-TMP = Path("target/tl")
+VERTICAL = "--vertical" in sys.argv
+TMP = Path("target/tl/vertical" if VERTICAL else "target/tl")
 RATE = 44100
-NAME = "La-tercera-luz"
+NAME = "La-tercera-luz" + ("-vertical" if VERTICAL else "")
 MCP = Path("target/debug/luro-mcp" + (".exe" if sys.platform == "win32" else ""))
 
 
@@ -115,7 +116,8 @@ def assemble():
             if "--cache" not in sys.argv or not clip.exists():
                 new = TMP/f"cap{n}-nuevo.mp4"
                 result = call("export_video", scene_path=scene, output_path=new.as_posix(),
-                              width=1920, height=1080, fps=24)
+                              format="vertical" if VERTICAL else "horizontal",
+                              resolution=1080, framing="auto", fps=24)
                 if result["frames"] != 1440:
                     raise ValueError(result)
                 new.replace(clip)
@@ -157,7 +159,8 @@ def assemble():
 
 
 def encode():
-    filters = f"setpts=N/(24*TB),ass={OUT.as_posix()}/titulo.ass,fade=in:0:14,fade=out:7164:35"
+    title = "titulo-vertical.ass" if VERTICAL else "titulo.ass"
+    filters = f"setpts=N/(24*TB),ass={OUT.as_posix()}/{title},fade=in:0:14,fade=out:7164:35"
     video = TMP/f"{NAME}-salida.mp4"
     sp.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0",
             "-i", TMP/"concat.txt", "-i", TMP/"mezcla.wav", "-i", OUT/f"{NAME}.srt",

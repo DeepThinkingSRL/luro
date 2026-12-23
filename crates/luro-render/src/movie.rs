@@ -7,6 +7,8 @@ use std::{
     process::{Command, Stdio},
 };
 
+mod layout;
+pub use layout::{export_batch, preview_camera, Framing, VideoFormat, VideoOutput};
 pub fn validate(doc: &SceneDocument) -> Result<f32, String> {
     let track = doc
         .cinematic_track
@@ -112,31 +114,17 @@ fn frames(
     times: &[f32],
     width: u32,
     height: u32,
+    framing: Framing,
     sink: Option<&mut dyn std::io::Write>,
 ) -> Result<Vec<Vec<u8>>, String> {
     let track = doc.cinematic_track.as_ref().ok_or("Missing track")?;
     let world = LuroWorld::from_scene(doc);
     let terrain = EditableTerrain::from_data(doc.terrain_data.as_ref(), 64);
-    let mut cameras = Vec::new();
-    for &time in times {
-        let sample = track.sample(time).ok_or("Missing camera")?;
-        let position = Vec3::from_array(sample.camera_pos);
-        let target = Vec3::from_array(sample.camera_target);
-        let dir = (target - position)
-            .try_normalize()
-            .ok_or_else(|| format!("Camera crosses target at {time}s"))?;
-        cameras.push(ViewportCamera {
-            position,
-            target,
-            up: if dir.y.abs() > 0.9999 {
-                -Vec3::Z
-            } else {
-                Vec3::Y
-            },
-            fov_degrees: sample.fov_degrees,
-            ..Default::default()
-        });
-    }
+    let mut sampler = layout::CameraSampler::default();
+    let cameras = times
+        .iter()
+        .map(|&time| sampler.camera(track, time, width as f32 / height as f32, framing))
+        .collect::<Result<Vec<_>, _>>()?;
     let views = cameras
         .iter()
         .map(|c| (c, world.post_process))
@@ -155,11 +143,24 @@ fn frames(
 }
 
 pub fn storyboard(doc: &SceneDocument, times: &[f32]) -> Result<Vec<Vec<u8>>, String> {
+    storyboard_for(doc, times, VideoFormat::Horizontal, Framing::Auto)
+}
+
+pub fn storyboard_for(
+    doc: &SceneDocument,
+    times: &[f32],
+    format: VideoFormat,
+    framing: Framing,
+) -> Result<Vec<Vec<u8>>, String> {
     let len = validate(doc)?;
     if !(1..=6).contains(&times.len()) || times.iter().any(|t| !(0.0..=len).contains(t)) {
         return Err("Choose 1–6 times inside the track".into());
     }
-    frames(doc, times, 640, 360, None)
+    let mut images = Vec::new();
+    for (w, h) in format.sizes(360) {
+        images.extend(frames(doc, times, w, h, framing, None)?);
+    }
+    Ok(images)
 }
 
 pub fn export(
@@ -169,19 +170,42 @@ pub fn export(
     height: u32,
     fps: u32,
 ) -> Result<usize, String> {
-    let duration = validate(doc)?;
-    if !(64..=1920).contains(&width)
-        || !(64..=1080).contains(&height)
+    export_framed(doc, path, width, height, fps, Framing::Auto)
+}
+
+fn validate_output(
+    path: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+) -> Result<std::path::PathBuf, String> {
+    if !(64..=1920).contains(&width.max(height))
+        || !(64..=1080).contains(&width.min(height))
         || width % 2 != 0
         || height % 2 != 0
         || !(1..=60).contains(&fps)
     {
-        return Err("Even dimensions 64x64 to 1920x1080, 1–60 fps".into());
+        return Err(
+            "Use even sides of at least 64 px, up to 1920x1080 or 1080x1920, 1–60 fps".into(),
+        );
     }
     let out = std::path::absolute(path).map_err(|e| e.to_string())?;
     if out.extension().and_then(|s| s.to_str()) != Some("mp4") || out.exists() {
-        return Err("Choose a new .mp4 file".into());
+        return Err(format!("Choose a new .mp4 file: {}", out.display()));
     }
+    Ok(out)
+}
+
+fn export_framed(
+    doc: &SceneDocument,
+    path: &Path,
+    width: u32,
+    height: u32,
+    fps: u32,
+    framing: Framing,
+) -> Result<usize, String> {
+    let out = validate_output(path, width, height, fps)?;
+    let duration = validate(doc)?;
     let count = (duration * fps as f32).ceil() as usize;
     let times: Vec<_> = (0..count).map(|i| i as f32 / fps as f32).collect();
     let mut cmd = Command::new(std::env::var_os("LURO_FFMPEG").unwrap_or_else(|| "ffmpeg".into()));
@@ -237,7 +261,7 @@ pub fn export(
         .spawn()
         .map_err(|e| format!("Install FFmpeg or set LURO_FFMPEG: {e}"))?;
     let mut input = child.stdin.take().ok_or("FFmpeg input unavailable")?;
-    let result = frames(doc, &times, width, height, Some(&mut input));
+    let result = frames(doc, &times, width, height, framing, Some(&mut input));
     drop(input);
     let status = child.wait().map_err(|e| e.to_string())?;
     if result.is_err() || !status.success() {

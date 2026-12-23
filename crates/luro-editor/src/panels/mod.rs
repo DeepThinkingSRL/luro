@@ -6,3 +6,5 @@ mod toolbar;
 mod viewport;
 mod visual_tools;
 mod soundtrack;
+mod video;
+pub(crate) use video::VideoSettings;

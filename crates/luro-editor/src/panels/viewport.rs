@@ -119,6 +119,10 @@ impl LuroEditorApp {
             self.renderer.update_skin_pose(&rs.queue, "builtin://hero", &pose);
         }
 
+        if let Some(camera) = self.film_preview() {
+            self.draw_film(ui, rs, camera);
+            return;
+        }
         self.ensure_viewport_target(rs, px_w, px_h);
         let free_drag_ring = self.free_drag.as_ref().and_then(|fd| {
             let e = self.world.entity_by_uuid(fd.entity_uuid)?;

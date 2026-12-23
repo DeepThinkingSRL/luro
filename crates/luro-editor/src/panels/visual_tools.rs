@@ -912,6 +912,7 @@ impl LuroEditorApp {
                     if self.cinematic_time>=dur {self.cinematic_time = 0.0;}
                 }
                 if ui.button("Salir de la toma").clicked() {
+                    self.video.preview = false;
                     self.cinematic_playing=false;
                     self.world.cinematic_cursor=None;
                     self.cinematic_time=0.0;
@@ -930,6 +931,9 @@ impl LuroEditorApp {
                 ui.label(format!("{} keyframes ({:.1}s)", track.keyframes.len(), dur));
             }
         });
+        if self.world.cinematic_track.is_some() {
+            self.ui_video_output(ui);
+        }
         self.ui_soundtrack(ui);
         let selected=self.session.selected_entity.and_then(|id|self.world.entity_by_uuid(id));
         if let Some(track)=&mut self.world.cinematic_track {
@@ -1052,18 +1056,7 @@ impl LuroEditorApp {
                     }
                 }
             });
-            if self.movie_job.is_some() {
-                ui.spinner();
-                ui.label("Renderizando en segundo plano");
-            } else if ui.button("Exportar MP4 · 720p · 30 fps").on_hover_text("Video con mezcla estéreo mediante FFmpeg, junto a la escena").clicked() {
-                self.sync_terrain_document();
-                let doc=self.world.to_scene_document();
-                let path=PathBuf::from(&self.scene_path).with_extension(format!("{}.mp4",&uuid::Uuid::new_v4().simple().to_string()[..8]));
-                self.movie_job=Some(std::thread::spawn(move||{
-                    let frames=luro_render::movie::export(&doc,&path,1280,720,30)?;
-                    Ok(format!("Video · {} · {frames} fotogramas",path.display()))
-                }));
-            }
+
         }
     }
 

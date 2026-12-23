@@ -2,11 +2,11 @@
 
 [![La tercera luz, un corto de Luro](portada.jpg)](La-tercera-luz.mp4)
 
-[Ver en Full HD](La-tercera-luz.mp4) · [Versión ligera](La-tercera-luz-720p.mp4) · [Subtítulos en español](La-tercera-luz.srt)
+[Horizontal 16:9](La-tercera-luz.mp4) · [Vertical 9:16](La-tercera-luz-vertical.mp4) · [Versión ligera](La-tercera-luz-720p.mp4) · [Subtítulos en español](La-tercera-luz.srt)
 
 Dos destellos cortos y uno largo. Hace un año que Iris desapareció y Kaze acaba de reconocer su señal. Para seguirla necesita la ayuda del hombre que cerró la puerta.
 
-El corto dura cinco minutos a 24 fotogramas por segundo. Las dos versiones incluyen audio estéreo en español, subtítulos opcionales y cinco capítulos. Si tu reproductor muestra los subtítulos dos veces, desactiva la carga del archivo SRT externo.
+El corto dura cinco minutos a 24 fotogramas por segundo. Las versiones incluyen audio estéreo en español, subtítulos opcionales y cinco capítulos. Si tu reproductor muestra los subtítulos dos veces, desactiva la carga del archivo SRT externo.
 
 ## Abrir una escena
 
@@ -37,6 +37,12 @@ Para regenerar el MP4 Full HD y el SRT desde la raíz, usa Python 3.10 o superio
 ```powershell
 cargo build --locked -p luro-mcp
 .luro/voices/env/Scripts/python.exe examples/world3d/sanctuary/La-tercera-luz/montaje.py
+```
+
+Para crear la versión vertical de cinco minutos ejecuta el montaje con `--vertical`. Genera un MP4 de 1080 × 1920 con una cabecera específica y su propio archivo SRT. Conserva el montaje horizontal. Las cachés de los dos formatos son independientes.
+
+```powershell
+.luro/voices/env/Scripts/python.exe examples/world3d/sanctuary/La-tercera-luz/montaje.py --vertical
 ```
 
 La opción `--cache` reutiliza los vídeos de `target/tl`. Úsala solo si no has cambiado las escenas desde el último render. Para regenerar también la versión ligera, ejecuta después el siguiente comando sobre una ruta de salida disponible.

@@ -509,6 +509,7 @@ struct LuroEditorApp {
     library_category: String,
     personal_models: Vec<String>,
     movie_tab: bool,
+    video: panels::VideoSettings,
     voice_job: Option<std::thread::JoinHandle<Result<CinematicTrack,String>>>,
     movie_job: Option<std::thread::JoinHandle<Result<String,String>>>,
     asset_thumbnails: HashMap<String, (wgpu::Texture, egui::TextureId)>,
@@ -790,6 +791,7 @@ impl LuroEditorApp {
             library_category: "personajes".into(),
             personal_models: Vec::new(),
             movie_tab: studio,
+            video: Default::default(),
             voice_job: None,
             movie_job: None,
             asset_thumbnails: HashMap::new(),
@@ -856,6 +858,7 @@ impl LuroEditorApp {
         self.sculpt_mode = false;
         self.foliage_mode = false;
         self.tilemap_mode = false;
+        self.video.preview = false;
         self.cinematic_time = 0.0;
         self.cinematic_playing = false;
         self.cinematic_subtitle = None;
@@ -2362,11 +2365,12 @@ impl eframe::App for LuroEditorApp {
         }
         if self.movie_job.as_ref().is_some_and(|j|j.is_finished()) {
             let job = self.movie_job.take().unwrap();
-            match job.join() {
-                Ok(Ok(message)) => self.toast(message),
-                Ok(Err(message)) => self.toast(format!("Video · {message}")),
-                Err(_) => self.toast("Error al renderizar el video"),
-            }
+            self.video.status = match job.join() {
+                Ok(Ok(message)) => message,
+                Ok(Err(message)) => format!("Video · {message}"),
+                Err(_) => "Error al renderizar el video".into(),
+            };
+            self.toast(self.video.status.clone());
         }
         if self.cinematic_playing {
             if ctx.input(|i| i.key_pressed(egui::Key::Space)) {

@@ -3415,8 +3415,12 @@ pub(crate) fn render_frames(
     width: u32, height: u32,
     times: &[f32], mut output: Option<&mut dyn std::io::Write>,
 ) -> Result<Vec<Vec<u8>>, crate::RenderError> {
-    let w = width.clamp(64, 1920);
-    let h = height.clamp(64, 1080);
+    // The raw video pipe must receive exactly the size announced to FFmpeg.
+    let (w, h) = if !times.is_empty() && height > width {
+        (width.clamp(64, 1080), height.clamp(64, 1920))
+    } else {
+        (width.clamp(64, 1920), height.clamp(64, 1080))
+    };
 
     let instance = wgpu::Instance::default();
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {

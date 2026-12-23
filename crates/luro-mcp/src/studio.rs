@@ -9,9 +9,10 @@ pub(super) fn definitions() -> Vec<Value> {
         score_definition(),
         json!({"name":"luro_library_3d","description":"Search bundled reusable assets in Spanish or English. Use mesh_uri with luro_place_model_3d, or luro_set_character_3d for a player. recipe returns editable Blender JSON for id. save copies a project GLB to personal Vault. install copies a personal id into a project.",
         "inputSchema":{"type":"object","properties":{"op":{"enum":["search","recipe","save","install"]},"query":{"type":"string"},"id":{"type":"string"},"project_dir":{"type":"string"},"mesh_uri":{"type":"string"}}}}),
-        json!({"name":"luro_direct_3d","description":"Direct a 3D film. Provide cameras and optional actors to replace the timeline. Each actor target is a unique existing entity name. Keys are absolute world positions in metres, yaw degrees, time seconds. Set cuts to camera key times for hard cuts. Omit cameras to review existing track. preview=true never saves. times returns 1–6 rendered storyboard frames.",
+        json!({"name":"luro_direct_3d","description":"Direct a 3D film. Provide cameras and optional actors to replace the timeline. Each actor target is a unique existing entity name. Keys are absolute world positions in metres, yaw degrees, time seconds. Set cuts to camera key times for hard cuts. Omit cameras to review existing track. preview=true never saves. times returns 1–6 storyboard frames per format. For both, horizontal frames precede vertical. Use the same framing when exporting.",
             "inputSchema":{"type":"object","required":["scene_path"],"properties":{
             "scene_path":{"type":"string"},"title":{"type":"string"},"preview":{"type":"boolean"},"autoplay":{"type":"boolean"},
+            "format":{"enum":["horizontal","vertical","both"]},"framing":{"enum":["auto","native","fit"]},
             "times":{"type":"array","maxItems":6,"items":{"type":"number"}},"cuts":{"type":"array","items":{"type":"number"}},
             "cameras":{"type":"array","minItems":2,"items":{"type":"object","required":["time","camera_pos","camera_target","fov_degrees"],"properties":{
                 "time":{"type":"number"},"camera_pos":v,"camera_target":v,"fov_degrees":{"type":"number","minimum":10,"maximum":135}}}},
@@ -21,8 +22,8 @@ pub(super) fn definitions() -> Vec<Value> {
         "actors":{"type":"array","items":{"type":"object","required":["target","keys"],"properties":{"target":{"type":"string"},"keys":{"type":"array","items":{"type":"object","required":["time","position"],"properties":{
                 "time":{"type":"number"},"position":v,"yaw":{"type":"number"},"clip":{"type":"string"},"speed":{"type":"number"},"ease":{"type":"boolean"}}}}}}}
         }}}),
-        json!({"name":"luro_export_video","description":"Render a saved timeline as MP4 with stereo dialogue, music, ambience and effects using local FFmpeg at fixed FPS. No UI. Use a new output_path. Default HD 720p 30fps.",
-        "inputSchema":{"type":"object","required":["scene_path","output_path"],"properties":{"scene_path":{"type":"string"},"output_path":{"type":"string"},"width":{"type":"integer"},"height":{"type":"integer"},"fps":{"type":"integer"}}}}),
+        json!({"name":"luro_export_video","description":"Render a saved timeline as MP4 with stereo dialogue, music, ambience and effects using local FFmpeg at fixed FPS. No UI. Use a new output_path. Default horizontal HD 720p 30fps. Use vertical for 9:16 or both for 16:9 plus a -vertical.mp4 sibling. Auto frames actors by shot, fit retains full width, native keeps authored vertical FOV. Use either format/resolution or custom width/height.",
+        "inputSchema":{"type":"object","required":["scene_path","output_path"],"properties":{"scene_path":{"type":"string"},"output_path":{"type":"string"},"format":{"enum":["horizontal","vertical","both"]},"resolution":{"enum":[720,1080]},"framing":{"enum":["auto","native","fit"]},"width":{"type":"integer"},"height":{"type":"integer"},"fps":{"type":"integer","minimum":1,"maximum":60}}}}),
         json!({"name":"luro_playtest_3d","description":"Play 1–12 consecutive input steps at 60 Hz in memory. Returns visited player states, score and positions. Optional captures on up to 4 steps. expect matches a state reached during the step.",
         "inputSchema":{"type":"object","required":["scene_path","steps"],"properties":{"scene_path":{"type":"string"},"steps":{"type":"array","maxItems":12,"items":{"type":"object","required":["frames"],"properties":{
             "frames":{"type":"integer","minimum":1,"maximum":180},"hold":{"type":"array","items":{"enum":["move_up","move_down","move_left","move_right","attack","jump","sprint","block","dodge","nova","lightning","shield"]}},"capture":{"type":"boolean"},"expect":{"type":"string"}}}}}}}),
@@ -101,6 +102,10 @@ impl McpServer {
             effects: Option<Vec<luro_core::EffectCue>>,
             times: Option<Vec<f32>>,
             #[serde(default)]
+            format: movie::VideoFormat,
+            #[serde(default)]
+            framing: movie::Framing,
+            #[serde(default)]
             preview: bool,
             #[serde(default)]
             autoplay: bool,
@@ -126,7 +131,7 @@ impl McpServer {
         }
         let duration = movie::validate(&doc)?;
         let frames = if let Some(times) = &req.times {
-            movie::storyboard(&doc, times)?
+            movie::storyboard_for(&doc, times, req.format, req.framing)?
         } else {
             vec![]
         };
@@ -142,7 +147,7 @@ impl McpServer {
             t.takes.clear();
         }
         Ok(images(
-            json!({"track":doc.cinematic_track,"duration":duration,"times":req.times,"saved":save,"editor_live_synced":synced}),
+            json!({"track":doc.cinematic_track,"duration":duration,"format":req.format,"framing":req.framing,"sizes":req.format.sizes(360),"times":req.times,"saved":save,"editor_live_synced":synced}),
             frames,
         ))
     }
@@ -154,6 +159,10 @@ pub(super) fn export_video(args: &Value) -> Result<Value, String> {
     struct Request {
         scene_path: String,
         output_path: PathBuf,
+        format: Option<movie::VideoFormat>,
+        resolution: Option<u32>,
+        #[serde(default)]
+        framing: movie::Framing,
         width: Option<u32>,
         height: Option<u32>,
         fps: Option<u32>,
@@ -161,14 +170,26 @@ pub(super) fn export_video(args: &Value) -> Result<Value, String> {
     let req: Request = serde_json::from_value(args.clone()).map_err(|e| e.to_string())?;
     let doc = load(&req.scene_path)?;
     let fps = req.fps.unwrap_or(30);
-    let frames = movie::export(
-        &doc,
-        &req.output_path,
-        req.width.unwrap_or(1280),
-        req.height.unwrap_or(720),
-        fps,
-    )?;
-    Ok(json!({"video":req.output_path,"frames":frames,"fps":fps}))
+    let outputs = if req.width.is_some() || req.height.is_some() {
+        if req.format.is_some() || req.resolution.is_some() {
+            return Err("Choose format/resolution or width/height, not both".into());
+        }
+        vec![movie::VideoOutput {
+            path: req.output_path.clone(),
+            width: req.width.unwrap_or(1280),
+            height: req.height.unwrap_or(720),
+            frames: 0,
+        }]
+    } else {
+        req.format
+            .unwrap_or_default()
+            .outputs(&req.output_path, req.resolution.unwrap_or(720))?
+    };
+    let videos = movie::export_batch(&doc, outputs, fps, req.framing)?;
+    Ok(
+        json!({"video":req.output_path,"frames":videos[0].frames,"fps":fps,
+              "framing":req.framing,"videos":videos}),
+    )
 }
 
 pub(super) fn playtest(args: &Value) -> Result<Value, String> {

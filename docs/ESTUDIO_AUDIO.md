@@ -14,7 +14,7 @@ cargo run --locked -p luro-editor -- examples/world3d/sanctuary/scenes/guardian.
 2. Arrastra bloques de pose, efectos, voz, música o ambiente. Arrastra un plano intermedio para cambiar el inicio y su corte. En **Planos** puedes mover el final de la secuencia. Si acortas la duración, revisa los bloques que queden fuera.
 3. En **Voces y doblaje**, selecciona el idioma del guion y el del audio. Añade una narración o elige un actor de la secuencia. Escribe una frase y ajusta voz, tono, velocidad, ganancia, gestos y mirada. Cada interlocutor conserva su perfil en la escena. Para cambiar el reparto en otro proyecto copia `cast` en su guion.
 4. Pulsa **Generar voces y sincronizar**. La tarea se ejecuta en segundo plano. Puedes mover una toma o cambiar su volumen sin sintetizar otra vez. La edición del texto, voz, idioma, tono o velocidad requiere regenerar la voz. Si dos frases del mismo actor se pisan, muévelas, ajusta la velocidad o acorta el texto.
-5. Abre **Música, ambiente y mezcla**. Elige el tema y añade las capas que quieras. Pausa y reinicia la previsualización para oír los cambios. Guarda con **Ctrl+S** y exporta a MP4. El botón del editor usa 720p y 30 fps. Para 1080p usa MCP.
+5. Abre **Música, ambiente y mezcla**. Elige el tema y añade las capas que quieras. Pausa y reinicia la previsualización para oír los cambios. Guarda con **Ctrl+S** y exporta a MP4. En [Formato de video](STUDIO_3D.md#video-horizontal-y-vertical) elige horizontal, vertical o ambos en HD o Full HD, a 24, 30 o 60 fps.
 
 ## Qué se genera
 

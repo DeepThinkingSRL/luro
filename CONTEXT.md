@@ -38,7 +38,7 @@ slice in `examples/eternum_vertical_slice`. It has no hosted service and no cust
   | `luro-runtime` | standalone player, headless smoke tester, asset cooker (`.lpak`), store export scaffolds |
   | `luro-editor` | visual editor (`eframe`/`egui` + `egui_dock`); binaries `luro-editor` (default) and `luro-ccg` |
   | `luro-cli` | binary `luro`: `info`, `doctor`, `new`, `play`, `vault`, `resolve`, `generate`, `smoke`, `build`, `mcp` |
-  | `luro-mcp` | MCP server (JSON-RPC 2.0 over stdio), 34 tools; see [`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md) |
+  | `luro-mcp` | MCP server (JSON-RPC 2.0 over stdio), 34 tools and 6 resources, including the [AI studio guide](crates/luro-mcp/studio/README.md). See [`docs/MCP_GUIDE.md`](docs/MCP_GUIDE.md) |
 
 - **Local ports:** the editor's Live-Link bridge listens on `127.0.0.1:7799` for `luro-mcp`.
   `luro doctor` only probes local Ollama (`127.0.0.1:11434`) and ComfyUI (`127.0.0.1:8188`).
@@ -131,8 +131,6 @@ Known debt).
   twice; `legacy/go-ebiten/` is an archived prototype kept in the tree.
 - 2026-12-20 — **Branches:** a stale remote branch `agent_mode_v0` (last commit 2025-07). The
   standard has no model yet for a public engine released by tags from `main`.
-- 2026-12-20 — **Local paths in examples:** `mcp_config.example.json` uses an absolute path from
-  the owner's machine.
 
 ## Security history
 
