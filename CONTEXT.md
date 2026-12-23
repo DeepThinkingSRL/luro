@@ -145,3 +145,11 @@ Known debt).
 - 2026-12-20 — gitleaks v8.30.1 over the full history (77 commits): one finding, a false positive
   (a well-known public sample value from an RFC, not a credential). It is allowlisted by fingerprint
   in `.gitleaksignore`. No real secret was found and nothing is pending rotation.
+
+
+### Shared humanoid assets
+
+The editor and MCP enumerate library::all(), combining the original catalog and the 53-joint
+humanoid pack. The product ships the GLBs; generator sources and regeneration instructions
+are in tools/humanoids. The examples/world3d/cinema project demonstrates bundled characters
+and project-local animated GLBs. No Blender or model provider is needed for playback.

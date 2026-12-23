@@ -1,0 +1,14 @@
+{
+  "kind": "bundled_humanoid",
+  "id": "hollow",
+  "mesh_uri": "builtin://hollow",
+  "source": "tools/humanoids/",
+  "clips": [
+    "Act",
+    "Fear",
+    "Idle",
+    "Run",
+    "Walk"
+  ],
+  "bones": 53
+}

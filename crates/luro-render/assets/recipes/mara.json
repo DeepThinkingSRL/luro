@@ -1,0 +1,14 @@
+{
+  "kind": "bundled_humanoid",
+  "id": "mara",
+  "mesh_uri": "builtin://mara",
+  "source": "tools/humanoids/",
+  "clips": [
+    "Act",
+    "Fear",
+    "Idle",
+    "Run",
+    "Walk"
+  ],
+  "bones": 53
+}

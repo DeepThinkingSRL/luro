@@ -183,8 +183,43 @@ pub static ASSETS: &[Asset] = &[
     asset!("battery", "battery", "Batería", "tecnologia", "energía"),
 ];
 
+/// Original cast for games and cinematic tracks. Separate from the fixed legacy rig library.
+pub static HUMANOIDS: &[Asset] = &[
+    asset!("mara", "mara", "Mara", "personajes", "humanoid humana mujer woman civilian civil drama thriller"),
+    asset!("elias", "elias", "ElÃ­as", "personajes", "humanoid humano hombre man civilian civil drama suspense"),
+    asset!("hollow", "hollow", "Hollow", "personajes", "humanoid espectro sombra ghost shadow horror terror supernatural"),
+];
+
+pub fn all() -> impl Iterator<Item = &'static Asset> {
+    ASSETS.iter().chain(HUMANOIDS.iter())
+}
+
+#[cfg(test)]
+mod humanoid_tests {
+    use super::*;
+    #[test]
+    fn bundled_cast_is_playable_and_addressable() {
+        let mut seen = std::collections::HashSet::new();
+        for asset in all() {
+            assert!(seen.insert(asset.id));
+        }
+        for item in HUMANOIDS {
+            assert!(item.character() && item.matches("humanoid"));
+            assert_eq!(get(item.id).unwrap().uri, item.uri);
+            assert_eq!(get(item.uri).unwrap().id, item.id);
+            let rig = crate::SkinnedAsset::load_character(item.uri).unwrap();
+            for clip in ["Idle", "Walk", "Run"] {
+                assert!(rig.clips.iter().any(|c| c.name == clip), "{}: {clip}", item.id);
+            }
+            for joint in ["Head", "Hand.L", "Hand.R", "Eye.L", "Eye.R", "Mouth"] {
+                assert!(rig.bones.iter().any(|b| b.name == joint), "{}: {joint}", item.id);
+            }
+        }
+    }
+}
+
 pub fn get(id: &str) -> Option<&'static Asset> {
-    ASSETS.iter().find(|a| a.id == id || a.uri == id)
+    all().find(|a| a.id == id || a.uri == id)
 }
 
 #[cfg(test)]

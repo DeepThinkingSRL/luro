@@ -52,7 +52,7 @@ pub(super) fn definitions() -> Vec<Value> {
         "name":{"type":"string","minLength":1},
         "style":{"type":"string","enum":["forest","oasis","alpine","neon"]},
         "gameplay":{"type":"string","enum":["adventure","fps"]},
-        "character":{"enum":luro_render::library::ASSETS.iter().filter(|a|a.character()).map(|a|a.id).collect::<Vec<_>>(),"description":"Animated character for adventure mode. Defaults to kaze. No Blender required."},
+        "character":{"enum":luro_render::library::all().filter(|a|a.character()).map(|a|a.id).collect::<Vec<_>>(),"description":"Animated character for adventure mode. Defaults to kaze. No Blender required."},
         "seed":{"type":"integer","minimum":0,"maximum":4294967295_u32}
     });
     let preview = json!({

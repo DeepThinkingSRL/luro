@@ -1,0 +1,14 @@
+{
+  "kind": "bundled_humanoid",
+  "id": "elias",
+  "mesh_uri": "builtin://elias",
+  "source": "tools/humanoids/",
+  "clips": [
+    "Act",
+    "Fear",
+    "Idle",
+    "Run",
+    "Walk"
+  ],
+  "bones": 53
+}

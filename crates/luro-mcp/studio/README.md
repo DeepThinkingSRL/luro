@@ -181,3 +181,17 @@ minimum 1.2 seconds left for the final reaction. Repeated lines from the same pe
 force a cut. Frame with native landscape, check shoulder occlusion in the storyboard and adjust
 the blocking before export. Actor origins should be at torso height. This version does not
 infer emotion from speech, handle roaming actors or inspect obstacles.
+
+
+## Reuse one humanoid in a game and a film
+
+1. Send {"op":"search","query":"humanoid"} to luro_library_3d. The built-in IDs are mara, elias
+   and hollow. For horror try query horror. Request op recipe with an ID to read the clip
+   manifest. A bundled_humanoid manifest is not a parts recipe for luro_model_3d.
+2. Set character to the ID in luro_preview_3d or luro_create_game_3d with gameplay adventure.
+   For an existing Player call luro_set_character_3d with mesh_uri builtin://mara and preview
+   true, then save. Use luro_place_model_3d to add a separate scene actor instead.
+3. Inspect clips via luro_preview_animation_3d. Use the exact same entity name in actors on
+   luro_direct_3d. The common clips are Idle, Walk, Run, Act and Fear. Use time and position keys
+   to move in-place animations. Preview with times before saving and use autoplay for game entry.
+4. For ready-to-run scenes see examples/world3d/cinema. These files use no external service.

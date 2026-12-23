@@ -5,7 +5,7 @@ use luro_render::SkinnedAsset;
 
 pub(super) fn definitions() -> Vec<Value> {
     vec![
-        json!({"name":"luro_set_character_3d","description":"Attach an animated humanoid to the existing third-person Player. Omit mesh_uri for Kaze (built in) or supply an animated GLB generated with luro_model_3d. Returns available clips and missing actions. preview validates without saving.",
+        json!({"name":"luro_set_character_3d","description":"Attach an animated humanoid to the existing third-person Player. Omit mesh_uri for Kaze (built in) or use a mesh_uri from luro_library_3d (query humanoid) or a project GLB from luro_model_3d. Returns available clips and missing actions. preview validates without saving.",
         "inputSchema":{"type":"object","required":["scene_path"],"additionalProperties":false,"properties":{
             "scene_path":{"type":"string"},"mesh_uri":{"type":"string"},"walk_speed":{"type":"number","minimum":0.1,"maximum":30},"preview":{"type":"boolean"}
         }}}),

@@ -135,7 +135,7 @@ impl LuroEditorApp {
         if !is_2d && self.library_open {
             if let Some(rs)=render_state {
                 let category=self.library_category.clone();
-                for asset in luro_render::library::ASSETS.iter().filter(|a|
+                for asset in luro_render::library::all().filter(|a|
                     (filter.is_empty() && a.category==category) || (!filter.is_empty() && a.matches(&filter))) {
                     let tid=self.ensure_asset_thumbnail(rs,asset.uri,asset.uri,[1.;4]);
                     thumb_ids.insert(asset.uri.into(),tid);
@@ -262,7 +262,7 @@ impl LuroEditorApp {
             ui.weak("Clic para usar el personaje o colocar un objeto. Arrastra un personaje para añadir un actor independiente.");
             egui::ScrollArea::horizontal().id_salt("shared_assets").show(ui,|ui|{
                 ui.horizontal(|ui|{
-                    for asset in luro_render::library::ASSETS {
+                    for asset in luro_render::library::all() {
                         if (filter.is_empty() && self.library_category!=asset.category) || (!filter.is_empty() && !asset.matches(&filter)) {continue;}
                         let character=asset.character();
                         let color=if character{egui::Color32::from_rgb(103,223,205)}else{egui::Color32::from_rgb(246,188,91)};
@@ -969,7 +969,7 @@ impl LuroEditorApp {
                                 egui::ComboBox::from_id_salt("start_character").selected_text(&self.hub_character)
                                     .width(90.0).show_ui(ui,|ui|{
                                         ui.selectable_value(&mut self.hub_character,"Clásico".into(),"Clásico");
-                                        for a in luro_render::library::ASSETS.iter().filter(|a|a.character()) {
+                                        for a in luro_render::library::all().filter(|a|a.character()) {
                                             ui.selectable_value(&mut self.hub_character,a.name.into(),a.name);
                                         }
                                     });
@@ -1010,7 +1010,7 @@ impl LuroEditorApp {
                                 let mut plan = luro_ai::world3d::World3d::from_prompt(&self.hub_brief);
                                 plan.seed = self.hub_seed;
                                 let mut scene = plan.build(proj_name);
-                                if let Some(actor) = luro_render::library::ASSETS.iter().find(|a|
+                                if let Some(actor) = luro_render::library::all().find(|a|
                                     a.character() && a.name==self.hub_character && plan.gameplay==luro_ai::world3d::Gameplay::Adventure) {
                                     if let Err(err) = scene.set_character(actor.uri, Some(3.1)) {
                                         self.toast(err);

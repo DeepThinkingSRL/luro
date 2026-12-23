@@ -1,0 +1,7 @@
+name = "Cinema Studio"
+version = "0.1.0"
+engine_version = "0.2.0-alpha.1"
+default_mode = "d3"
+entry_scene = "scenes/cast.lscene"
+fixed_timestep_hz = 60
+ai_budget_mode = "balanced"

@@ -575,7 +575,7 @@ impl LuroEditorApp {
             ui.add_enabled_ui(editing, |ui| {
                 egui::ComboBox::from_id_salt("character_select").selected_text("Cambiar modelo")
                     .show_ui(ui, |ui| {
-                        for a in luro_render::library::ASSETS.iter().filter(|a|a.character()) {
+                        for a in luro_render::library::all().filter(|a|a.character()) {
                             if ui.selectable_label(uri == a.uri,format!("{} · 12 movimientos",a.name)).clicked() {
                                 change=Some(a.uri.into());
                             }

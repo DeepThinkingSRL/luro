@@ -7,7 +7,7 @@ pub(super) fn definitions() -> Vec<Value> {
     let v = json!({"type":"array","minItems":3,"maxItems":3,"items":{"type":"number"}});
     vec![
         score_definition(),
-        json!({"name":"luro_library_3d","description":"Search bundled reusable assets in Spanish or English. Use mesh_uri with luro_place_model_3d, or luro_set_character_3d for a player. recipe returns editable Blender JSON for id. save copies a project GLB to personal Vault. install copies a personal id into a project.",
+        json!({"name":"luro_library_3d","description":"Search bundled reusable assets in Spanish or English. Use mesh_uri with luro_place_model_3d, or luro_set_character_3d for a player. Search humanoid for Mara, Elias and Hollow. recipe returns Blender parts or a bundled_humanoid manifest with clips, bones and source. save copies a project GLB to personal Vault. install copies a personal id into a project.",
         "inputSchema":{"type":"object","properties":{"op":{"enum":["search","recipe","save","install"]},"query":{"type":"string"},"id":{"type":"string"},"project_dir":{"type":"string"},"mesh_uri":{"type":"string"}}}}),
         json!({"name":"luro_direct_3d","description":"Direct a 3D film. Use dialogue for automatic two-person coverage, or provide cameras or a camera_move (orbit/follow/dolly_zoom/crane) and optional actors to replace the timeline. Each actor target is a unique existing entity name. Keys are absolute world positions in metres, yaw degrees, time seconds. Set cuts to camera key times for hard cuts. Omit direction inputs to review existing track. preview=true never saves. times returns 1–6 storyboard frames per format. For both, horizontal frames precede vertical. Use the same framing when exporting.",
             "inputSchema":{"type":"object","required":["scene_path"],"properties":{
@@ -35,7 +35,7 @@ pub(super) fn definitions() -> Vec<Value> {
 }
 
 pub(super) fn search(query: &str) -> Vec<Value> {
-    library::ASSETS.iter().filter(|a|a.matches(query)).map(|a|json!({
+    library::all().filter(|a|a.matches(query)).map(|a|json!({
         "id":a.id,"name":a.name,"category":a.category,"mesh_uri":a.uri,"animated":a.character()
     })).collect()
 }
