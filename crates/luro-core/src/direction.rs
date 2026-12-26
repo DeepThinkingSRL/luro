@@ -38,6 +38,11 @@ pub struct ActorSample<'a> {
 
 impl ActorTrack {
     pub fn sample(&self, time: f32, scale: Vec3) -> Option<ActorSample<'_>> {
+        self.sample_with_crossfade(time, scale, 0.10)
+    }
+
+    /// Same as [`Self::sample`] with an explicit clip crossfade in seconds.
+    pub fn sample_with_crossfade(&self, time: f32, scale: Vec3, crossfade: f32) -> Option<ActorSample<'_>> {
         let i = self
             .keys
             .partition_point(|k| k.time <= time)
@@ -86,7 +91,7 @@ impl ActorTrack {
             clip: &a.clip,
             seconds: clock(start, i),
             previous,
-            mix: ((time - self.keys[start].time) / 0.10).clamp(0.0, 1.0),
+            mix: ((time - self.keys[start].time) / crossfade.max(1e-3)).clamp(0.0, 1.0),
         })
     }
 }

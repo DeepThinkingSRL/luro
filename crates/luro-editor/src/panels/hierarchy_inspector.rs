@@ -835,6 +835,9 @@ impl LuroEditorApp {
         };
 
         let multi_count = self.session.all_selected().len();
+        let current_name = self.world.ecs.get::<&Name>(entity).map(|n| n.0.clone()).unwrap_or_default();
+        let referenced = luro_editor::cinema_edit::is_referenced(&self.world, &current_name);
+        let mut rename_commit: Option<String> = None;
         let card_frame = egui::Frame::none()
             .fill(egui::Color32::from_rgb(24, 29, 40))
             .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(38, 46, 64)))
@@ -855,8 +858,38 @@ impl LuroEditorApp {
                             .show(ui, |ui| {
                                 ui.label(egui::RichText::new(tag).strong().size(10.0).color(egui::Color32::WHITE));
                             });
-                        ui.add(egui::TextEdit::singleline(&mut name.0).desired_width(f32::INFINITY));
+                        if referenced {
+                            if self.cinema_ui.rename.as_ref().map(|r| r.0) != Some(sel_uuid) {
+                                self.cinema_ui.rename = Some((sel_uuid, name.0.clone()));
+                            }
+                            if let Some((_, buf)) = self.cinema_ui.rename.as_mut() {
+                                let resp = ui
+                                    .add(egui::TextEdit::singleline(buf).desired_width(f32::INFINITY))
+                                    .on_hover_text(luro_editor::cinema_i18n::tr("cinema.rename.hint"));
+                                if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                    rename_commit = Some(buf.clone());
+                                }
+                            }
+                        } else {
+                            ui.add(egui::TextEdit::singleline(&mut name.0).desired_width(f32::INFINITY));
+                        }
                     });
+                    if referenced {
+                        ui.horizontal_wrapped(|ui| {
+                            if ui
+                                .small_button(luro_editor::cinema_i18n::tr("cinema.rename.apply"))
+                                .on_hover_text(luro_editor::cinema_i18n::tr("cinema.rename.hint"))
+                                .clicked()
+                            {
+                                rename_commit = self.cinema_ui.rename.as_ref().map(|r| r.1.clone());
+                            }
+                        });
+                    }
+                }
+                if let Some(new) = rename_commit.take() {
+                    self.commit_cinema_rename(sel_uuid, &current_name, &new);
+                } else if !referenced {
+                    self.guard_live_rename(entity, &current_name);
                 }
                 if multi_count > 1 {
                     ui.label(

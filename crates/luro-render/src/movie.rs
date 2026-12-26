@@ -9,7 +9,22 @@ use std::{
 
 mod layout;
 pub(crate) mod lens;
+pub mod program;
 pub use layout::{export_batch, preview_camera, Framing, VideoFormat, VideoOutput};
+
+/// The camera an exported frame uses at `time` for an output of `aspect` (width / height):
+/// the shot framing of the authored keys plus the lens handheld drift, as in offline capture.
+/// Read-only; used by preflight projection checks.
+pub fn frame_camera(
+    track: &luro_core::CinematicTrack,
+    time: f32,
+    aspect: f32,
+    framing: Framing,
+) -> Result<ViewportCamera, String> {
+    let mut camera = layout::CameraSampler::default().camera(track, time, aspect, framing)?;
+    let _ = lens::apply(&mut camera, luro_core::PostProcessSettings::default(), track, time);
+    Ok(camera)
+}
 pub fn validate(doc: &SceneDocument) -> Result<f32, String> {
     let track = doc
         .cinematic_track
@@ -107,11 +122,169 @@ pub fn validate(doc: &SceneDocument) -> Result<f32, String> {
             last = key.time;
         }
     }
+    track.validate_acting(&|n| doc.entities.iter().any(|e| e.name == n))?;
+    for acting in &track.acting {
+        let mesh = doc
+            .entities
+            .iter()
+            .find(|e| e.name == acting.target)
+            .and_then(|e| e.mesh.as_ref())
+            .ok_or_else(|| format!("Acting actor {} requires a skinned mesh", acting.target))?;
+        let rig = if mesh.mesh_uri == "builtin://hero" {
+            SkinnedAsset::procedural_rigged_hero()
+        } else {
+            SkinnedAsset::load_character(crate::model_uri(&world, &mesh.mesh_uri))?
+        };
+        rig.check_acting(acting)?;
+        for m in &acting.motions {
+            crate::mocap::load_clip(&crate::motion_uri(&world, &m.source), &m.clip, &rig, &m.bones)
+                .map_err(|e| format!("{} motion {}: {e}", acting.target, m.source))?;
+        }
+    }
+    track.validate_facial()?;
+    for layer in &track.facial {
+        let mesh = doc
+            .entities
+            .iter()
+            .find(|e| e.name == layer.target)
+            .and_then(|e| e.mesh.as_ref())
+            .ok_or_else(|| format!("Facial actor {} requires a skinned mesh", layer.target))?;
+        let rig = if mesh.mesh_uri == "builtin://hero" {
+            SkinnedAsset::procedural_rigged_hero()
+        } else {
+            SkinnedAsset::load_character(crate::model_uri(&world, &mesh.mesh_uri))?
+        };
+        rig.check_facial(layer)?;
+    }
+    track.validate_presence(&|n| doc.entities.iter().any(|e| e.name == n))?;
+    for layer in &track.presence {
+        let mesh = doc
+            .entities
+            .iter()
+            .find(|e| e.name == layer.target)
+            .and_then(|e| e.mesh.as_ref())
+            .ok_or_else(|| format!("Presence actor {} requires a skinned mesh", layer.target))?;
+        let rig = if mesh.mesh_uri == "builtin://hero" {
+            SkinnedAsset::procedural_rigged_hero()
+        } else {
+            SkinnedAsset::load_character(crate::model_uri(&world, &mesh.mesh_uri))?
+        };
+        rig.check_presence(layer)?;
+    }
+    track.validate_secondary()?;
+    for secondary in &track.secondary {
+        let mesh = doc
+            .entities
+            .iter()
+            .find(|e| e.name == secondary.target)
+            .and_then(|e| e.mesh.as_ref())
+            .ok_or_else(|| format!("Secondary actor {} requires a skinned mesh", secondary.target))?;
+        let rig = if mesh.mesh_uri == "builtin://hero" {
+            SkinnedAsset::procedural_rigged_hero()
+        } else {
+            SkinnedAsset::load_character(crate::model_uri(&world, &mesh.mesh_uri))?
+        };
+        rig.check_secondary(secondary)?;
+    }
+    track.validate_strands()?;
+    for strands in &track.strands {
+        let mesh = doc
+            .entities
+            .iter()
+            .find(|e| e.name == strands.target)
+            .and_then(|e| e.mesh.as_ref())
+            .ok_or_else(|| format!("Strand actor {} requires a skinned mesh", strands.target))?;
+        let rig = if mesh.mesh_uri == "builtin://hero" {
+            SkinnedAsset::procedural_rigged_hero()
+        } else {
+            SkinnedAsset::load_character(crate::model_uri(&world, &mesh.mesh_uri))?
+        };
+        rig.check_strands(strands)?;
+        let shared = track.secondary_for(&strands.target).and_then(|secondary| {
+            secondary.chains.iter().flat_map(|c| &c.bones).find(|b| {
+                strands
+                    .strands
+                    .iter()
+                    .flat_map(|s| &s.bones)
+                    .any(|s| s.eq_ignore_ascii_case(b))
+            })
+        });
+        if let Some(bone) = shared {
+            return Err(format!(
+                "Bone {bone} of {} is driven by both secondary chains and strands; use one",
+                strands.target
+            ));
+        }
+    }
+    track.validate_garments()?;
+    for g in &track.garments {
+        let mesh = doc
+            .entities
+            .iter()
+            .find(|e| e.name == g.target)
+            .and_then(|e| e.mesh.as_ref())
+            .filter(|m| m.mesh_uri != "builtin://hero")
+            .ok_or_else(|| format!("Garment fit actor {} requires a skinned GLB mesh", g.target))?;
+        let uri = crate::model_uri(&world, &mesh.mesh_uri);
+        let rig = SkinnedAsset::load_character(&uri)?;
+        crate::garment_fit::prepared(&uri, &rig, g)?;
+    }
+    track.validate_footing()?;
+    track.validate_terrain()?;
+    for footing in &track.footing {
+        let mesh = doc
+            .entities
+            .iter()
+            .find(|e| e.name == footing.target)
+            .and_then(|e| e.mesh.as_ref())
+            .ok_or_else(|| format!("Footing actor {} requires a skinned mesh", footing.target))?;
+        let rig = if mesh.mesh_uri == "builtin://hero" {
+            SkinnedAsset::procedural_rigged_hero()
+        } else {
+            SkinnedAsset::load_character(crate::model_uri(&world, &mesh.mesh_uri))?
+        };
+        rig.check_footing(footing)?;
+    }
+    if let Some(lighting) = &track.lighting {
+        lighting.validate(&|n| doc.entities.iter().any(|e| e.name == n))?;
+    }
+    if let Some(stage) = &doc.cinema_stage {
+        stage.validate(&|n| doc.entities.iter().any(|e| e.name == n))?;
+    }
+    if let Some(atmosphere) = &doc.cinema_atmosphere {
+        atmosphere.validate()?;
+    }
+    if let Some(materials) = &doc.cinema_materials {
+        materials.validate(&|n| doc.entities.iter().any(|e| e.name == n))?;
+    }
+    if let Some(finish) = &doc.cinema_finish {
+        finish.validate()?;
+        finish.check_track(Some(track))?;
+    }
+    for att in &doc.attachments {
+        if doc.entities.iter().filter(|e| e.name == att.entity).count() != 1 {
+            return Err(format!("Attachment entity {} must exist exactly once", att.entity));
+        }
+        let mesh = doc
+            .entities
+            .iter()
+            .find(|e| e.name == att.actor)
+            .and_then(|e| e.mesh.as_ref())
+            .ok_or_else(|| format!("Attachment actor {} requires a skinned mesh", att.actor))?;
+        let rig = if mesh.mesh_uri == "builtin://hero" {
+            SkinnedAsset::procedural_rigged_hero()
+        } else {
+            SkinnedAsset::load_character(crate::model_uri(&world, &mesh.mesh_uri))?
+        };
+        crate::attach::check(&rig, att)?;
+    }
+    crate::pen::check_reach(doc)?;
+    crate::contact::check_reach(doc)?;
     track.score.validate(track)?;
     Ok(duration)
 }
 
-fn frames(
+pub(crate) fn frames(
     doc: &SceneDocument,
     times: &[f32],
     width: u32,

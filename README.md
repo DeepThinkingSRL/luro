@@ -4,6 +4,21 @@ Luro Engine (**Lu**au + **R**ust + **O**pen) is an open-source 2D and 3D game en
 Rust. It includes a visual editor, a standalone runtime, a CLI and an MCP server, with local-first,
 optional AI assistance. Part of [DeepThinking](https://deepthinking.do).
 
+## Cinema Studio (08–47)
+
+Start with the [studio guide](crates/luro-mcp/studio/README.md) and its editable recipes.
+Use luro_library_3d to validate character and prop manifests, luro_direct_3d to plan acting,
+contacts, shots and focus, then luro_export_video for preflight and assembly. The editor
+and renderer share timeline data. No external model service is required for playback.
+
+- For close-ups, try [facial acting](crates/luro-mcp/studio/facial-closeup.json). The rig
+  must supply compatible bones or morphs; verify rendered frames as well as pose tests.
+- For lighting, weather, surfaces and final grading, see the mirror, storm, materials and
+  finish recipes. Review camera coverage in each target aspect ratio.
+- Cinema 46–47 adds gait diagnostics, optional grounded strides and experimental lower
+  garment fitting. An audit is not a correction; inspect the actual costume in motion.
+  See [technical limits](CONTEXT.md#known-debt) before relying on these features.
+
 ## Run locally
 
 Requires [Rust](https://rustup.rs/) (current stable). On Linux, install the audio and windowing

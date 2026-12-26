@@ -1,0 +1,22 @@
+{
+  "about": "Mara runs, brakes, backpedals to a chair while facing forward, sits and stands up (Cinema 35). 1) Save each manifest as <project>/assets/library/<file name>. 2) Send the requests in order with project_dir set to the project folder; for luro_direct_3d, set scene_path to <project>/scenes/camp.lscene. Staging: Mara's root (pelvis) starts at [0,0.85,0] facing +Z, feet at Y=0. The seat surface centre is [0,0.45,6.6] and the seated actor faces +Z (yaw 0); the built-in bench under it is visual only (its own height is not read; the seat height comes from seat.position). Sitting needs the actor at the seat's stand point, 0.85 thigh lengths in front of the seat centre (about [0,0.85,6.95] for Mara; a refused request names the exact point). Moves from 0.5 s: run to [0,6] at 3.5 m/s reaching full speed over 0.8 s with stride-matched Run/Walk rates, brake to rest over 1.8 m (deceleration below 7 m/s^2), backpedal to the stand point at 0.8 m/s with procedural planted steps and a slight knee bend, sit over 1.4 s (hips travel back over the seat, then lower; both ankles stay planted by leg IK) and hold 1 s, stand over 1.4 s and hold 0.5 s. meta.choreography reports top speed, peak root acceleration, planted step errors, hips above the seat, knee bend and foot slide on the drawn pose. Limits: the torso does not lean forward when sitting or standing and there is no braking lean (the root has no pitch); run and brake use the rig's in-place clips at matched rates, so feet can still slide slightly during them unless plant_feet adds footing_auto; backpedal and recoil steps are simple low arcs; no collision with the chair.",
+  "manifests": {
+    "mara_family.json": {"schema": "luro.asset/1", "id": "mara_family", "kind": "character", "name": "Mara", "tags": ["humanoid"], "mesh": "builtin://mara"},
+    "chair.json": {"schema": "luro.asset/1", "id": "chair", "kind": "environment_set", "name": "Chair", "tags": ["prop", "seat"],
+      "pieces": [{"mesh": "builtin://bench", "name": "seat"}]}
+  },
+  "requests": [
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "mara_family", "scene": "scenes/camp.lscene", "name": "Mara", "position": [0, 0.85, 0]}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "chair", "scene": "scenes/camp.lscene", "name": "Chair", "position": [0, 0, 6.6]}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "Back to the chair", "preview": false, "times": [1.5, 3.0, 4.6, 6.5, 9.0],
+      "cameras": [{"time": 0, "camera_pos": [-6.5, 1.6, 3.5], "camera_target": [0, 0.9, 3.8], "fov_degrees": 55},
+                  {"time": 10, "camera_pos": [-6.5, 1.6, 3.5], "camera_target": [0, 0.9, 3.8], "fov_degrees": 55}],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [0, 0.85, 0], "yaw": 0, "clip": "Idle"}]}],
+      "choreography": {"locomotion": [{"actor": "Mara", "start": 0.5, "moves": [
+        {"kind": "run", "to": [0, 6], "speed": 3.5, "accel": 0.8},
+        {"kind": "brake", "distance": 1.8},
+        {"kind": "backpedal", "to": [0, 6.95], "speed": 0.8},
+        {"kind": "sit", "seat": {"position": [0, 0.45, 6.6], "yaw": 0}, "duration": 1.4, "hold": 1.0},
+        {"kind": "stand", "duration": 1.4, "hold": 0.5}]}]}}}
+  ]
+}

@@ -32,6 +32,18 @@ struct FrameUniforms {
     render_flags: vec4<f32>,
     // x = hdri_blend (0=procedural, 1=HDRI), y = hdri_exposure, z = ssao_strength, w = fxaa_enabled
     hdri_params: vec4<f32>,
+    // x = cinematic shadow softness (0 keeps the legacy filter), y = shadow fade (1 - strength),
+    // z = shadow bias multiplier minus 1 (0 keeps the legacy bias), w unused
+    cine_params: vec4<f32>,
+    // Cinema 41 rig: xyz = direction toward the light, w = enabled; colors are radiance.
+    rig_fill: vec4<f32>,
+    rig_fill_color: vec4<f32>,
+    rig_rim: vec4<f32>,
+    rig_rim_color: vec4<f32>,
+    // rgb = ambient color * level, w = 1 + level (0 keeps the legacy ambient)
+    rig_ambient: vec4<f32>,
+    // Cinema 42 reflection pass: plane normal and offset; zero outside that pass.
+    mirror_plane: vec4<f32>,
 };
 
 struct ShadowCascadeUniform {
@@ -374,7 +386,7 @@ fn vs_mesh(in: MeshVertexIn, inst: InstanceIn) -> MeshVertexOut {
                              dot(model[1].xyz, model[1].xyz),
                              dot(model[2].xyz, model[2].xyz));
     let local_n = in.normal / max(scale_sq, vec3<f32>(1e-10));
-    out.world_normal = select((model * vec4<f32>(local_n, 0.0)).xyz, in.normal, surface_mode > 4.5);
+    out.world_normal = select((model * vec4<f32>(local_n, 0.0)).xyz, in.normal, surface_mode > 4.5 && surface_mode < 6.5);
     out.uv = in.uv;
     out.color = in.color;
     out.base_color = inst.base_color;
@@ -477,8 +489,9 @@ fn sample_cascade_pcf(
     lvp: mat4x4<f32>,
     bias: f32,
     angle: f32,
+    bias_scale: f32,
 ) -> vec2<f32> {
-    let biased_pos = world_pos + normal * (0.032 + f32(layer) * 0.028);
+    let biased_pos = world_pos + normal * (0.032 + f32(layer) * 0.028) * bias_scale;
     let light_clip = lvp * vec4<f32>(biased_pos, 1.0);
     let proj = light_clip.xyz / max(light_clip.w, 1e-5);
     let uv = vec2<f32>(proj.x * 0.5 + 0.5, 0.5 - proj.y * 0.5);
@@ -518,9 +531,13 @@ fn sample_csm_shadow(world_pos: vec3<f32>, normal: vec3<f32>, pixel: vec2<f32>) 
         return vec2<f32>(1.0, 0.0);
     }
     let angle = ign_noise(pixel) * 6.2831853;
-    let c0 = sample_cascade_pcf(world_pos, normal, 0, frame.light_view_proj_0, 0.00055, angle);
-    let c1 = sample_cascade_pcf(world_pos, normal, 1, frame.light_view_proj_1, 0.00095, angle);
-    let c2 = sample_cascade_pcf(world_pos, normal, 2, frame.light_view_proj_2, 0.0016, angle);
+    // Cinematic softness widens the Poisson kernel up to 4x; 0 multiplies by exactly 1.
+    let soft = 1.0 + clamp(frame.cine_params.x, 0.0, 1.0) * 3.0;
+    // Rig bias multiplier; 1 exactly without a rig.
+    let bm = 1.0 + frame.cine_params.z;
+    let c0 = sample_cascade_pcf(world_pos, normal, 0, frame.light_view_proj_0, 0.00055 * soft * bm, angle, bm);
+    let c1 = sample_cascade_pcf(world_pos, normal, 1, frame.light_view_proj_1, 0.00095 * soft * bm, angle, bm);
+    let c2 = sample_cascade_pcf(world_pos, normal, 2, frame.light_view_proj_2, 0.0016 * soft * bm, angle, bm);
 
     if (c0.y > 0.5) {
         return vec2<f32>(c0.x, 0.0);
@@ -534,12 +551,99 @@ fn sample_csm_shadow(world_pos: vec3<f32>, normal: vec3<f32>, pixel: vec2<f32>) 
     return vec2<f32>(1.0, 2.0);
 }
 
+// Cinema 44 material profiles. 0 none, 1 skin, 2 hair, 3 cloth, 4 metal, 5 glass.
+fn cine_profile(mode: f32) -> i32 {
+    if (mode > 6.5 && mode < 11.5) {
+        return i32(mode + 0.5) - 6;
+    }
+    return 0;
+}
+
+// Kajiya-Kay strand highlight around tangent t.
+fn strand_spec(t: vec3<f32>, h: vec3<f32>, e: f32) -> f32 {
+    let th = dot(t, h);
+    return pow(sqrt(max(1.0 - th * th, 0.0)), e);
+}
+
+// One light on a surface. Without a profile (or for metal) this is exactly evaluate_pbr_light.
+fn eval_light(profile: i32, strength: f32, albedo: vec3<f32>, n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, radiance: vec3<f32>, metallic: f32, roughness: f32, f0: vec3<f32>) -> vec3<f32> {
+    if (profile == 0 || profile == 4) {
+        return evaluate_pbr_light(albedo, n, v, l, radiance, metallic, roughness, f0);
+    }
+    if (profile == 5) {
+        // Glass reflects only; its color comes from the transmission draw.
+        return evaluate_pbr_light(vec3<f32>(0.0), n, v, l, radiance, 0.0, roughness, vec3<f32>(0.04));
+    }
+    let ndl = dot(n, l);
+    let ndv = max(dot(n, v), 0.001);
+    let h = normalize(v + l);
+    if (profile == 1) {
+        // Skin: wrapped diffuse, a warm band at the terminator, broad and weak highlights.
+        let w = 0.5 * strength;
+        let wrap = max((ndl + w) / (1.0 + w), 0.0);
+        let band = clamp(wrap - max(ndl, 0.0), 0.0, 1.0) * strength;
+        let diffuse = albedo / PI * (vec3<f32>(wrap) + band * vec3<f32>(0.9, 0.3, 0.18));
+        var spec = vec3<f32>(0.0);
+        if (ndl > 0.0001) {
+            let r = max(roughness, 0.45);
+            let f = fresnel_schlick(max(dot(h, v), 0.0), vec3<f32>(0.028));
+            spec = distribution_ggx(n, h, r) * geometry_smith(n, v, l, r) * f / max(4.0 * ndv * ndl, 0.001) * ndl * 0.5;
+        }
+        return (diffuse + spec) * radiance;
+    }
+    if (profile == 2) {
+        // Hair: strands assumed to run down the surface (world up projected on it).
+        let up = vec3<f32>(0.0, 1.0, 0.0);
+        var t = up - n * dot(n, up);
+        if (dot(t, t) < 1e-4) {
+            t = vec3<f32>(1.0, 0.0, 0.0) - n * n.x;
+        }
+        t = normalize(t);
+        let e1 = mix(300.0, 24.0, roughness);
+        let lit = max(ndl, 0.0);
+        let s1 = strand_spec(normalize(t + n * 0.1), h, e1);
+        let s2 = strand_spec(normalize(t - n * 0.15), h, e1 * 0.25);
+        let spec = (vec3<f32>(s1) * 0.35 + albedo * s2 * 1.2) * strength * lit;
+        let diffuse = albedo / PI * max((ndl + 0.25) / 1.25, 0.0);
+        return (diffuse + spec) * radiance;
+    }
+    // Cloth: soft wrapped diffuse plus a grazing fiber sheen (Charlie distribution).
+    let diffuse = albedo / PI * max((ndl + 0.2) / 1.2, 0.0);
+    var sheen = vec3<f32>(0.0);
+    if (ndl > 0.0001) {
+        let ndh = max(dot(n, h), 0.0);
+        let inv_r = 1.0 / max(roughness, 0.1);
+        let d = (2.0 + inv_r) * pow(max(1.0 - ndh * ndh, 0.0), 0.5 * inv_r) / (2.0 * PI);
+        let vis = 1.0 / max(4.0 * (ndl + ndv - ndl * ndv), 0.001);
+        sheen = sqrt(max(albedo, vec3<f32>(0.0))) * d * vis * strength * ndl;
+    }
+    return (diffuse + sheen) * radiance;
+}
+
+// Cinema 44 glass, first draw: multiplies what is behind by the per-channel transmission
+// (surface color x tint) x (1 - opacity) x (1 - Fresnel). The albedo texture is ignored here.
+@fragment
+fn fs_glass_transmit(in: MeshVertexOut) -> @location(0) vec4<f32> {
+    let tint = clamp(in.base_color.rgb * in.color.rgb, vec3<f32>(0.0), vec3<f32>(1.0));
+    let n = normalize(in.world_normal);
+    let v = normalize(frame.camera_pos.xyz - in.world_pos);
+    let f = 0.04 + 0.96 * pow(1.0 - clamp(abs(dot(n, v)), 0.0, 1.0), 5.0);
+    let opacity = clamp(in.material_flags.x, 0.0, 1.0);
+    return vec4<f32>(tint * (1.0 - opacity) * (1.0 - f), 1.0);
+}
+
 @fragment
 fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
     let tex_sample = textureSample(base_tex, base_sampler, in.uv);
     let map_sample = textureSample(normal_tex, base_sampler, in.uv).xyz * 2.0 - vec3<f32>(1.0);
     let albedo = tex_sample * in.base_color * in.color;
-    if (albedo.a < 0.02) {
+    // Cinema 42: the reflection pass clips geometry on or behind the mirror plane.
+    let mirror_plane = frame.mirror_plane;
+    if (dot(mirror_plane.xyz, mirror_plane.xyz) > 0.25 && dot(mirror_plane.xyz, in.world_pos) + mirror_plane.w < 0.002) {
+        discard;
+    }
+    let is_mirror = in.material_flags.w > 5.5 && in.material_flags.w < 6.5;
+    if (albedo.a < 0.02 && !is_mirror) {
         discard;
     }
 
@@ -548,8 +652,13 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
     let debug_mode = i32(frame.render_flags.y + 0.5);
 
     let geom_n = normalize(in.world_normal);
-    let n = perturb_normal(geom_n, in.world_pos, in.uv, mix(vec3<f32>(0.0, 0.0, 1.0), map_sample, 0.62));
+    var n = perturb_normal(geom_n, in.world_pos, in.uv, mix(vec3<f32>(0.0, 0.0, 1.0), map_sample, 0.62));
     let v = normalize(frame.camera_pos.xyz - in.world_pos);
+    // Cinema 44 glass is two-sided: its back faces are shaded with the normal toward the eye
+    // (otherwise grazing Fresnel would mirror the whole sky on them).
+    if (cine_profile(in.material_flags.w) == 5 && dot(n, v) < 0.0) {
+        n = -n;
+    }
     let l = normalize(-frame.light_dir.xyz);
 
     if (debug_mode == 1) {
@@ -616,7 +725,8 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
         out_alpha = mix(0.84, 0.96, fresnel);
     } else {
         let csm = sample_csm_shadow(in.world_pos, geom_n, in.clip_position.xy);
-        let shadow = csm.x;
+        // Rig shadow strength; a fade of 0 returns csm.x exactly.
+        let shadow = mix(1.0, csm.x, 1.0 - frame.cine_params.y);
         let cascade_id = csm.y;
         if (debug_mode == 3) {
             return vec4<f32>(vec3<f32>(shadow), 1.0);
@@ -631,10 +741,16 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
             return vec4<f32>(tint * (0.45 + 0.55 * shadow), 1.0);
         }
 
-        let metallic = clamp(in.material_flags.x, 0.0, 1.0);
+        // Cinema 44 profiles (modes 7 to 11): x holds the profile strength or glass opacity.
+        let profile = cine_profile(surface_mode);
+        let pstrength = clamp(in.material_flags.x, 0.0, 1.0);
+        var metallic = clamp(in.material_flags.x, 0.0, 1.0);
+        if (profile > 0 && profile != 4) {
+            metallic = 0.0;
+        }
         var surf_albedo = albedo.rgb;
         var roughness = clamp(in.material_flags.y, 0.05, 1.0);
-        if (surface_mode > 4.5) {
+        if (surface_mode > 4.5 && surface_mode < 5.5) {
             // World-space procedural terrain splatting (macro grass variation + rock strata + alpine snow)
             let macro_n = noise2d(in.world_pos.xz * 0.16);
             let detail_n = noise2d(in.world_pos.xz * 0.78);
@@ -653,7 +769,7 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
 
         // 1. Directional Sun (Cook-Torrance GGX + CSM Soft Shadows)
         let sun_radiance = frame.light_color.rgb * frame.light_color.w * 1.45;
-        let sun_direct = evaluate_pbr_light(surf_albedo, n, v, l, sun_radiance, metallic, roughness, f0) * shadow;
+        let sun_direct = eval_light(profile, pstrength, surf_albedo, n, v, l, sun_radiance, metallic, roughness, f0) * shadow;
 
         // 2. Up to 128 Dynamic Point Lights via GPU Storage Buffer (fast distance culling!)
         var point_contrib = vec3<f32>(0.0);
@@ -675,8 +791,20 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
                     spot_atten = smoothstep(pl.spot_params.x, pl.dir_inner.w, cos_theta);
                 }
                 let pl_rad = pl.color_intensity.rgb * pl.color_intensity.w * 2.2 * atten * spot_atten;
-                point_contrib += evaluate_pbr_light(surf_albedo, n, v, pl_dir, pl_rad, metallic, roughness, f0);
+                point_contrib += eval_light(profile, pstrength, surf_albedo, n, v, pl_dir, pl_rad, metallic, roughness, f0);
             }
+        }
+
+        // Cinema 41: photographic fill and rim (directional, no shadows).
+        var rig_contrib = vec3<f32>(0.0);
+        if (frame.rig_fill.w > 0.5) {
+            rig_contrib += eval_light(profile, pstrength, surf_albedo, n, v, normalize(frame.rig_fill.xyz), frame.rig_fill_color.rgb, metallic, roughness, f0);
+        }
+        if (frame.rig_rim.w > 0.5) {
+            let lr = normalize(frame.rig_rim.xyz);
+            let edge = pow(1.0 - ndotv, 3.0) * clamp(dot(n, lr) + 0.35, 0.0, 1.0);
+            rig_contrib += eval_light(profile, pstrength, surf_albedo, n, v, lr, frame.rig_rim_color.rgb, metallic, roughness, f0)
+                + surf_albedo * frame.rig_rim_color.rgb * edge * 0.5;
         }
 
         // 3. Hemisphere Sky GI + HDRI / Procedural Split-Sum Specular IBL
@@ -687,17 +815,36 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
         let ground_gi = frame.ambient_color.rgb * 0.70 + vec3<f32>(0.055, 0.062, 0.075);
         let proc_irrad = mix(ground_gi, sky_gi, hemi);
         let hdri_irrad = sample_sky_ibl(n, 0.88);
-        let irradiance = mix(proc_irrad, hdri_irrad, clamp(frame.hdri_params.x * 0.85, 0.0, 0.85));
+        var irradiance = mix(proc_irrad, hdri_irrad, clamp(frame.hdri_params.x * 0.85, 0.0, 0.85));
+        if (frame.rig_ambient.w > 0.5) {
+            irradiance = frame.rig_ambient.rgb * mix(0.55, 1.0, hemi) * 2.0;
+        }
         let diffuse_ibl = kd_ibl * surf_albedo * irradiance * 1.15;
 
         let refl_dir = reflect(-v, n);
         let prefiltered = sample_sky_ibl(refl_dir, roughness);
-        let spec_ibl = prefiltered * f_ibl * (1.0 - roughness * 0.65) * 0.78;
+        var spec_ibl = prefiltered * f_ibl * (1.0 - roughness * 0.65) * 0.78;
+        if (frame.rig_ambient.w > 0.5) {
+            spec_ibl *= clamp(frame.rig_ambient.w - 1.0, 0.0, 1.0);
+        }
 
+        // Skin keeps restrained reflections; cloth has no sharp ones.
+        if (profile == 1) {
+            spec_ibl *= 0.45;
+        }
+        if (profile == 3) {
+            spec_ibl *= 0.25;
+        }
         let height_ao = clamp(0.76 + 0.24 * clamp(in.world_pos.y * 0.55, 0.0, 1.0), 0.76, 1.0);
         let rim = pow(1.0 - ndotv, 3.6) * 0.11 * frame.fog_params.rgb * (1.0 - roughness * 0.5);
 
-        final_rgb = (diffuse_ibl + spec_ibl) * height_ao + sun_direct + point_contrib + rim;
+        final_rgb = (diffuse_ibl + spec_ibl) * height_ao + sun_direct + point_contrib + rim + rig_contrib;
+        // Glass surface term, added over the transmission draw (fs_glass_transmit).
+        if (profile == 5) {
+            let fg = fresnel_schlick(ndotv, vec3<f32>(0.04));
+            final_rgb = prefiltered * fg + sun_direct + point_contrib + rig_contrib + surf_albedo * irradiance * pstrength * 0.25;
+            out_alpha = 1.0;
+        }
 
         if (surface_mode > 1.5 && surface_mode < 2.5) {
             let pulse = 0.88 + 0.15 * sin(frame.sky_params.w * 3.2);
@@ -705,7 +852,7 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
         }
 
         let fog_density = frame.fog_params.w;
-        if (fog_density > 0.0001 && frame.hdri_params.x < 0.5) {
+        if (fog_density > 0.0001 && frame.hdri_params.x < 0.5 && profile != 5) {
             let dist = length(frame.camera_pos.xyz - in.world_pos);
             let height_damp = exp(-max(in.world_pos.y, 0.0) * 0.045);
             let fog_factor = 1.0 - exp(-pow(dist * fog_density * (0.65 + 0.35 * height_damp), 1.55));
@@ -713,6 +860,19 @@ fn fs_mesh(in: MeshVertexOut) -> @location(0) vec4<f32> {
             let fog_col = frame.fog_params.rgb + frame.light_color.rgb * sun_scatter;
             final_rgb = mix(final_rgb, fog_col, clamp(fog_factor, 0.0, 0.88));
         }
+    }
+
+    // Cinema 42 mirror surface: the reflection pass rendered from the reflected camera,
+    // sampled at this pixel. Seen from behind (or without a reflection) it is a dark back.
+    if (is_mirror) {
+        let dims = vec2<f32>(textureDimensions(base_tex));
+        let suv = in.clip_position.xy / max(dims, vec2<f32>(1.0));
+        let facing = dot(geom_n, frame.camera_pos.xyz - in.world_pos) > 0.0;
+        var mirror_rgb = vec3<f32>(0.025, 0.025, 0.03);
+        if (in.material_flags.x > 0.5 && facing) {
+            mirror_rgb = textureSampleLevel(base_tex, base_sampler, suv, 0.0).rgb * in.base_color.rgb;
+        }
+        return vec4<f32>(mirror_rgb, 1.0);
     }
 
     if (selected > 0.5) {
@@ -809,6 +969,21 @@ struct PostParams {
     fx: vec4<f32>,
     // x = dof_strength, y = dof_focus_distance, z = dof_focus_range, w = stable film kernel
     dof: vec4<f32>,
+    // x = LUT blend (0 skips grading), y = LUT size
+    grade: vec4<f32>,
+    // rgb = fog color, w = extinction per metre (0 skips fog)
+    fog: vec4<f32>,
+    // xy = sun uv, z = shaft strength (0 skips), w = camera facing the sun
+    shafts: vec4<f32>,
+    // x = camera near, y = camera far
+    planes: vec4<f32>,
+    // Stage atmosphere fog: rgb color, w density per metre (0 skips)
+    stage_fog: vec4<f32>,
+    // x = start distance, y = base height, z = height falloff, w = max opacity
+    stage_fog_shape: vec4<f32>,
+    // xyz = camera position
+    eye: vec4<f32>,
+    inv_view_proj: mat4x4<f32>,
 };
 
 @group(0) @binding(0)
@@ -825,6 +1000,9 @@ var post_depth: texture_depth_2d;
 
 @group(0) @binding(4)
 var<uniform> post_params: PostParams;
+
+@group(0) @binding(5)
+var post_lut: texture_3d<f32>;
 
 struct PostOut {
     @builtin(position) clip_position: vec4<f32>,
@@ -1023,6 +1201,75 @@ fn apply_cinematic_dof(uv: vec2<f32>, pixel: vec2<f32>, center_rgb: vec3<f32>) -
     return acc / total_w;
 }
 
+fn camera_depth(raw: f32) -> f32 {
+    let near = max(post_params.planes.x, 0.001);
+    let far = max(post_params.planes.y, near + 0.001);
+    return (near * far) / max(far - raw * (far - near), 0.001);
+}
+
+// Depth fog plus radial light shafts toward the sun through unoccluded (sky) depth.
+fn apply_cinematic_fog(uv: vec2<f32>, color: vec3<f32>) -> vec3<f32> {
+    let dims_i = vec2<i32>(textureDimensions(post_depth));
+    let max_c = max(dims_i - vec2<i32>(1, 1), vec2<i32>(0, 0));
+    let px = clamp(vec2<i32>(uv * vec2<f32>(dims_i)), vec2<i32>(0, 0), max_c);
+    let raw = textureLoad(post_depth, px, 0);
+    let dist = select(camera_depth(raw), max(post_params.planes.y, 1.0), raw >= 0.9999);
+    let transmit = exp(-max(post_params.fog.w, 0.0) * dist);
+    var out = mix(post_params.fog.rgb, color, transmit);
+    let strength = clamp(post_params.shafts.z, 0.0, 2.0);
+    if (strength > 0.0 && post_params.shafts.w > 0.0) {
+        let sun = post_params.shafts.xy;
+        let delta = (uv - sun) / 32.0;
+        var p = uv;
+        var decay = 1.0;
+        var acc = 0.0;
+        for (var i = 0; i < 32; i++) {
+            p -= delta;
+            let q = clamp(vec2<i32>(clamp(p, vec2<f32>(0.0), vec2<f32>(1.0)) * vec2<f32>(dims_i)), vec2<i32>(0, 0), max_c);
+            acc += select(0.0, 1.0, textureLoad(post_depth, q, 0) >= 0.9999) * decay;
+            decay *= 0.95;
+        }
+        let falloff = clamp(1.0 - length(uv - sun) * 0.9, 0.0, 1.0);
+        out += post_params.fog.rgb * (acc / 32.0) * strength * falloff * post_params.shafts.w;
+    }
+    return out;
+}
+
+// Stage atmosphere fog (Cinema 43): integrates density along the view ray to the depth
+// buffer point, 16 midpoint steps after the start distance, with exponential height falloff.
+fn apply_stage_fog(uv: vec2<f32>, color: vec3<f32>) -> vec3<f32> {
+    let dims_i = vec2<i32>(textureDimensions(post_depth));
+    let max_c = max(dims_i - vec2<i32>(1, 1), vec2<i32>(0, 0));
+    let px = clamp(vec2<i32>(uv * vec2<f32>(dims_i)), vec2<i32>(0, 0), max_c);
+    let raw = textureLoad(post_depth, px, 0);
+    let h = post_params.inv_view_proj * vec4<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, min(raw, 0.99999), 1.0);
+    let p = h.xyz / h.w;
+    let eye = post_params.eye.xyz;
+    var dist = length(p - eye);
+    let dir = (p - eye) / max(dist, 0.00001);
+    if (raw >= 0.9999) {
+        dist = max(post_params.planes.y, 1.0);
+    }
+    let shape = post_params.stage_fog_shape;
+    let len = dist - shape.x;
+    if (len <= 0.0) {
+        return color;
+    }
+    let step = len / 16.0;
+    let from_y = eye.y + dir.y * shape.x;
+    var optical = 0.0;
+    for (var i = 0; i < 16; i++) {
+        var d = post_params.stage_fog.w;
+        if (shape.z > 0.0) {
+            let y = from_y + dir.y * step * (f32(i) + 0.5);
+            d = d * exp(clamp(-shape.z * (y - shape.y), -30.0, 30.0));
+        }
+        optical += d * step;
+    }
+    let opacity = min(1.0 - exp(-optical), shape.w);
+    return mix(color, post_params.stage_fog.rgb, opacity);
+}
+
 @fragment
 fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
     let centered = in.uv - vec2<f32>(0.5);
@@ -1038,6 +1285,12 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
     }
     let bloom = textureSample(post_tex_b, post_sampler, in.uv).rgb;
     var hdr = scene + bloom * max(post_params.tone.y, 0.0);
+    if (post_params.fog.w > 0.0 || post_params.shafts.z > 0.0) {
+        hdr = apply_cinematic_fog(in.uv, hdr);
+    }
+    if (post_params.stage_fog.w > 0.0) {
+        hdr = apply_stage_fog(in.uv, hdr);
+    }
 
     // Live Exposure + ACES Filmic Tone Mapping
     hdr = hdr * max(post_params.tone.x, 0.1);
@@ -1049,6 +1302,14 @@ fn fs_composite(in: PostOut) -> @location(0) vec4<f32> {
     hdr = clamp((hdr - vec3<f32>(0.5)) * contrast + vec3<f32>(0.5), vec3<f32>(0.0), vec3<f32>(1.0));
     let luma = dot(hdr, vec3<f32>(0.2126, 0.7152, 0.0722));
     hdr = clamp(mix(vec3<f32>(luma), hdr, clamp(post_params.tone.w, 0.0, 2.0)), vec3<f32>(0.0), vec3<f32>(1.0));
+
+    // Optional look: trilinear lookup in the baked 3D LUT, sampled at texel centers.
+    if (post_params.grade.x > 0.0) {
+        let n = max(post_params.grade.y, 2.0);
+        let coord = hdr * ((n - 1.0) / n) + vec3<f32>(0.5 / n);
+        let graded = textureSampleLevel(post_lut, post_sampler, coord, 0.0).rgb;
+        hdr = mix(hdr, graded, clamp(post_params.grade.x, 0.0, 1.0));
+    }
 
     let vig = 1.0 - dot(centered, centered) * clamp(post_params.fx.x, 0.0, 1.2);
     return vec4<f32>(hdr * vig, 1.0);

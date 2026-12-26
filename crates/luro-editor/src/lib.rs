@@ -4,6 +4,8 @@ pub mod ccg_beast_rigs;
 pub mod ccg_runtime;
 pub mod ccg_ui_assets;
 pub mod ccg_vfx;
+pub mod cinema_edit;
+pub mod cinema_i18n;
 
 use glam::Vec3;
 use luro_core::{LuroWorld, PrefabDocument, PrefabOverride, SceneDocument, Transform3D};

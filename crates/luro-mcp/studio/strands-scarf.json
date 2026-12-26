@@ -1,0 +1,51 @@
+{
+  "about": "Constrained strand dynamics on Mara walking along +X (yaw 90) and stopping. 1) Generate the models with Blender 5.3.1 (see blender) into new empty folders outside the repository and copy mara_scarf.glb and mara_strands.glb to <project>/assets/models/. 2) Save each manifest as <project>/assets/library/<file name>. 3) Send the requests in order with project_dir set to the project folder. Requests 2 and 3 are the same take on the 58-bone scarf rig without and with strands, for side-by-side storyboards; request 5 saves the 64-bone variant with scarf, two linked hair strands and a pendant. The MCP test suite validates every strand track in this file; generated GLBs are not stored in git, so the rendered comparison runs only on a machine that generated them.",
+  "blender": {
+    "scarf": "blender --background --factory-startup --python-exit-code 1 --python tools/cinema_scarf.py -- <new empty folder>",
+    "strands": "blender --background --factory-startup --python-exit-code 1 --python tools/cinema_strands.py -- <new empty folder>"
+  },
+  "manifests": {
+    "mara_scarf.json": {"schema": "luro.asset/1", "id": "mara_scarf", "kind": "character", "name": "Mara with scarf", "tags": ["humanoid", "scarf"], "mesh": "assets/models/mara_scarf.glb"},
+    "mara_strands.json": {"schema": "luro.asset/1", "id": "mara_strands", "kind": "character", "name": "Mara with scarf, hair and pendant", "tags": ["humanoid", "scarf", "hair"], "mesh": "assets/models/mara_strands.glb"}
+  },
+  "requests": [
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "mara_scarf", "scene": "scenes/scarf.lscene", "name": "Mara", "position": [-8.4, 0.85, 0]}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/scarf.lscene", "preview": true, "times": [1.5, 2.1, 2.3, 2.6, 3.0],
+      "cameras": [{"time": 0, "camera_pos": [-7.0, 1.5, -3.2], "camera_target": [-7.0, 0.95, 0], "fov_degrees": 40},
+                  {"time": 4, "camera_pos": [-5.6, 1.5, -3.2], "camera_target": [-5.6, 0.95, 0], "fov_degrees": 40}],
+      "actors": [{"target": "Mara", "keys": [
+        {"time": 0, "position": [-8.4, 0.85, 0], "yaw": 90, "clip": "Walk"},
+        {"time": 1, "position": [-7.0, 0.85, 0], "yaw": 90, "clip": "Walk"},
+        {"time": 2, "position": [-5.6, 0.85, 0], "yaw": 90, "clip": "Idle"},
+        {"time": 3, "position": [-5.6, 0.85, 0], "yaw": 90, "clip": "Idle"}]}]}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/scarf.lscene", "preview": true, "times": [1.5, 2.1, 2.3, 2.6, 3.0],
+      "cameras": [{"time": 0, "camera_pos": [-7.0, 1.5, -3.2], "camera_target": [-7.0, 0.95, 0], "fov_degrees": 40},
+                  {"time": 4, "camera_pos": [-5.6, 1.5, -3.2], "camera_target": [-5.6, 0.95, 0], "fov_degrees": 40}],
+      "actors": [{"target": "Mara", "keys": [
+        {"time": 0, "position": [-8.4, 0.85, 0], "yaw": 90, "clip": "Walk"},
+        {"time": 1, "position": [-7.0, 0.85, 0], "yaw": 90, "clip": "Walk"},
+        {"time": 2, "position": [-5.6, 0.85, 0], "yaw": 90, "clip": "Idle"},
+        {"time": 3, "position": [-5.6, 0.85, 0], "yaw": 90, "clip": "Idle"}]}],
+      "strands": [{"target": "Mara",
+        "strands": [{"bones": ["Scarf2", "Scarf3", "Scarf4", "Scarf5"], "preset": "scarf"}],
+        "colliders": [{"from": "Spine", "to": "Neck", "radius": 0.1}]}]}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "mara_strands", "scene": "scenes/strands.lscene", "name": "Mara", "position": [-8.4, 0.85, 0]}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/strands.lscene", "preview": false,
+      "cameras": [{"time": 0, "camera_pos": [-7.0, 1.5, -3.2], "camera_target": [-7.0, 0.95, 0], "fov_degrees": 40},
+                  {"time": 4, "camera_pos": [-5.6, 1.5, -3.2], "camera_target": [-5.6, 0.95, 0], "fov_degrees": 40}],
+      "actors": [{"target": "Mara", "keys": [
+        {"time": 0, "position": [-8.4, 0.85, 0], "yaw": 90, "clip": "Walk"},
+        {"time": 1, "position": [-7.0, 0.85, 0], "yaw": 90, "clip": "Walk"},
+        {"time": 2, "position": [-5.6, 0.85, 0], "yaw": 90, "clip": "Idle"},
+        {"time": 3, "position": [-5.6, 0.85, 0], "yaw": 90, "clip": "Idle"}]}],
+      "strands": [{"target": "Mara",
+        "strands": [
+          {"bones": ["Scarf2", "Scarf3", "Scarf4", "Scarf5"], "preset": "scarf"},
+          {"bones": ["HairL1", "HairL2"], "preset": "hair"},
+          {"bones": ["HairR1", "HairR2"], "preset": "hair"},
+          {"bones": ["Pendant1", "Pendant2"], "preset": "pendant", "masses": [0.02, 0.12]}],
+        "links": [{"a": 1, "b": 2, "stiffness": 0.6}],
+        "colliders": [{"from": "Spine", "to": "Neck", "radius": 0.1}, {"from": "Neck", "to": "Head", "radius": 0.09}],
+        "wind": {"velocity": [0, 0, -1.5], "gust": 0.4, "frequency": 0.3}}]}}
+  ]
+}

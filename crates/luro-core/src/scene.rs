@@ -879,6 +879,36 @@ pub struct CinematicTrack {
     pub score: crate::score::Score,
     #[serde(default)]
     pub takes: Vec<crate::score::Take>,
+    /// Optional per-actor acting: IK reach, gaze, face, visemes and motion layers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub acting: Vec<crate::ActingTrack>,
+    /// Optional per-actor secondary motion: damped bone chains, breathing and idle sway.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub secondary: Vec<crate::SecondaryTrack>,
+    /// Optional per-actor ground foot lock with user-timed plants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub footing: Vec<crate::FootingTrack>,
+    /// Optional cinematic lighting: three-point rig, look, volumetric fog and grading.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lighting: Option<crate::grade::CinematicLighting>,
+    /// Optional static support surfaces (ramps, stair treads) that adapting actors' footing
+    /// fits, with pelvis lowering and weight transfer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terrain: Option<crate::terrain::Terrain>,
+    /// Optional per-actor constrained strand dynamics for garments, hair and pendants.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub strands: Vec<crate::StrandTrack>,
+    /// Optional per-actor additive facial layer: mixed emotions, microexpressions, eye
+    /// darts, blinks and speech dynamics for imported visemes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facial: Vec<crate::FacialTrack>,
+    /// Optional per-actor presence: breathing, weight transfer, micro-movement, emotional
+    /// beats with face and body language, and eye-led looks.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub presence: Vec<crate::PresenceTrack>,
+    /// Optional per-actor dynamic lower garment fit around the evaluated legs (Cinema 47c).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub garments: Vec<crate::GarmentFitTrack>,
 }
 
 impl CinematicTrack {
@@ -965,6 +995,15 @@ impl CinematicTrack {
         Self {
             name: "BossTitanReveal".into(),
             effects: vec![], actors: Vec::new(), cuts: vec![], score: Default::default(), takes: vec![],
+            acting: vec![],
+            secondary: vec![],
+            footing: vec![],
+            lighting: None,
+            terrain: None,
+            strands: Vec::new(),
+            facial: Vec::new(),
+            presence: Vec::new(),
+            garments: Vec::new(),
             autoplay_on_enter: true,
             camera_rail: false,
             lens: None,
@@ -1010,6 +1049,15 @@ impl CinematicTrack {
         Self {
             name: "EmeraldValleyIntro".into(),
             effects: vec![], actors: Vec::new(), cuts: vec![], score: Default::default(), takes: vec![],
+            acting: vec![],
+            secondary: vec![],
+            footing: vec![],
+            lighting: None,
+            terrain: None,
+            strands: Vec::new(),
+            facial: Vec::new(),
+            presence: Vec::new(),
+            garments: Vec::new(),
             autoplay_on_enter: false,
             camera_rail: false,
             lens: None,
@@ -1074,6 +1122,21 @@ pub struct SceneDocument {
     pub environment: EnvironmentSettings,
     #[serde(default)]
     pub cinematic_track: Option<CinematicTrack>,
+    /// Optional entities that follow a bone of a skinned actor (asset studio wearables).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<crate::asset_studio::BoneAttachment>,
+    /// Optional photographic light rig and planar mirror (Cinema 41 and 42).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cinema_stage: Option<crate::stage::CinemaStage>,
+    /// Optional depth fog and bounded world-space particle volumes (Cinema 43).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cinema_atmosphere: Option<crate::atmosphere::StageAtmosphere>,
+    /// Optional cinematic material profiles per entity or glTF material (Cinema 44).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cinema_materials: Option<crate::material_look::CinemaMaterials>,
+    /// Optional reusable film finish: exposure, grade, vignette, depth of field (Cinema 45).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cinema_finish: Option<crate::finish::CinemaFinish>,
 }
 
 impl SceneDocument {
@@ -1116,6 +1179,11 @@ impl SceneDocument {
             terrain_data: None,
             environment: EnvironmentSettings::default(),
             cinematic_track: None,
+            attachments: Vec::new(),
+            cinema_stage: None,
+            cinema_atmosphere: None,
+            cinema_materials: None,
+            cinema_finish: None,
         }
     }
 

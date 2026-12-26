@@ -1,0 +1,25 @@
+{
+  "about": "Cinema 41 and 42: a warm practical light rig and a real planar mirror on a minimal hotel set, with Elias excluded from the reflection only (a supernatural beat). Start from a new 3D project (default starter scene, ground plane at y = 0; its Player capsule at the origin stays behind the back wall). Send the requests in order with scene_path set to <project>/scenes/camp.lscene. Geometry (metres, Y up, actors face +Z at yaw 0): a 6 x 3 x 0.2 m back wall centred at [0,1.5,2.2] (front face z = 2.3); the 1.2 x 1.8 m mirror hangs on it, centre [0,1.45,2.31], facing +Z (yaw_degrees 0), so the wall face is 1 cm behind the mirror plane and is never reflected. A side wall [0.2 x 3 x 4] at [-3.1,1.5,4.2], a desk [1.2 x 0.8 x 0.6] at [1.9,0.4,3.2] and a warm point lamp at [1.9,1.4,3.2]. Mara (Idle) walks from [-0.5,0.85,3.6] to [-0.2,0.85,3.3] facing the mirror (yaw 180); Elias stands at [0.7,0.85,4.0] (yaw 200) and is drawn in direct view but absent from the mirror. The camera moves from [1.6,1.6,6.6] to [-1.4,1.6,6.2] over 6 s, aimed at the mirror centre, so the reflection must slide across the glass with correct parallax. Request 7 previews three storyboard frames, request 8 saves; reload the scene and export with luro_export_video (format horizontal) to check the video. meta.stage lists the mirror corners and, for each camera key, where each actor's probe point (root + 0.5 m) appears on the glass. To see Elias in the mirror, send request 8 again with stage.mirror.exclude removed. No audio is generated.",
+  "requests": [
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "BackWall", "mesh_uri": "builtin://cube", "position": [0, 1.5, 2.2], "scale": [6, 3, 0.2], "base_color": [0.55, 0.47, 0.4, 1], "roughness": 0.9, "rigid_body": "static"}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "SideWall", "mesh_uri": "builtin://cube", "position": [-3.1, 1.5, 4.2], "scale": [0.2, 3, 4], "base_color": [0.5, 0.44, 0.38, 1], "roughness": 0.9, "rigid_body": "static"}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Desk", "mesh_uri": "builtin://cube", "position": [1.9, 0.4, 3.2], "scale": [1.2, 0.8, 0.6], "base_color": [0.36, 0.22, 0.13, 1], "roughness": 0.6, "rigid_body": "static"}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "DeskLamp", "position": [1.9, 1.4, 3.2], "light_kind": "point", "light_color": [1, 0.8, 0.55], "light_intensity": 4}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Mara", "mesh_uri": "builtin://mara", "position": [-0.5, 0.85, 3.6]}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Elias", "mesh_uri": "builtin://elias", "position": [0.7, 0.85, 4.0]}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "Hotel mirror", "preview": true, "times": [0, 3, 6],
+      "cameras": [{"time": 0, "camera_pos": [1.6, 1.6, 6.6], "camera_target": [0, 1.3, 2.31], "fov_degrees": 40},
+                  {"time": 6, "camera_pos": [-1.4, 1.6, 6.2], "camera_target": [0, 1.3, 2.31], "fov_degrees": 40}],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [-0.5, 0.85, 3.6], "yaw": 180, "clip": "Idle"}, {"time": 6, "position": [-0.2, 0.85, 3.3], "yaw": 180, "clip": "Idle"}]},
+                 {"target": "Elias", "keys": [{"time": 0, "position": [0.7, 0.85, 4.0], "yaw": 200}]}],
+      "stage": {"light_rig": {"preset": "warm_practical", "key": {"azimuth": 45, "elevation": 35, "softness": 0.6, "shadow_strength": 0.85}, "rim": {"intensity": 1.2}},
+                "mirror": {"center": [0, 1.45, 2.31], "yaw_degrees": 0, "width": 1.2, "height": 1.8, "exclude": ["Elias"]}}}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "Hotel mirror", "preview": false,
+      "cameras": [{"time": 0, "camera_pos": [1.6, 1.6, 6.6], "camera_target": [0, 1.3, 2.31], "fov_degrees": 40},
+                  {"time": 6, "camera_pos": [-1.4, 1.6, 6.2], "camera_target": [0, 1.3, 2.31], "fov_degrees": 40}],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [-0.5, 0.85, 3.6], "yaw": 180, "clip": "Idle"}, {"time": 6, "position": [-0.2, 0.85, 3.3], "yaw": 180, "clip": "Idle"}]},
+                 {"target": "Elias", "keys": [{"time": 0, "position": [0.7, 0.85, 4.0], "yaw": 200}]}],
+      "stage": {"light_rig": {"preset": "warm_practical", "key": {"azimuth": 45, "elevation": 35, "softness": 0.6, "shadow_strength": 0.85}, "rim": {"intensity": 1.2}},
+                "mirror": {"center": [0, 1.45, 2.31], "yaw_degrees": 0, "width": 1.2, "height": 1.8, "exclude": ["Elias"]}}}}
+  ]
+}

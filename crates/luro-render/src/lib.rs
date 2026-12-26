@@ -11,6 +11,33 @@ pub mod foley;
 pub mod speech;
 pub mod soundstage;
 mod performance;
+pub mod acting;
+pub mod facial;
+pub mod grasp;
+pub mod pen;
+pub mod contact;
+pub mod ink;
+pub mod attach;
+pub mod secondary;
+pub mod strands;
+pub mod footing;
+pub mod grounding;
+pub mod stride_walk;
+pub mod garment_fit;
+mod ground;
+mod cinema_look;
+pub mod stage_render;
+pub mod atmosphere_render;
+pub mod material_render;
+pub mod finish_render;
+pub mod mocap;
+pub mod morph;
+pub mod surface_audit;
+pub mod pose_audit;
+pub mod gait_audit;
+pub mod presence;
+pub mod choreo;
+pub mod motion_quality;
 pub mod movie;
 pub mod mesh;
 pub mod shader_graph;
@@ -18,6 +45,21 @@ pub mod skeleton;
 pub mod terrain;
 pub mod textures;
 pub mod wgpu_renderer;
+
+/// Resolve an acting motion source (`.bvh`, `.glb`, `.gltf` or `builtin://`) against the
+/// project or packed asset root, without changing what the scene stores.
+pub fn motion_uri(world: &luro_core::LuroWorld, source: &str) -> String {
+    if source.starts_with("builtin://") {
+        return source.into();
+    }
+    if let Some(root) = &world.asset_root {
+        if root.extension().is_some_and(|e| e == "lpak") {
+            return format!("lpak://{}#{source}", root.display());
+        }
+        return root.join(source).to_string_lossy().replace('\\', "/");
+    }
+    source.into()
+}
 
 /// Resolve once per draw item without changing the URI saved by the editor.
 pub fn model_uri(world: &luro_core::LuroWorld, uri: &str) -> String {

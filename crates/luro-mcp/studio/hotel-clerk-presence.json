@@ -1,0 +1,39 @@
+{
+  "description": "10 s medium close-up of a hotel clerk (builtin://mara as entity Clerk) standing at [0, 0.85, 0] facing +Z behind the desk. The scene also needs an entity named Photograph (any transform, no mesh needed) lying on the desk at about [0.55, 1.0, 0.45]. From 0 s the clerk breathes, shifts weight and moves very slightly. At 3.0 s the eyes find the photograph, the head follows 0.25 s later, a sharp surprise beat at 3.3 s recoils and settles, then fear grows from 4.0 s with a nervous edge from 4.6 s, and everything releases before 10 s. Call with preview:true first (meta.presence lists the exact timing and rig support), then preview:false to save.",
+  "request": {
+    "scene_path": "scenes/hotel_lobby.lscene",
+    "title": "Clerk notices the photograph",
+    "preview": true,
+    "framing": "native",
+    "times": [1.0, 3.15, 3.5, 5.5, 9.8],
+    "cameras": [
+      {"time": 0, "camera_pos": [0.5, 1.55, 2.1], "camera_target": [0, 1.4, 0], "fov_degrees": 32},
+      {"time": 10, "camera_pos": [0.35, 1.55, 1.8], "camera_target": [0, 1.4, 0], "fov_degrees": 30}
+    ],
+    "actors": [
+      {"target": "Clerk", "keys": [{"time": 0, "position": [0, 0.85, 0], "yaw": 0}]}
+    ],
+    "presence": [
+      {
+        "target": "Clerk",
+        "seed": 11,
+        "intensity": 1.0,
+        "start": 0,
+        "end": 10,
+        "fade": 0.6,
+        "breathing": {"rate": 13, "depth": 1.0, "asymmetry": 0.35},
+        "weight_shift": {"period": 8, "amount": 0.5},
+        "micro": {"amount": 0.4},
+        "looks": [
+          {"start": 3.0, "end": 8.6, "target": {"position": [0, 0.02, 0], "relative_to": "Photograph"},
+           "eye_time": 0.1, "lead": 0.25, "head_time": 0.6, "head_share": 0.7, "max_eye": 25, "max_head": 55}
+        ],
+        "beats": [
+          {"emotion": "surprise", "start": 3.3, "attack": 0.2, "hold": 0.6, "release": 0.5},
+          {"emotion": "fear", "start": 4.0, "attack": 0.8, "hold": 3.4, "release": 1.2, "intensity": 0.8},
+          {"emotion": "nervous", "start": 4.6, "attack": 1.0, "hold": 3.0, "release": 1.0, "intensity": 0.5, "face": false}
+        ]
+      }
+    ]
+  }
+}

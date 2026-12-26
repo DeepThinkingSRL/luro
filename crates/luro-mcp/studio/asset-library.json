@@ -1,0 +1,27 @@
+{
+  "about": "Reusable asset library example using only original assets shipped with Luro (builtin://). Save each manifest as <project>/assets/library/<file name>, then send the requests in order to luro_library_3d with project_dir set to the project folder. The MCP test suite runs this file unchanged.",
+  "manifests": {
+    "mara_family.json": {"schema": "luro.asset/1", "id": "mara_family", "kind": "character", "name": "Mara", "tags": ["humanoid", "drama"], "mesh": "builtin://mara",
+      "variants": [{"id": "child", "age": "child"}, {"id": "elder", "age": "elder", "build": 1.08}]},
+    "elias.json": {"schema": "luro.asset/1", "id": "elias", "kind": "character", "name": "Elias", "tags": ["humanoid"], "mesh": "builtin://elias",
+      "variants": [{"id": "teen", "age": "teen", "build": 0.92}]},
+    "hand_lantern.json": {"schema": "luro.asset/1", "id": "hand_lantern", "kind": "accessory", "name": "Hand lantern", "mesh": "builtin://lantern",
+      "attach": {"bone": "Hand.R", "offset": [0, -0.08, 0.02], "scale": 0.35}},
+    "back_banner.json": {"schema": "luro.asset/1", "id": "back_banner", "kind": "wearable", "name": "Back banner", "mesh": "builtin://flag",
+      "attach": {"bone": "Hips", "offset": [0, 0.3, -0.18], "rotation_degrees": [180, 0, 0], "scale": 0.4}},
+    "night_camp.json": {"schema": "luro.asset/1", "id": "night_camp", "kind": "environment_set", "name": "Night camp", "tags": ["camp", "night"],
+      "pieces": [{"name": "fire", "mesh": "builtin://campfire"},
+                 {"name": "tent", "mesh": "builtin://tent", "position": [-3, 0, -2.5], "yaw": 25},
+                 {"name": "bench", "mesh": "builtin://bench", "position": [1.8, 0, 0.6], "yaw": -70},
+                 {"name": "barrel", "mesh": "builtin://barrel", "position": [2.6, 0, -1.4], "scale": 0.9}]}
+  },
+  "requests": [
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_validate"}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_list", "query": "humanoid"}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "night_camp", "scene": "scenes/camp.lscene", "name": "Camp", "position": [0, 0, -3], "preview": true}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "night_camp", "scene": "scenes/camp.lscene", "name": "Camp", "position": [0, 0, -3]}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "mara_family", "scene": "scenes/camp.lscene", "name": "Mara", "variant": "elder", "position": [-1, 0.85, 0], "yaw": 20, "wear": ["hand_lantern", "back_banner"]}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "elias", "scene": "scenes/camp.lscene", "name": "Elias", "position": [1, 0.85, 0], "yaw": -20}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "hand_lantern", "scene": "scenes/camp.lscene", "actor": "Elias"}}
+  ]
+}

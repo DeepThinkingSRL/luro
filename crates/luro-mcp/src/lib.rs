@@ -33,9 +33,32 @@ pub mod sprites2d;
 mod world3d;
 mod models;
 mod animation;
+mod acting;
+mod contact;
+mod choreo;
+mod motion_audit;
+mod motion_quality;
+mod surface_audit;
+mod pose_audit;
+mod gait_audit;
+mod garment;
+mod presence;
+mod reach_fix;
+mod preflight;
+mod continuity;
+mod editorial;
 mod camera_move;
 mod dialogue;
+mod director;
+mod stage;
+mod atmosphere;
+mod materials;
+mod finish;
+mod film;
+mod visibility;
 mod studio;
+mod assets;
+mod production;
 
 pub const MCP_PROTOCOL_VERSION: &str = "2024-11-05";
 pub const DEFAULT_LIVE_LINK_ADDR: &str = "127.0.0.1:7799";
@@ -172,8 +195,13 @@ impl McpServer {
                 Ok(response) => return response,
                 Err(error) => Err(error),
             },
+            "luro_library_3d" if args["op"].as_str().is_some_and(|op| op.starts_with("assets_")) => self.assets_3d(args),
             "luro_library_3d" => self.library_tool(args),
             "luro_score_3d" => self.score_3d(args),
+            "luro_export_video" if args.get("op").is_some() => match production::edit_3d(args) {
+                Ok(response) => return response,
+                Err(error) => Err(error),
+            },
             "luro_export_video" => studio::export_video(args),
             "luro_direct_3d" | "luro_playtest_3d" => match if name=="luro_direct_3d"{self.direct(args)}else{studio::playtest(args)} {
                 Ok(response)=>return response,
@@ -1245,6 +1273,8 @@ pub fn tool_definitions() -> Vec<Value> {
     tools.extend(models::definitions());
     tools.extend(animation::definitions());
     tools.extend(studio::definitions());
+    assets::extend(&mut tools);
+    production::extend(&mut tools);
     tools.push(json!({
         "name":"luro_review_3d",
         "description":"Read-only review of a .lscene or .lpak. Returns three real images (player, overview, map), structural QA and broken GLB references. Preview a look or post_process override without changing files.",

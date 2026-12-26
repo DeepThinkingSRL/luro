@@ -1,0 +1,29 @@
+{
+  "about": "Mara writes on a standing desk with a tripod pen grasp. 1) Generate the pen once with Blender (see blender). 2) Save each manifest as <project>/assets/library/<file name>. 3) Send the requests in order with project_dir set to the project folder; for luro_direct_3d set scene_path to <project>/scenes/camp.lscene. The paper is the horizontal plane Y = 1.05 m (normal [0,1,0]) in front of Mara, who stands at [0, 0.85, 0] facing +Z. Reach keys give world pen tip positions: approach 4 cm above the paper, contact, three strokes, lift 5 cm, then release. The pen origin is its tip, +Y along the shaft, so pen_socket seats it in Mara's tripod right hand. The MCP test suite runs this file, replacing only the pen mesh with builtin://lantern because generated GLBs are not stored in git.",
+  "blender": "blender --background --factory-startup --python-exit-code 1 --python tools/cinema_pen.py -- <project>/assets/models/writing_pen.glb",
+  "paper": {"normal": [0, 1, 0], "point": [0, 1.05, 0.3], "note": "Place any desk or paper prop with its top face on this plane; the pen solve only uses the key positions and the normal."},
+  "camera": "Close three-quarter view from the writing side, slightly above the hand: camera_pos [-0.6, 1.4, 0.85] looking at [-0.08, 1.05, 0.3] with a 28-30 degree field of view keeps the tip, fingers and strokes in frame. Avoid views along the shaft, which hide the tripod.",
+  "manifests": {
+    "mara_family.json": {"schema": "luro.asset/1", "id": "mara_family", "kind": "character", "name": "Mara", "tags": ["humanoid"], "mesh": "builtin://mara"},
+    "writing_pen.json": {"schema": "luro.asset/1", "id": "writing_pen", "kind": "accessory", "name": "Writing pen", "tags": ["prop", "pen"], "mesh": "assets/models/writing_pen.glb",
+      "attach": {"bone": "Hand.R", "offset": [0.0685, 0.1114, -0.0369], "rotation_degrees": [43.79, 32.98, 122.18], "scale": 1}}
+  },
+  "requests": [
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "mara_family", "scene": "scenes/camp.lscene", "name": "Mara", "position": [0, 0.85, 0]}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "writing_pen", "scene": "scenes/camp.lscene", "actor": "Mara", "pen_socket": true, "pen_radius": 0.005, "pen_tip": 0.022}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "preview": false, "times": [1.0, 1.8, 2.4],
+      "cameras": [{"time": 0, "camera_pos": [-0.6, 1.4, 0.85], "camera_target": [-0.08, 1.05, 0.3], "fov_degrees": 30},
+                  {"time": 3.6, "camera_pos": [-0.5, 1.38, 0.8], "camera_target": [-0.06, 1.05, 0.3], "fov_degrees": 28}],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [0, 0.85, 0], "clip": "Idle"}]}],
+      "acting": [{"target": "Mara", "reach": [
+        {"time": 0, "limb": "right_arm", "target": {"position": [-0.14, 1.09, 0.30]}, "weight": 0, "pole": {"position": [-0.45, 1.0, -0.15]}},
+        {"time": 0.6, "limb": "right_arm", "target": {"position": [-0.14, 1.09, 0.30]}, "pole": {"position": [-0.45, 1.0, -0.15]}, "grasp": {"pen": {"radius": 0.005, "tip": 0.022, "paper": [0, 1, 0], "incline": 55, "heading": 20}}},
+        {"time": 1.0, "limb": "right_arm", "target": {"position": [-0.14, 1.05, 0.30]}, "pole": {"position": [-0.45, 1.0, -0.15]}, "grasp": {"pen": {"radius": 0.005, "tip": 0.022, "paper": [0, 1, 0], "incline": 55, "heading": 20}}},
+        {"time": 1.4, "limb": "right_arm", "target": {"position": [-0.10, 1.05, 0.32]}, "pole": {"position": [-0.45, 1.0, -0.15]}, "grasp": {"pen": {"radius": 0.005, "tip": 0.022, "paper": [0, 1, 0], "incline": 55, "heading": 20}}},
+        {"time": 1.8, "limb": "right_arm", "target": {"position": [-0.08, 1.05, 0.27]}, "pole": {"position": [-0.45, 1.0, -0.15]}, "grasp": {"pen": {"radius": 0.005, "tip": 0.022, "paper": [0, 1, 0], "incline": 55, "heading": 20}}},
+        {"time": 2.2, "limb": "right_arm", "target": {"position": [-0.04, 1.05, 0.32]}, "pole": {"position": [-0.45, 1.0, -0.15]}, "grasp": {"pen": {"radius": 0.005, "tip": 0.022, "paper": [0, 1, 0], "incline": 55, "heading": 20}}},
+        {"time": 2.6, "limb": "right_arm", "target": {"position": [-0.04, 1.10, 0.32]}, "pole": {"position": [-0.45, 1.0, -0.15]}, "grasp": {"pen": {"radius": 0.005, "tip": 0.022, "paper": [0, 1, 0], "incline": 55, "heading": 20}}},
+        {"time": 3.2, "limb": "right_arm", "target": {"position": [-0.04, 1.10, 0.32]}, "weight": 0, "pole": {"position": [-0.45, 1.0, -0.15]}}],
+        "gaze": [{"time": 0.3, "target": {"position": [-0.08, 1.05, 0.3]}}]}]}}
+  ]
+}

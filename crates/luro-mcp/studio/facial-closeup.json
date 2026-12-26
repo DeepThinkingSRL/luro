@@ -1,0 +1,42 @@
+{
+  "description": "4 s close-up of Elias (builtin://elias) standing at [0, 0.85, 0] facing +Z. The head joint is at about [0, 1.54, 0]. The alignment is a synthetic placeholder for \"[pausa] Mamá, ven.\" starting at 0.5 s; replace request.lipsync[0].alignment with the alignment object you already have (three arrays of equal length: one string per character with its start and end in seconds from the start of the line) and set request.lipsync[0].time to the timeline second where that line starts. framing native keeps the keyed lens; auto refits to actor centres and pulls back from a face. Call with preview:true first, then preview:false to save.",
+  "request": {
+    "scene_path": "scenes/elias_closeup.lscene",
+    "title": "Elias close-up",
+    "preview": true,
+    "framing": "native",
+    "times": [0.6, 1.31, 1.47, 2.9, 3.6],
+    "cameras": [
+      {"time": 0, "camera_pos": [0, 1.6, 0.7], "camera_target": [0, 1.57, 0], "fov_degrees": 28},
+      {"time": 4, "camera_pos": [0.03, 1.6, 0.68], "camera_target": [0, 1.57, 0], "fov_degrees": 28}
+    ],
+    "actors": [
+      {"target": "Elias", "keys": [{"time": 0, "position": [0, 0.85, 0], "yaw": 0}]}
+    ],
+    "lipsync": [
+      {
+        "target": "Elias",
+        "time": 0.5,
+        "articulation": {"pause": 0.18, "tags": true, "assimilation": true},
+        "alignment": {
+          "characters": ["[", "pausa", "]", " ", "M", "a", "m", "á", ",", " ", "v", "e", "n", "."],
+          "character_start_times_seconds": [0.2, 0.25, 0.5, 0.55, 0.8, 0.88, 1.02, 1.1, 1.3, 1.7, 1.72, 1.8, 1.95, 2.05],
+          "character_end_times_seconds": [0.25, 0.5, 0.55, 0.8, 0.88, 1.02, 1.1, 1.3, 1.7, 1.72, 1.8, 1.95, 2.05, 2.2]
+        }
+      }
+    ],
+    "facial": [
+      {
+        "target": "Elias",
+        "emotions": [
+          {"expression": "sad", "start": 0.3, "end": 2.6, "weight": 0.5, "attack": 0.4, "release": 0.5},
+          {"expression": "smile", "start": 1.9, "end": 2.8, "weight": 0.4, "attack": 0.3, "release": 0.4}
+        ],
+        "micro": [{"time": 0.9, "expression": "angry", "weight": 0.45, "onset": 0.05, "hold": 0.08, "release": 0.16}],
+        "darts": [{"time": 1.0, "yaw": 8, "pitch": -3, "hold": 0.25}],
+        "blinks": [{"time": 2.9}],
+        "speech": {"coarticulation": 0.5, "bilabial": 0.06, "jaw": 0.045, "lips": 0.03, "lead": 0.03}
+      }
+    ]
+  }
+}

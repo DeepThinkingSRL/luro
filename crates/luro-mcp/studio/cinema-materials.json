@@ -1,0 +1,29 @@
+{
+  "about": "Cinema 44: cinematic material profiles. Start from a new 3D project (default starter scene) and send the requests in order with scene_path set to <project>/scenes/camp.lscene. Mara (builtin://mara, a skinned GLB with several glTF materials) stands at [0,0.85,0] facing +Z; only her material mara0 (skin) gets the skin profile and mara2 the hair profile, while material index 4 gets cloth; every other material keeps its original colors. A brass DeskLamp cube at [1.1,0.9,0.4] is a whole-entity metal with a warm tint, and a thin Pane cube at [-0.6,1.2,1.2] is green-tinted glass in front of a dark Backdrop, so Mara and the backdrop are seen through it. The camera holds at [0.3,1.4,3.6] aimed at [0,1.2,0]. Request 5 previews two storyboard frames (preview never saves), request 6 saves; reload the scene and export with luro_export_video. meta.materials lists Mara's materials (index, name, triangles, profile) so other selectors can be chosen. To remove the profiles send {\"scene_path\": ..., \"materials\": null}. No AI, network or audio is used at playback.",
+  "requests": [
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Backdrop", "mesh_uri": "builtin://cube", "position": [0, 1.5, -1.5], "scale": [6, 3, 0.1], "base_color": [0.12, 0.13, 0.16, 1], "roughness": 0.9, "rigid_body": "static"}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "DeskLamp", "mesh_uri": "builtin://cube", "position": [1.1, 0.9, 0.4], "scale": [0.25, 0.5, 0.25], "base_color": [0.8, 0.62, 0.35, 1], "roughness": 0.3}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Pane", "mesh_uri": "builtin://cube", "position": [-0.6, 1.2, 1.2], "scale": [0.8, 1.0, 0.03], "base_color": [1, 1, 1, 1]}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Mara", "mesh_uri": "builtin://mara", "position": [0, 0.85, 0]}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "Materials", "preview": true, "times": [0, 2],
+      "cameras": [{"time": 0, "camera_pos": [0.3, 1.4, 3.6], "camera_target": [0, 1.2, 0], "fov_degrees": 35},
+                  {"time": 4, "camera_pos": [0.3, 1.4, 3.6], "camera_target": [0, 1.2, 0], "fov_degrees": 35}],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [0, 0.85, 0], "yaw": 0, "clip": "Idle"}]}],
+      "materials": {"assignments": [
+        {"entity": "Mara", "material": "mara0", "profile": "skin"},
+        {"entity": "Mara", "material": "mara2", "profile": "hair", "strength": 0.8},
+        {"entity": "Mara", "material_index": 4, "profile": "cloth"},
+        {"entity": "DeskLamp", "profile": "metal", "tint": [1.0, 0.85, 0.6], "roughness": 0.25},
+        {"entity": "Pane", "profile": "glass", "tint": [0.85, 1.0, 0.9], "opacity": 0.06}]}}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "Materials", "preview": false,
+      "cameras": [{"time": 0, "camera_pos": [0.3, 1.4, 3.6], "camera_target": [0, 1.2, 0], "fov_degrees": 35},
+                  {"time": 4, "camera_pos": [0.3, 1.4, 3.6], "camera_target": [0, 1.2, 0], "fov_degrees": 35}],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [0, 0.85, 0], "yaw": 0, "clip": "Idle"}]}],
+      "materials": {"assignments": [
+        {"entity": "Mara", "material": "mara0", "profile": "skin"},
+        {"entity": "Mara", "material": "mara2", "profile": "hair", "strength": 0.8},
+        {"entity": "Mara", "material_index": 4, "profile": "cloth"},
+        {"entity": "DeskLamp", "profile": "metal", "tint": [1.0, 0.85, 0.6], "roughness": 0.25},
+        {"entity": "Pane", "profile": "glass", "tint": [0.85, 1.0, 0.9], "opacity": 0.06}]}}}
+  ]
+}

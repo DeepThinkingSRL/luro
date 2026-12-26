@@ -1,0 +1,27 @@
+{
+  "about": "Production pipeline example. Run asset-library.json first so scenes/camp.lscene has Camp, Mara and Elias. luro_direct_3d takes a scene_path relative to the server working directory: prefix it with the project folder. Save the edit object as <project>/edits/night_camp.json. The mix is your own existing PCM WAV at audio/mix.wav (optional: remove the mix field to export silent video). Luro never generates audio here. The MCP test suite runs this file with a fixture WAV and skips only the export request, which needs FFmpeg.",
+  "direction": {"tool": "luro_direct_3d", "arguments": {
+    "scene_path": "scenes/camp.lscene", "preview": false, "title": "Night camp",
+    "actors": [
+      {"target": "Mara", "keys": [{"time": 0, "position": [-1, 0.85, 0], "yaw": 20, "clip": "Idle"},
+                                   {"time": 6, "position": [-1, 0.85, 0], "yaw": 20, "clip": "Walk"},
+                                   {"time": 8, "position": [-0.4, 0.85, 0.5], "yaw": 40, "clip": "Idle"}]},
+      {"target": "Elias", "keys": [{"time": 0, "position": [1, 0.85, 0], "yaw": -20, "clip": "Idle"}]}],
+    "director": {"duration": 10, "min_shot": 1.5, "cues": [
+      {"time": 2, "speaker": "Mara", "text": "The fire is dying."},
+      {"time": 5, "speaker": "Elias", "emotion": "tense", "text": "Then we leave at dawn."},
+      {"time": 7.5, "speaker": "Mara", "action": "gesture"}]}}},
+  "edit": {
+    "title": "Night camp", "fps": 24,
+    "shots": [
+      {"scene": "scenes/camp.lscene", "in": 0, "out": 4, "label": "wide", "transition": {"kind": "dip_to_black", "duration": 0.5}},
+      {"scene": "scenes/camp.lscene", "in": 3.5, "out": 7, "label": "exchange", "transition": {"kind": "crossfade", "duration": 0.5}},
+      {"scene": "scenes/camp.lscene", "in": 7, "out": 10, "label": "gesture", "transition": {"kind": "dip_to_black", "duration": 0.5}}],
+    "mix": {"path": "audio/mix.wav", "offset": 0}},
+  "requests": [
+    {"tool": "luro_export_video", "arguments": {"op": "assemble", "edit_path": "edits/night_camp.json", "interchange_path": "edits/night_camp.interchange.json"}},
+    {"tool": "luro_export_video", "arguments": {"op": "preview", "edit_path": "edits/night_camp.json", "times": [1, 3.6, 7.2], "format": "horizontal", "framing": "native"}},
+    {"tool": "luro_export_video", "arguments": {"op": "analyze_mix", "edit_path": "edits/night_camp.json"}},
+    {"tool": "luro_export_video", "arguments": {"op": "export", "edit_path": "edits/night_camp.json", "output_path": "exports/night_camp.mp4", "format": "both", "resolution": 720, "framing": "native"}}
+  ]
+}

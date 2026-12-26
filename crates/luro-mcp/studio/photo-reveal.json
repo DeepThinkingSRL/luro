@@ -1,0 +1,34 @@
+{
+  "about": "Cinema 36 to 38: two actors pass a photograph and the camera reveals the receiver's reaction while focus racks from the photo to his face. Same staging, manifests and handoff as photo-handoff.json (Mara already holds the card from 0 s, transfer at 3.0 s, Elias carries it to his waist by 4.1 s). 1) Save each manifest as <project>/assets/library/<file name>. 2) Send the requests in order with project_dir set to the project folder; for luro_direct_3d, set scene_path to <project>/scenes/camp.lscene. The director has no cues: its beats are compiled after the choreography, so the photo's compiled prop keys are what the insert frames and the focus tracks. Beats: 0-1.6 s establish (steadicam master), 1.6-3.6 s tension as an insert that follows the moving photo (subtle handheld), 3.6-5.5 s reveal as a single on Elias with a slow push-in. Focus starts on each shot's subject (Mara's eyes in the master), locks on the photo origin at 1.6 s, holds on it through the cut to Elias while he lowers it, then racks to Elias's eyes from 4.2 s over 0.8 s with a 0.2 s settle. meta.director.film lists every shot with its reason, camera style, largest camera step, in-frame and headroom fractions and screen positions, and focus samples (axial depth from the export camera and the lens depth) at the storyboard times. Everything is stored as ordinary camera keys, cuts, rail and lens focus keys; playback needs no model, audio or network. Limits: the photo stand-in is the built-in coin; inserts frame the prop origin, not its drawn extent; focus is clamped to the 1 m lens minimum; during the reveal the lowered photo may sit below the frame while focus is still on it, which the focus samples report honestly.",
+  "manifests": {
+    "mara_family.json": {"schema": "luro.asset/1", "id": "mara_family", "kind": "character", "name": "Mara", "tags": ["humanoid"], "mesh": "builtin://mara"},
+    "elias.json": {"schema": "luro.asset/1", "id": "elias", "kind": "character", "name": "Elias", "tags": ["humanoid"], "mesh": "builtin://elias"},
+    "photo.json": {"schema": "luro.asset/1", "id": "photo", "kind": "environment_set", "name": "Photo", "tags": ["prop"],
+      "pieces": [{"mesh": "builtin://coin", "name": "card"}]}
+  },
+  "requests": [
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "mara_family", "scene": "scenes/camp.lscene", "name": "Mara", "position": [0, 0.85, 0]}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "elias", "scene": "scenes/camp.lscene", "name": "Elias", "position": [0, 0.85, 0.9], "yaw": 180}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "photo", "scene": "scenes/camp.lscene", "name": "Photo", "position": [0, 0.95, 0.35]}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "The photograph: reveal", "preview": false, "format": "horizontal", "times": [0.8, 2.6, 4.0, 5.2],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [0, 0.85, 0], "yaw": 0, "clip": "Idle"}]},
+                 {"target": "Elias", "keys": [{"time": 0, "position": [0, 0.85, 0.9], "yaw": 180, "clip": "Idle"}]}],
+      "choreography": {"interactions": [{"kind": "handoff", "prop": "Photo.card",
+        "giver": {"actor": "Mara", "arm": "right_arm", "grip": -0.05},
+        "receiver": {"actor": "Elias", "arm": "right_arm", "grip": 0.05},
+        "start": 0.6, "transfer": 3.0,
+        "phases": {"anticipation": 0.3, "approach": 0.8, "sustain": 0.6, "release": 0.5},
+        "radius": 0.005, "fps": 20, "already_held": true}]},
+      "director": {"duration": 5.5, "min_shot": 1,
+        "beats": [
+          {"start": 0, "duration": 1.6, "intent": "establish", "primary": "Mara", "secondary": "Elias", "intensity": 0.3,
+           "camera": {"style": "steadicam", "strength": 0.4, "lead": 0.3}},
+          {"start": 1.6, "duration": 2.0, "intent": "tension", "primary": "Elias", "secondary": "Mara", "intensity": 0.5,
+           "insert": {"prop": "Photo.card"}, "camera": {"style": "handheld", "strength": 0.25, "seed": 3}},
+          {"start": 3.6, "duration": 1.9, "intent": "reveal", "primary": "Elias", "secondary": "Mara", "reveal_at": 3.6, "intensity": 0.4,
+           "camera": {"style": "push_in", "push": 0.15}, "text": "It's her."}],
+        "focus": {"cues": [
+          {"time": 1.6, "target": {"name": "Photo.card", "point": "origin"}, "rack": 0, "settle": 0},
+          {"time": 4.2, "target": {"name": "Elias", "point": "eyes"}, "rack": 0.8, "settle": 0.2}]}}}}
+  ]
+}

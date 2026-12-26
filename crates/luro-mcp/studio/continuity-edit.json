@@ -1,0 +1,40 @@
+{
+  "about": "Cinema 39 and 40: an editorial plan and a continuity audit on the photo handoff. Same staging, manifests and already_held handoff as photo-handoff.json (Mara holds the card from 0 s, transfer at 3.0 s). 1) Save each manifest as <project>/assets/library/<file name>. 2) Send the requests in order with project_dir set to the project folder; for luro_direct_3d, set scene_path to <project>/scenes/camp.lscene. The first luro_direct_3d request has no cameras and no beats: director.editorial plans the cuts from supplied timing only (Mara's line 0.2-1.4 s, the transfer at 3.0 s, a reveal silence on Elias 4.2-4.8 s, his line 4.8-5.4 s and a rising tension curve). It never cuts inside a line or the silence, cuts to a reaction after Mara's line, puts an insert on the photo around the transfer, comes back to Elias, cuts to him as the silence begins and holds through it, with shots between min_shot and max_shot. The plan compiles to ordinary beats and then to camera keys, cuts, rail and lens focus for a 9:16 native frame (director.visibility.aspect vertical, format vertical, framing native). meta.director.editorial lists every shot with its motivation and reason, rejected cut points, exceeded limits and compiled_cuts (matches_plan is true when every planned cut is a real cut). continuity adds a read-only meta.continuity: screen order and line, eyeline from authored gaze, actor and prop jumps and prop holder changes across every cut, with the handoff marked as an expected window, plus focus targets that leave the frame while a focus cue holds them; the same audit runs as the preflight check continuity. The second request reviews the saved shot without writing: a saved track does not keep focus cue targets, so continuity.focus repeats them. Limits: no audio is generated or read; continuity samples the frame before and at each cut and treats sides with no character in frame as neutral; holders come from reach keys anchored to the prop; findings are advice and never change tracks or cues.",
+  "manifests": {
+    "mara_family.json": {"schema": "luro.asset/1", "id": "mara_family", "kind": "character", "name": "Mara", "tags": ["humanoid"], "mesh": "builtin://mara"},
+    "elias.json": {"schema": "luro.asset/1", "id": "elias", "kind": "character", "name": "Elias", "tags": ["humanoid"], "mesh": "builtin://elias"},
+    "photo.json": {"schema": "luro.asset/1", "id": "photo", "kind": "environment_set", "name": "Photo", "tags": ["prop"],
+      "pieces": [{"mesh": "builtin://coin", "name": "card"}]}
+  },
+  "requests": [
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "mara_family", "scene": "scenes/camp.lscene", "name": "Mara", "position": [0, 0.85, 0]}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "elias", "scene": "scenes/camp.lscene", "name": "Elias", "position": [0, 0.85, 0.9], "yaw": 180}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "photo", "scene": "scenes/camp.lscene", "name": "Photo", "position": [0, 0.95, 0.35]}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "The photograph: edited", "preview": false, "format": "vertical", "framing": "native",
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [0, 0.85, 0], "yaw": 0, "clip": "Idle"}]},
+                 {"target": "Elias", "keys": [{"time": 0, "position": [0, 0.85, 0.9], "yaw": 180, "clip": "Idle"}]}],
+      "choreography": {"interactions": [{"kind": "handoff", "prop": "Photo.card",
+        "giver": {"actor": "Mara", "arm": "right_arm", "grip": -0.05},
+        "receiver": {"actor": "Elias", "arm": "right_arm", "grip": 0.05},
+        "start": 0.6, "transfer": 3.0,
+        "phases": {"anticipation": 0.3, "approach": 0.8, "sustain": 0.6, "release": 0.5},
+        "radius": 0.005, "fps": 20, "already_held": true}]},
+      "director": {"duration": 5.5, "min_shot": 0.6, "visibility": {"aspect": "vertical"},
+        "editorial": {"cast": ["Mara", "Elias"], "min_shot": 0.6, "max_shot": 3,
+          "dialogue": [{"speaker": "Mara", "start": 0.2, "end": 1.4, "text": "I found this in the attic."},
+                       {"speaker": "Elias", "start": 4.8, "end": 5.4, "text": "It's her."}],
+          "actions": [{"time": 3.0, "actor": "Mara", "kind": "transfer", "prop": "Photo.card", "to": "Elias"}],
+          "silences": [{"start": 4.2, "end": 4.8, "reveal": "Elias", "note": "he recognises her"}],
+          "tension": [{"time": 0, "value": 0.2}, {"time": 3, "value": 0.5}, {"time": 4.4, "value": 0.9}, {"time": 5.5, "value": 0.7}]},
+        "focus": {"cues": [
+          {"time": 2.5, "target": {"name": "Photo.card", "point": "origin"}, "rack": 0, "settle": 0},
+          {"time": 4.2, "target": {"name": "Elias", "point": "eyes"}, "rack": 0.6, "settle": 0.2}]}},
+      "continuity": {"expected": [{"kind": "handoff", "start": 2.4, "end": 3.9, "targets": ["Photo.card"], "note": "the photo changes hands in the insert"}]},
+      "preflight": {"checks": ["timeline", "continuity"],
+        "continuity": {"expected": [{"kind": "handoff", "start": 2.4, "end": 3.9, "targets": ["Photo.card"]}]}}}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "format": "vertical", "framing": "native",
+      "continuity": {"expected": [{"kind": "handoff", "start": 2.4, "end": 3.9, "targets": ["Photo.card"]}],
+        "focus": [{"time": 2.5, "target": {"name": "Photo.card", "point": "origin"}},
+                  {"time": 4.2, "target": {"name": "Elias", "point": "eyes"}}]}}}
+  ]
+}

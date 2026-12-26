@@ -1,0 +1,23 @@
+{
+  "about": "Hand-held storm lantern with a handle grasp. 1) Generate the model once with Blender 5.3 (see blender). 2) Save each manifest as <project>/assets/library/<file name>. 3) Send the requests in order with project_dir set to the project folder; for luro_direct_3d, set scene_path to <project>/scenes/camp.lscene. The lantern origin is the centre of its top grip, +X along the grip, +Y up, so grip_socket seats it in Mara's curled right hand. The MCP test suite runs this file, replacing only the mesh with builtin://lantern because generated GLBs are not stored in git.",
+  "blender": "blender --background --factory-startup --python-exit-code 1 --python tools/cinema_lantern.py -- <project>/assets/models/storm_lantern.glb",
+  "manifests": {
+    "mara_family.json": {"schema": "luro.asset/1", "id": "mara_family", "kind": "character", "name": "Mara", "tags": ["humanoid"], "mesh": "builtin://mara"},
+    "storm_lantern.json": {"schema": "luro.asset/1", "id": "storm_lantern", "kind": "accessory", "name": "Storm lantern", "tags": ["prop", "lantern"], "mesh": "assets/models/storm_lantern.glb",
+      "attach": {"bone": "Hand.R", "offset": [0.0268, 0.0861, 0.0062], "rotation_degrees": [76.10, 8.39, 177.93], "scale": 1}}
+  },
+  "requests": [
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "mara_family", "scene": "scenes/camp.lscene", "name": "Mara", "position": [0, 0.85, 0]}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "storm_lantern", "scene": "scenes/camp.lscene", "actor": "Mara", "grip_socket": true, "grip_radius": 0.011}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "preview": false, "times": [0.5, 1.5, 3.5],
+      "cameras": [{"time": 0, "camera_pos": [0.6, 1.4, 2.4], "camera_target": [-0.1, 0.9, 0], "fov_degrees": 38},
+                  {"time": 4, "camera_pos": [0.9, 1.3, 2.0], "camera_target": [-0.1, 0.85, 0], "fov_degrees": 34}],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [0, 0.85, 0], "clip": "Idle"}]}],
+      "acting": [{"target": "Mara", "reach": [
+        {"time": 0, "limb": "right_arm", "target": {"position": [-0.23, 0.16, 0.25], "relative_to": "Mara"}, "weight": 0, "grip": 0.3},
+        {"time": 1, "limb": "right_arm", "target": {"position": [-0.23, 0.16, 0.25], "relative_to": "Mara"}, "grasp": {"radius": 0.011, "upright": true}},
+        {"time": 3, "limb": "right_arm", "target": {"position": [-0.22, 0.2, 0.28], "relative_to": "Mara"}, "grasp": {"radius": 0.011, "upright": true, "wrist": [20, 0, 0]}},
+        {"time": 1, "limb": "left_arm", "target": {"position": [0.2, 0.2, 0.12], "relative_to": "Mara"}, "weight": 0, "grasp": {"amount": 0.5, "thumb": 0.4}}],
+        "gaze": [{"time": 0.5, "target": {"position": [-0.2, 0.0, 0.3], "relative_to": "Mara"}}]}]}}
+  ]
+}

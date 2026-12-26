@@ -69,7 +69,7 @@ pub struct SkinnedAsset {
 }
 
 impl SkinnedAsset {
-    fn sample_local_pose(&self, clip_idx: usize, time: f32) -> (Vec<Vec3>, Vec<Quat>, Vec<Vec3>) {
+    pub(crate) fn sample_local_pose(&self, clip_idx: usize, time: f32) -> (Vec<Vec3>, Vec<Quat>, Vec<Vec3>) {
         let count = self.bones.len();
         let mut translations: Vec<Vec3> = self.bones.iter().map(|b| b.rest_translation).collect();
         let mut rotations: Vec<Quat> = self.bones.iter().map(|b| b.rest_rotation).collect();
@@ -107,7 +107,7 @@ impl SkinnedAsset {
         (translations, rotations, scales)
     }
 
-    fn build_skin_matrices(&self, translations: &[Vec3], rotations: &[Quat], scales: &[Vec3]) -> Vec<Mat4> {
+    pub(crate) fn build_skin_matrices(&self, translations: &[Vec3], rotations: &[Quat], scales: &[Vec3]) -> Vec<Mat4> {
         let count = self.bones.len();
         let mut globals = vec![Mat4::IDENTITY; count];
         for i in 0..count {
@@ -715,25 +715,8 @@ impl SkinnedAsset {
         if count == 0 {
             return Vec::new();
         }
-        let w = blend_weight.clamp(0.0, 1.0);
-        let (mut t_out, mut r_out, s_out) = if from_clip == to_clip || w >= 0.999 {
-            self.sample_local_pose(to_clip, to_time)
-        } else if w <= 0.001 {
-            self.sample_local_pose(from_clip, from_time)
-        } else {
-            let (ta, ra, sa) = self.sample_local_pose(from_clip, from_time);
-            let (tb, rb, sb) = self.sample_local_pose(to_clip, to_time);
-            let mut t_mix = Vec::with_capacity(count);
-            let mut r_mix = Vec::with_capacity(count);
-            let mut s_mix = Vec::with_capacity(count);
-            for i in 0..count {
-                t_mix.push(ta[i].lerp(tb[i], w));
-                let rb_aligned = if ra[i].dot(rb[i]) < 0.0 { -rb[i] } else { rb[i] };
-                r_mix.push(ra[i].slerp(rb_aligned, w));
-                s_mix.push(sa[i].lerp(sb[i], w));
-            }
-            (t_mix, r_mix, s_mix)
-        };
+        let (mut t_out, mut r_out, s_out) =
+            self.blended_local_pose(from_clip, from_time, to_clip, to_time, blend_weight);
 
         // Lightweight Terrain-Slope Foot IK adjustment on leg/foot bones
         let left_dy = slope_ik.0.clamp(-0.35, 0.35);
@@ -756,6 +739,37 @@ impl SkinnedAsset {
         }
 
         self.build_skin_matrices(&t_out, &r_out, &s_out)
+    }
+
+    /// Local pose cross-faded from `from_clip` to `to_clip` (shortest-arc SLERP per bone).
+    pub(crate) fn blended_local_pose(
+        &self,
+        from_clip: usize,
+        from_time: f32,
+        to_clip: usize,
+        to_time: f32,
+        blend_weight: f32,
+    ) -> (Vec<Vec3>, Vec<Quat>, Vec<Vec3>) {
+        let count = self.bones.len();
+        let w = blend_weight.clamp(0.0, 1.0);
+        if from_clip == to_clip || w >= 0.999 {
+            self.sample_local_pose(to_clip, to_time)
+        } else if w <= 0.001 {
+            self.sample_local_pose(from_clip, from_time)
+        } else {
+            let (ta, ra, sa) = self.sample_local_pose(from_clip, from_time);
+            let (tb, rb, sb) = self.sample_local_pose(to_clip, to_time);
+            let mut t_mix = Vec::with_capacity(count);
+            let mut r_mix = Vec::with_capacity(count);
+            let mut s_mix = Vec::with_capacity(count);
+            for i in 0..count {
+                t_mix.push(ta[i].lerp(tb[i], w));
+                let rb_aligned = if ra[i].dot(rb[i]) < 0.0 { -rb[i] } else { rb[i] };
+                r_mix.push(ra[i].slerp(rb_aligned, w));
+                s_mix.push(sa[i].lerp(sb[i], w));
+            }
+            (t_mix, r_mix, s_mix)
+        }
     }
 
     /// Applies skeletal skinning to produce GPU-ready `MeshData` for the current animation frame.
@@ -983,6 +997,15 @@ impl SkinnedAsset {
     }
 
     pub fn directed_pose(&self, sample: &luro_core::ActorSample<'_>) -> Vec<Mat4> {
+        if self.bones.is_empty() {
+            return Vec::new();
+        }
+        let (t, r, s) = self.directed_local(sample);
+        self.build_skin_matrices(&t, &r, &s)
+    }
+
+    /// Local pose of a directed actor before acting layers are applied.
+    pub(crate) fn directed_local(&self, sample: &luro_core::ActorSample<'_>) -> (Vec<Vec3>, Vec<Quat>, Vec<Vec3>) {
         let resolve = |name:&str, time:f32| {
             let idx=self.clips.iter().position(|c| c.name.eq_ignore_ascii_case(name)).unwrap_or(0);
             let one_shot=["Land","Slash","Backslash","Finisher","Jump","Hit","Death","Dodge"];
@@ -993,7 +1016,7 @@ impl SkinnedAsset {
         };
         let (b,tb)=resolve(sample.clip,sample.seconds);
         let (a,ta)=sample.previous.map(|(name,t)|resolve(name,t)).unwrap_or((b,tb));
-        self.evaluate_blended_skin_matrices(a,ta,b,tb,sample.mix,(0.0,0.0))
+        self.blended_local_pose(a,ta,b,tb,sample.mix)
     }
 
     pub fn player_pose(&self, motion: luro_core::PlayerMotion) -> Vec<Mat4> {
@@ -1271,7 +1294,7 @@ impl AnimCrossFadeState {
     }
 }
 
-fn sample_keyframe(times: &[f32], t: f32) -> (usize, usize, f32) {
+pub(crate) fn sample_keyframe(times: &[f32], t: f32) -> (usize, usize, f32) {
     if times.len() <= 1 || t <= times[0] {
         return (0, 0, 0.0);
     }

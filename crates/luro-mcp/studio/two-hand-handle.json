@@ -1,0 +1,23 @@
+{
+  "about": "Two hands of one actor on one continuous rigid horizontal handle. 1) Generate the bar once with Blender 5.3 (see blender). 2) Save each manifest as <project>/assets/library/<file name>. 3) Send the requests in order with project_dir set to the project folder; for luro_direct_3d, set scene_path to <project>/scenes/camp.lscene. Geometry: Mara stands at [0,0.85,0] (feet at Y=0) facing +Z, so her left hand is toward +X. The bar origin is its centre, +X along its axis, +Y up; it is 0.7 m long with radius 0.016 m. Grips sit 0.2 m left (+X) and 0.2 m right (-X) of the centre, palms down (bar frame [0,-1,0]) with the knuckles pointing away from her (bar frame [0,0,1]). The path keys the bar entity Bar.handle in the world: it rises and turns 10 degrees, then dips and turns -8 degrees; both hands reach it over 0.4 s, hold it from 1 s to 3 s and let go by 3.4 s. The camera looks from her right side (-X). The MCP test suite runs this file, replacing only the bar mesh with builtin://lantern because generated GLBs are not stored in git.",
+  "blender": "blender --background --factory-startup --python-exit-code 1 --python tools/cinema_bar.py -- <project>/assets/models/cinema_bar.glb",
+  "manifests": {
+    "mara_family.json": {"schema": "luro.asset/1", "id": "mara_family", "kind": "character", "name": "Mara", "tags": ["humanoid"], "mesh": "builtin://mara"},
+    "push_bar.json": {"schema": "luro.asset/1", "id": "push_bar", "kind": "environment_set", "name": "Push bar", "tags": ["prop", "handle"],
+      "pieces": [{"mesh": "assets/models/cinema_bar.glb", "name": "handle"}]}
+  },
+  "requests": [
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "mara_family", "scene": "scenes/camp.lscene", "name": "Mara", "position": [0, 0.85, 0]}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "push_bar", "scene": "scenes/camp.lscene", "name": "Bar", "position": [0, 1.05, 0.34]}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "Two-hand bar", "preview": false, "times": [0.4, 1.0, 2.0, 3.0, 3.6],
+      "cameras": [{"time": 0, "camera_pos": [-2.2, 1.2, 0.3], "camera_target": [0, 1.05, 0.25], "fov_degrees": 32},
+                  {"time": 4, "camera_pos": [-2.2, 1.2, 0.3], "camera_target": [0, 1.05, 0.25], "fov_degrees": 32}],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [0, 0.85, 0], "yaw": 0, "clip": "Idle"}]}],
+      "contacts": [{"kind": "two_hand_handle", "actor": "Mara", "prop": "Bar.handle", "radius": 0.016, "length": 0.7,
+        "grips": {"left": 0.2, "right": -0.2}, "palm": [0, -1, 0], "fingers": [0, 0, 1], "fade": 0.4,
+        "poles": {"left": [0.45, 0.05, -0.2], "right": [-0.45, 0.05, -0.2]},
+        "path": [{"time": 1.0, "center": [0, 1.05, 0.34], "yaw": 0},
+                 {"time": 2.0, "center": [0.02, 1.12, 0.32], "yaw": 10},
+                 {"time": 3.0, "center": [-0.03, 1.0, 0.36], "yaw": -8}]}]}}
+  ]
+}

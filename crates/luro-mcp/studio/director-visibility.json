@@ -1,0 +1,44 @@
+{
+  "about": "Intelligent director A/B on a simple static set, 9:16. Start from a new 3D project (default starter scene, ground plane at y = 0; its Player capsule at the origin stays behind the back wall). 1) Save each manifest as <project>/assets/library/<file name>. 2) Send the requests in order with project_dir set to the project folder and scene_path set to <project>/scenes/camp.lscene. Geometry (metres, Y up): Mara walks from [-2.6,0.85,4.6] to [-0.7,0.85,4.0] between 0 and 2.5 s, passing behind a 0.4 x 3 x 0.4 m pillar at [-1.1,1.5,5.2] for cameras on the +Z side; Elias stands at [0.7,0.85,4.0] facing her (yaw -90). A 6 x 3 x 0.2 m back wall stands at z = 2.2 and a bench at [1.8,0.225,3.3]; a warm point lamp hangs at [0,2.8,5.0]. Request 5 previews take A (luro_direct_3d with director.visibility, 9:16 native); request 6 saves it; request 7 previews take B, the classic director on the same set, for comparison. To keep both takes, send request 7 with preview false on a copy of the scene. Then export with luro_export_video using format vertical and framing native for A (B was composed for 16:9; compare it with framing auto and native). No audio is generated.",
+  "manifests": {
+    "mara_family.json": {"schema": "luro.asset/1", "id": "mara_family", "kind": "character", "name": "Mara", "tags": ["humanoid"], "mesh": "builtin://mara"},
+    "elias.json": {"schema": "luro.asset/1", "id": "elias", "kind": "character", "name": "Elias", "tags": ["humanoid"], "mesh": "builtin://elias"}
+  },
+  "requests": [
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "mara_family", "scene": "scenes/camp.lscene", "name": "Mara", "position": [-2.6, 0.85, 4.6], "yaw": 90}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "elias", "scene": "scenes/camp.lscene", "name": "Elias", "position": [0.7, 0.85, 4.0], "yaw": -90}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "BackWall", "mesh_uri": "builtin://cube", "position": [0, 1.5, 2.2], "scale": [6, 3, 0.2], "base_color": [0.42, 0.38, 0.34, 1], "roughness": 0.9, "rigid_body": "static"}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Pillar", "mesh_uri": "builtin://cube", "position": [-1.1, 1.5, 5.2], "scale": [0.4, 3, 0.4], "base_color": [0.62, 0.6, 0.56, 1], "roughness": 0.8, "rigid_body": "static"}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Bench", "mesh_uri": "builtin://cube", "position": [1.8, 0.225, 3.3], "scale": [1.2, 0.45, 0.4], "base_color": [0.35, 0.24, 0.16, 1], "roughness": 0.7, "rigid_body": "static"}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Lamp", "position": [0, 2.8, 5.0], "light_kind": "point", "light_color": [1, 0.82, 0.6], "light_intensity": 6}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "Pillar A", "preview": true, "times": [1.2, 3.0, 5.0, 7.0, 9.0], "format": "vertical", "framing": "native",
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [-2.6, 0.85, 4.6], "yaw": 90, "clip": "Walk"}, {"time": 2.5, "position": [-0.7, 0.85, 4.0], "yaw": 90, "clip": "Idle"}]},
+                 {"target": "Elias", "keys": [{"time": 0, "position": [0.7, 0.85, 4.0], "yaw": -90, "clip": "Idle"}]}],
+      "director": {"duration": 10, "min_shot": 1.5, "axis": ["Mara", "Elias"], "cues": [
+        {"time": 2.5, "speaker": "Mara", "text": "You came back."},
+        {"time": 4.5, "speaker": "Elias", "text": "I never left."},
+        {"time": 6.5, "speaker": "Mara", "emotion": "fear", "text": "Then who was at the door?"},
+        {"time": 8.3, "speaker": "Elias", "emotion": "tense"}],
+        "visibility": {"aspect": "vertical", "clearance": 0.3}},
+      "lighting": {"look": "drama", "rig": {"subject": "Mara", "key": 6, "key_angle": 35}, "fog": {"density": 0.03}}}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "Pillar A", "preview": false, "format": "vertical", "framing": "native",
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [-2.6, 0.85, 4.6], "yaw": 90, "clip": "Walk"}, {"time": 2.5, "position": [-0.7, 0.85, 4.0], "yaw": 90, "clip": "Idle"}]},
+                 {"target": "Elias", "keys": [{"time": 0, "position": [0.7, 0.85, 4.0], "yaw": -90, "clip": "Idle"}]}],
+      "director": {"duration": 10, "min_shot": 1.5, "axis": ["Mara", "Elias"], "cues": [
+        {"time": 2.5, "speaker": "Mara", "text": "You came back."},
+        {"time": 4.5, "speaker": "Elias", "text": "I never left."},
+        {"time": 6.5, "speaker": "Mara", "emotion": "fear", "text": "Then who was at the door?"},
+        {"time": 8.3, "speaker": "Elias", "emotion": "tense"}],
+        "visibility": {"aspect": "vertical", "clearance": 0.3}},
+      "lighting": {"look": "drama", "rig": {"subject": "Mara", "key": 6, "key_angle": 35}, "fog": {"density": 0.03}}}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "Pillar B", "preview": true, "times": [1.2, 3.0, 5.0, 7.0, 9.0], "format": "vertical", "framing": "native",
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [-2.6, 0.85, 4.6], "yaw": 90, "clip": "Walk"}, {"time": 2.5, "position": [-0.7, 0.85, 4.0], "yaw": 90, "clip": "Idle"}]},
+                 {"target": "Elias", "keys": [{"time": 0, "position": [0.7, 0.85, 4.0], "yaw": -90, "clip": "Idle"}]}],
+      "director": {"duration": 10, "min_shot": 1.5, "axis": ["Mara", "Elias"], "cues": [
+        {"time": 2.5, "speaker": "Mara", "text": "You came back."},
+        {"time": 4.5, "speaker": "Elias", "text": "I never left."},
+        {"time": 6.5, "speaker": "Mara", "emotion": "fear", "text": "Then who was at the door?"},
+        {"time": 8.3, "speaker": "Elias", "emotion": "tense"}]},
+      "lighting": {"look": "drama", "rig": {"subject": "Mara", "key": 6, "key_angle": 35}, "fog": {"density": 0.03}}}}
+  ]
+}

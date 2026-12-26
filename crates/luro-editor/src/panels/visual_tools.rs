@@ -879,7 +879,8 @@ impl LuroEditorApp {
                     .cinematic_track
                     .get_or_insert_with(|| CinematicTrack {
                         name: "CustomCutscene".into(),
-                        effects: vec![], actors: vec![], cuts: vec![], score: Default::default(), takes: vec![],
+                        effects: vec![], actors: vec![], cuts: vec![], score: Default::default(), takes: vec![], acting: vec![],
+                        secondary: vec![], footing: vec![], lighting: None, terrain: None, strands: vec![], facial: vec![], presence: vec![], garments: vec![],
                         autoplay_on_enter: true,
                         camera_rail: false,
                         lens: None,
@@ -938,6 +939,7 @@ impl LuroEditorApp {
         }
         self.ui_soundtrack(ui);
         let selected=self.session.selected_entity.and_then(|id|self.world.entity_by_uuid(id));
+        let mut pose_remove:Option<(String,usize)>=None;
         if let Some(track)=&mut self.world.cinematic_track {
             ui.separator();
             ui.collapsing("Planos",|ui|{
@@ -994,13 +996,17 @@ impl LuroEditorApp {
                             ui.add(egui::DragValue::new(&mut k.yaw).suffix("°"));
                             ui.add(egui::DragValue::new(&mut k.speed).speed(0.01).range(0.0..=10.0).suffix("x"));
                             ui.checkbox(&mut k.ease,"Suave");
-                            if ui.small_button("Quitar").clicked(){remove=Some(idx);}
+                            if ui.small_button(luro_editor::cinema_i18n::tr("cinema.pose.remove"))
+                                .on_hover_text(luro_editor::cinema_i18n::tr("cinema.pose.remove_hint")).clicked(){remove=Some(idx);}
                         });
                     }
-                    if let Some(i)=remove{actor.keys.remove(i);}
+                    if let Some(i)=remove{pose_remove=Some((actor.target.clone(),i));}
                 });
             }
-            track.actors.retain(|a|!a.keys.is_empty());
+            let layered:Vec<String>=track.actors.iter()
+                .filter(|a|a.keys.is_empty() && luro_core::cinema_refs::has_own_layers(track,&a.target))
+                .map(|a|a.target.clone()).collect();
+            track.actors.retain(|a|!a.keys.is_empty() || layered.contains(&a.target));
             ui.collapsing(format!("Efectos · {}",track.effects.len()),|ui|{
                 use luro_core::FxKind::*;
                 let kinds=[(Slash,"Corte"),(Impact,"Impacto"),(Lightning,"Rayo"),(Nova,"Nova"),
@@ -1059,6 +1065,15 @@ impl LuroEditorApp {
                 }
             });
 
+        }
+        if let Some((actor,index))=pose_remove {
+            if let Err(r)=luro_editor::cinema_edit::remove_pose(&mut self.session,&mut self.world,&actor,index) {
+                self.cinema_refused(&r);
+            }
+        }
+        if self.world.cinematic_track.is_some() {
+            ui.separator();
+            self.ui_cinema_layers(ui);
         }
     }
 

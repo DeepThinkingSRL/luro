@@ -358,6 +358,7 @@ struct LuroEditorApp {
     cinematic_playing: bool,
     cinematic_time: f32,
     cinematic_subtitle: Option<String>,
+    cinema_ui: luro_editor::cinema_edit::CinemaUiState,
 
     // Visual Shader Graph
     shader_graph: ShaderGraph,
@@ -661,6 +662,7 @@ impl LuroEditorApp {
             cinematic_playing: false,
             cinematic_time: 0.0,
             cinematic_subtitle: None,
+            cinema_ui: Default::default(),
             shader_graph,
             shader_prompt: "lava volcanica brillante".into(),
             shader_wgsl_preview,
@@ -1881,19 +1883,8 @@ impl LuroEditorApp {
         if selected_ids.is_empty() {
             return;
         }
-        let before = self.world.to_scene_document();
-        let count = selected_ids.len();
-        for id in selected_ids {
-            self.world.despawn_by_uuid(id);
-        }
-        let after = self.world.to_scene_document();
-        self.session.undo_stack.push(EditorCommand::SceneSnapshot {
-            label: format!("Delete {count} entity(s)"),
-            before,
-            after,
-        });
-        self.session.select_single(None);
-        self.toast(format!("Eliminada(s) {count} entidad(es) (Ctrl+Z disponible)"));
+        // Cinema references are kept consistent: see `luro_editor::cinema_edit`.
+        self.delete_selection_guarded(selected_ids, false);
     }
 
     fn apply_time_of_day(&mut self, hour: f32) {
@@ -2332,6 +2323,7 @@ impl eframe::App for LuroEditorApp {
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.0001, 0.05);
         self.last_frame = now;
         self.last_dt = dt;
+        self.ui_cinema_dialogs(ctx);
         let ms = dt * 1000.0;
         self.fps_smooth = self.fps_smooth * 0.90 + (1.0 / dt) * 0.10;
         self.frame_ms_smooth = self.frame_ms_smooth * 0.90 + ms * 0.10;

@@ -7,4 +7,5 @@ mod viewport;
 mod visual_tools;
 mod soundtrack;
 mod video;
+mod cinema;
 pub(crate) use video::VideoSettings;

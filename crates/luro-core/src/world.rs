@@ -43,6 +43,16 @@ pub struct LuroWorld {
     pub environment: crate::scene::EnvironmentSettings,
     pub cinematic_cursor: Option<f32>,
     pub cinematic_track: Option<crate::scene::CinematicTrack>,
+    /// Entities that follow actor bones when rendered. Empty for most scenes.
+    pub attachments: Vec<crate::asset_studio::BoneAttachment>,
+    /// Optional photographic light rig and planar mirror. `None` for most scenes.
+    pub cinema_stage: Option<crate::stage::CinemaStage>,
+    /// Optional depth fog and particle volumes. `None` for most scenes.
+    pub cinema_atmosphere: Option<crate::atmosphere::StageAtmosphere>,
+    /// Optional cinematic material profiles (Cinema 44). `None` for most scenes.
+    pub cinema_materials: Option<crate::material_look::CinemaMaterials>,
+    /// Optional reusable film finish (Cinema 45). `None` for most scenes.
+    pub cinema_finish: Option<crate::finish::CinemaFinish>,
     uuid_to_entity: HashMap<Uuid, EntityId>,
 }
 
@@ -62,6 +72,11 @@ impl LuroWorld {
             environment: crate::scene::EnvironmentSettings::default(),
             cinematic_cursor: None,
             cinematic_track: None,
+            attachments: Vec::new(),
+            cinema_stage: None,
+            cinema_atmosphere: None,
+            cinema_materials: None,
+            cinema_finish: None,
             uuid_to_entity: HashMap::new(),
         }
     }
@@ -75,6 +90,11 @@ impl LuroWorld {
         world.terrain_data = doc.terrain_data.clone();
         world.environment = doc.environment.clone();
         world.cinematic_track = doc.cinematic_track.clone();
+        world.attachments = doc.attachments.clone();
+        world.cinema_stage = doc.cinema_stage.clone();
+        world.cinema_atmosphere = doc.cinema_atmosphere.clone();
+        world.cinema_materials = doc.cinema_materials.clone();
+        world.cinema_finish = doc.cinema_finish.clone();
         for bp in &doc.entities {
             world.spawn_blueprint(bp);
         }
@@ -411,6 +431,11 @@ impl LuroWorld {
             terrain_data: self.terrain_data.clone(),
             environment: self.environment.clone(),
             cinematic_track: self.cinematic_track.clone(),
+            attachments: self.attachments.clone(),
+            cinema_stage: self.cinema_stage.clone(),
+            cinema_atmosphere: self.cinema_atmosphere.clone(),
+            cinema_materials: self.cinema_materials.clone(),
+            cinema_finish: self.cinema_finish.clone(),
         }
     }
 }

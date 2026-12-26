@@ -48,6 +48,13 @@ struct FrameUniforms {
     sky_params: [f32; 4],
     render_flags: [f32; 4],
     hdri_params: [f32; 4],
+    cine_params: [f32; 4],
+    rig_fill: [f32; 4],
+    rig_fill_color: [f32; 4],
+    rig_rim: [f32; 4],
+    rig_rim_color: [f32; 4],
+    rig_ambient: [f32; 4],
+    mirror_plane: [f32; 4],
 }
 
 #[repr(C)]
@@ -66,9 +73,9 @@ impl Default for SkinUniforms {
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
-struct SkinnedVertexGpu {
-    position: [f32; 3],
-    normal: [f32; 3],
+pub(crate) struct SkinnedVertexGpu {
+    pub(crate) position: [f32; 3],
+    pub(crate) normal: [f32; 3],
     uv: [f32; 2],
     color: [f32; 4],
     joints: [u32; 4],
@@ -171,6 +178,16 @@ struct PostParamsGpu {
     tone: [f32; 4],
     fx: [f32; 4],
     dof: [f32; 4],
+    grade: [f32; 4],
+    fog: [f32; 4],
+    shafts: [f32; 4],
+    planes: [f32; 4],
+    /// Stage atmosphere fog (Cinema 43): rgb color, w density (0 skips).
+    stage_fog: [f32; 4],
+    /// x start, y base height, z height falloff, w max opacity.
+    stage_fog_shape: [f32; 4],
+    eye: [f32; 4],
+    inv_view_proj: [[f32; 4]; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +207,9 @@ struct GpuMesh {
     wire_edges: Vec<[Vec3; 2]>,
 }
 
+// Scene access for one acting actor during a frame, shared with attachment placement.
+use crate::attach::ActingContext;
+
 struct GpuSkinnedMesh {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
@@ -197,6 +217,25 @@ struct GpuSkinnedMesh {
     bounding_radius: f32,
     bone_buffer: wgpu::Buffer,
     skin_bind_group: wgpu::BindGroup,
+}
+
+/// Reflection target and resources of the Cinema 42 planar mirror. Created when a mirror
+/// first appears and rebuilt only on resize or HDRI change; nothing is allocated per frame
+/// except growth of the pooled instance buffers.
+struct MirrorPass {
+    width: u32,
+    height: u32,
+    _color: wgpu::Texture,
+    color_view: wgpu::TextureView,
+    _depth: wgpu::Texture,
+    depth_view: wgpu::TextureView,
+    /// Material bind group sampling the reflection target, used by the mirror surface.
+    material_bg: wgpu::BindGroup,
+    /// Frame uniforms of the reflected camera.
+    frame_buffer: wgpu::Buffer,
+    frame_bg: wgpu::BindGroup,
+    static_instances: Option<(usize, wgpu::Buffer)>,
+    skinned_instances: Option<(usize, wgpu::Buffer)>,
 }
 
 struct MsaaTargets {
@@ -320,6 +359,9 @@ pub struct WgpuSceneRenderer {
     hdri_exposure: f32,
     texture_bind_group_layout: wgpu::BindGroupLayout,
     post_bind_group_layout: wgpu::BindGroupLayout,
+    lut_texture: wgpu::Texture,
+    lut_view: wgpu::TextureView,
+    lut_grade: Option<luro_core::grade::Grade>,
     repeat_sampler: wgpu::Sampler,
     clamp_sampler: wgpu::Sampler,
     default_mat: GpuMaterialTextures,
@@ -329,17 +371,34 @@ pub struct WgpuSceneRenderer {
     meshes: HashMap<String, GpuMesh>,
     skinned_meshes: HashMap<String, GpuSkinnedMesh>,
     actor_rigs: HashMap<String, (String, Result<SkinnedAsset, String>)>,
+    /// Rigs used to place bone attachments, keyed by model URI.
+    attach_rigs: crate::attach::RigCache,
+    /// Retargeted acting motions keyed by rig, resolved source, clip and bone map.
+    motion_clips: HashMap<String, Result<crate::skeleton::AnimationClip, String>>,
+    /// Morph targets per model URI (empty when the model has none).
+    morph_targets: HashMap<String, Vec<crate::morph::MorphTarget>>,
+    /// Last morph weights uploaded per actor slot.
+    morph_state: HashMap<String, crate::morph::FaceMorphs>,
+    /// Vertex range of each slot's buffer currently holding a garment fit (Cinema 47c).
+    garment_fitted: HashMap<String, std::ops::Range<u32>>,
     pose_override: Option<(usize, f32)>,
     film_time: Option<f32>,
     shadow_instance_buffer: Option<(usize, wgpu::Buffer)>,
     main_instance_buffer: Option<(usize, wgpu::Buffer)>,
     skinned_shadow_instance_buffer: Option<(usize, wgpu::Buffer)>,
     skinned_main_instance_buffer: Option<(usize, wgpu::Buffer)>,
+    /// Cinema 44: instance data of profiled draws (one instance per draw).
+    profile_instance_buffer: Option<(usize, wgpu::Buffer)>,
+    /// Cinema 44: primitive ranges of skinned models, by model uri.
+    material_ranges: HashMap<String, Vec<crate::material_render::PrimitiveRange>>,
+    /// Cinema 44 glass: index skinned * 4 + msaa * 2 + add.
+    glass_pipelines: Vec<wgpu::RenderPipeline>,
     line_buffer: Option<(usize, wgpu::Buffer)>,
     particle_buffer: Option<(usize, wgpu::Buffer)>,
     depth_texture: Option<(u32, u32, wgpu::Texture, wgpu::TextureView)>,
     msaa_targets: Option<MsaaTargets>,
     post_targets: Option<PostTargets>,
+    mirror_pass: Option<MirrorPass>,
     started_at: Instant,
 }
 
@@ -556,6 +615,16 @@ impl WgpuSceneRenderer {
                         multisampled: false,
                         view_dimension: wgpu::TextureViewDimension::D2,
                         sample_type: wgpu::TextureSampleType::Depth,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        multisampled: false,
+                        view_dimension: wgpu::TextureViewDimension::D3,
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
                     },
                     count: None,
                 },
@@ -785,6 +854,76 @@ impl WgpuSceneRenderer {
         let mesh_pipeline_msaa = make_mesh(MSAA_SAMPLE_COUNT);
         let skinned_mesh_pipeline = make_skinned_mesh(1);
         let skinned_mesh_pipeline_msaa = make_skinned_mesh(MSAA_SAMPLE_COUNT);
+        // Cinema 44 glass: a multiplicative transmission draw, then an additive surface draw,
+        // both depth tested without depth writes. Index: skinned * 4 + msaa * 2 + add.
+        let make_glass = |count: u32, skinned: bool, add: bool| {
+            let buffers = if skinned {
+                [SkinnedVertexGpu::layout(), InstanceGpuData::layout()]
+            } else {
+                [Vertex3D::layout(), InstanceGpuData::layout()]
+            };
+            let keep = wgpu::BlendComponent {
+                src_factor: wgpu::BlendFactor::Zero,
+                dst_factor: wgpu::BlendFactor::One,
+                operation: wgpu::BlendOperation::Add,
+            };
+            let color = if add {
+                wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::One,
+                    dst_factor: wgpu::BlendFactor::One,
+                    operation: wgpu::BlendOperation::Add,
+                }
+            } else {
+                wgpu::BlendComponent {
+                    src_factor: wgpu::BlendFactor::Zero,
+                    dst_factor: wgpu::BlendFactor::Src,
+                    operation: wgpu::BlendOperation::Add,
+                }
+            };
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("luro_glass_pipeline"),
+                layout: Some(if skinned { &skinned_mesh_layout } else { &mesh_layout }),
+                vertex: wgpu::VertexState {
+                    module: &shader,
+                    entry_point: Some(if skinned { "vs_skinned_mesh" } else { "vs_mesh" }),
+                    buffers: &buffers,
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &shader,
+                    entry_point: Some(if add { "fs_mesh" } else { "fs_glass_transmit" }),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend: Some(wgpu::BlendState { color, alpha: keep }),
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                    compilation_options: wgpu::PipelineCompilationOptions::default(),
+                }),
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    cull_mode: None,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: wgpu::TextureFormat::Depth32Float,
+                    depth_write_enabled: false,
+                    depth_compare: wgpu::CompareFunction::LessEqual,
+                    stencil: wgpu::StencilState::default(),
+                    bias: wgpu::DepthBiasState::default(),
+                }),
+                multisample: msaa_state(count),
+                multiview: None,
+                cache: None,
+            })
+        };
+        let mut glass_pipelines = Vec::with_capacity(8);
+        for skinned in [false, true] {
+            for count in [1, MSAA_SAMPLE_COUNT] {
+                for add in [false, true] {
+                    glass_pipelines.push(make_glass(count, skinned, add));
+                }
+            }
+        }
 
         // Pass 1C: Additive 3D Particles Pipeline (1x & 4x MSAA)
         let make_particle = |count: u32| {
@@ -958,6 +1097,13 @@ impl WgpuSceneRenderer {
             sky_params: [0.14, 0.34, 0.64, 0.0],
             render_flags: [0.0, 0.0, 0.65, 1.0],
             hdri_params: [0.0, 1.0, 1.0, 1.0],
+            cine_params: [0.0; 4],
+            rig_fill: [0.0; 4],
+            rig_fill_color: [0.0; 4],
+            rig_rim: [0.0; 4],
+            rig_rim_color: [0.0; 4],
+            rig_ambient: [0.0; 4],
+            mirror_plane: [0.0; 4],
         };
         let frame_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("luro_frame_uniforms"),
@@ -968,12 +1114,33 @@ impl WgpuSceneRenderer {
             tone: [1.05, 0.52, 1.0, 1.07],
             fx: [0.24, 1.02, 0.0, 0.0],
             dof: [0.0, 14.0, 10.0, 0.0],
+            grade: [0.0; 4],
+            fog: [0.0; 4],
+            shafts: [0.0; 4],
+            planes: [0.1, 500.0, 0.0, 0.0],
+            stage_fog: [0.0; 4],
+            stage_fog_shape: [0.0; 4],
+            eye: [0.0; 4],
+            inv_view_proj: Mat4::IDENTITY.to_cols_array_2d(),
         };
         let post_params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("luro_post_params_u"),
             contents: bytemuck::bytes_of(&init_post),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        // Graded 3D LUT for cinematic looks; only sampled when a track enables grading.
+        let lut_size = luro_core::grade::LUT_SIZE as u32;
+        let lut_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("luro_grade_lut_3d"),
+            size: wgpu::Extent3d { width: lut_size, height: lut_size, depth_or_array_layers: lut_size },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D3,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        let lut_view = lut_texture.create_view(&wgpu::TextureViewDescriptor::default());
         let init_lights = vec![PointLightGpu::default(); MAX_POINT_LIGHTS];
         let lights_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("luro_128_point_lights_ssbo"),
@@ -1090,6 +1257,9 @@ impl WgpuSceneRenderer {
             hdri_exposure: 1.0,
             texture_bind_group_layout: texture_bgl,
             post_bind_group_layout: post_bgl,
+            lut_texture,
+            lut_view,
+            lut_grade: None,
             repeat_sampler,
             clamp_sampler,
             default_mat,
@@ -1099,12 +1269,21 @@ impl WgpuSceneRenderer {
             meshes: HashMap::new(),
             skinned_meshes: HashMap::new(),
             actor_rigs: HashMap::new(),
+            attach_rigs: HashMap::new(),
+            motion_clips: HashMap::new(),
+            morph_targets: HashMap::new(),
+            morph_state: HashMap::new(),
+            garment_fitted: HashMap::new(),
             pose_override: None,
             film_time: None,
             shadow_instance_buffer: None,
+            mirror_pass: None,
             main_instance_buffer: None,
             skinned_shadow_instance_buffer: None,
             skinned_main_instance_buffer: None,
+            profile_instance_buffer: None,
+            material_ranges: HashMap::new(),
+            glass_pipelines,
             line_buffer: None,
             particle_buffer: None,
             depth_texture: None,
@@ -1332,6 +1511,8 @@ impl WgpuSceneRenderer {
             self.hdri_blend = 0.0;
             return;
         }
+        // The mirror frame bind group references the HDRI view; rebuild it lazily.
+        self.mirror_pass = None;
         let img = hdri::generate_studio_hdri(preset);
         let (tex, view) = Self::upload_hdri_texture(device, queue, &img);
         self._hdri_tex = tex;
@@ -1373,16 +1554,33 @@ impl WgpuSceneRenderer {
             &self.repeat_sampler,
             &self.lights_buffer,
         );
+        self.mirror_pass = None;
         Ok(())
     }
 
     /// Uploads a rigged skeletal mesh once to VRAM for real-time GPU Vertex Shader Skinning (up to 64 bones).
     pub fn upload_skinned_asset(&mut self, device: &wgpu::Device, uri: impl Into<String>, asset: &SkinnedAsset) {
-        let verts: Vec<SkinnedVertexGpu> = asset
+        let verts = Self::skinned_gpu_vertices(asset, None);
+        let bounding_radius = verts
+            .iter()
+            .map(|v| Vec3::from_array(v.position).length())
+            .fold(1.2_f32, f32::max);
+        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("luro_skinned_vb"),
+            contents: bytemuck::cast_slice(&verts),
+            // COPY_DST lets acting rewrite positions when glTF morph weights change.
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
+        self.finish_skinned_upload(device, uri.into(), asset, vertex_buffer, bounding_radius);
+    }
+
+    fn skinned_gpu_vertices(asset: &SkinnedAsset, positions: Option<&[[f32; 3]]>) -> Vec<SkinnedVertexGpu> {
+        asset
             .vertices
             .iter()
-            .map(|sv| SkinnedVertexGpu {
-                position: sv.base.position,
+            .enumerate()
+            .map(|(i, sv)| SkinnedVertexGpu {
+                position: positions.and_then(|p| p.get(i)).copied().unwrap_or(sv.base.position),
                 normal: sv.base.normal,
                 uv: sv.base.uv,
                 color: sv.base.color,
@@ -1394,16 +1592,17 @@ impl WgpuSceneRenderer {
                 ],
                 weights: sv.weights,
             })
-            .collect();
-        let bounding_radius = verts
-            .iter()
-            .map(|v| Vec3::from_array(v.position).length())
-            .fold(1.2_f32, f32::max);
-        let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("luro_skinned_vb"),
-            contents: bytemuck::cast_slice(&verts),
-            usage: wgpu::BufferUsages::VERTEX,
-        });
+            .collect()
+    }
+
+    fn finish_skinned_upload(
+        &mut self,
+        device: &wgpu::Device,
+        uri: String,
+        asset: &SkinnedAsset,
+        vertex_buffer: wgpu::Buffer,
+        bounding_radius: f32,
+    ) {
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("luro_skinned_ib"),
             contents: bytemuck::cast_slice(&asset.indices),
@@ -1424,7 +1623,7 @@ impl WgpuSceneRenderer {
             }],
         });
         self.skinned_meshes.insert(
-            uri.into(),
+            uri,
             GpuSkinnedMesh {
                 vertex_buffer,
                 index_buffer,
@@ -1781,12 +1980,84 @@ impl WgpuSceneRenderer {
         }
     }
 
+    /// Ensures the mirror reflection target matches the frame size (see [`MirrorPass`]).
+    fn ensure_mirror_pass(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+        if self.mirror_pass.as_ref().is_some_and(|m| m.width == width && m.height == height) {
+            return;
+        }
+        let make = |label: &str, format: wgpu::TextureFormat, usage: wgpu::TextureUsages| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: Some(label),
+                size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage,
+                view_formats: &[],
+            })
+        };
+        let color = make(
+            "luro_mirror_color",
+            HDR_FORMAT,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING,
+        );
+        let depth = make("luro_mirror_depth", wgpu::TextureFormat::Depth32Float, wgpu::TextureUsages::RENDER_ATTACHMENT);
+        let color_view = color.create_view(&wgpu::TextureViewDescriptor::default());
+        let depth_view = depth.create_view(&wgpu::TextureViewDescriptor::default());
+        let normal_view = self.default_mat._normal_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let material_bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("luro_mirror_material"),
+            layout: &self.texture_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&color_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&normal_view) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.clamp_sampler) },
+            ],
+        });
+        let (frame_buffer, frame_bg, static_instances, skinned_instances) = match self.mirror_pass.take() {
+            Some(old) => (old.frame_buffer, old.frame_bg, old.static_instances, old.skinned_instances),
+            None => {
+                let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("luro_mirror_frame_uniforms"),
+                    size: std::mem::size_of::<FrameUniforms>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                let bg = Self::build_frame_bind_group(
+                    device,
+                    &self.frame_bgl,
+                    &buffer,
+                    &self.shadow_array_view,
+                    &self.shadow_sampler,
+                    &self.hdri_view,
+                    &self.repeat_sampler,
+                    &self.lights_buffer,
+                );
+                (buffer, bg, None, None)
+            }
+        };
+        self.mirror_pass = Some(MirrorPass {
+            width,
+            height,
+            _color: color,
+            color_view,
+            _depth: depth,
+            depth_view,
+            material_bg,
+            frame_buffer,
+            frame_bg,
+            static_instances,
+            skinned_instances,
+        });
+    }
+
     pub fn player_rig(&self, uri: &str) -> Option<&Result<SkinnedAsset, String>> {
         self.actor_rigs.get("runtime://player").filter(|(key, _)| key == uri).map(|(_, rig)| rig)
     }
 
     fn prepare_actor(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, slot:&str,
-        uri: &str, mut motion: luro_core::PlayerMotion, sample: Option<&luro_core::ActorSample<'_>>, performance:(&str, f32, Option<&luro_core::CinematicTrack>)) -> bool {
+        uri: &str, motion: luro_core::PlayerMotion, sample: Option<&luro_core::ActorSample<'_>>, performance:(&str, f32, Option<&luro_core::CinematicTrack>), acting_ctx: Option<ActingContext<'_>>) -> bool {
         if !self.actor_rigs.get(slot).is_some_and(|(key,_)|key==uri) {
             let rig = if uri == "builtin://hero" { Ok(SkinnedAsset::procedural_rigged_hero()) }
                 else { SkinnedAsset::load_character(uri) };
@@ -1796,23 +2067,83 @@ impl WgpuSceneRenderer {
                 if uri.ends_with(".glb") { self.ensure_mesh_loaded(device, queue, uri); }
             }
             self.actor_rigs.insert(slot.into(),(uri.into(),rig));
+            self.morph_state.remove(slot);
         }
         let Some((_, Ok(rig))) = self.actor_rigs.get(slot) else { return false };
-        if self.pose_override.is_some() { motion.preview = self.pose_override; }
-        let mut pose = if let Some(s) = sample.filter(|s| !s.clip.is_empty()) {
-            rig.directed_pose(s)
-        } else { rig.player_pose(motion) };
-        rig.perform(&mut pose, performance.2, performance.0, performance.1);
+        // Same function as attachment placement, so worn items follow the drawn bones.
+        let (pose, morphs) = crate::attach::body_pose(rig, uri, &mut self.motion_clips, motion, sample,
+            performance, acting_ctx.as_ref(), self.pose_override);
         self.update_skin_pose(queue, slot, &pose);
+        if self.morph_state.get(slot).copied().unwrap_or_default() != morphs {
+            if !self.morph_targets.contains_key(uri) {
+                let targets = if uri == "builtin://hero" { Vec::new() } else { crate::morph::load(uri).unwrap_or_default() };
+                self.morph_targets.insert(uri.into(), targets);
+            }
+            if let (Some(targets), Some(sk)) = (self.morph_targets.get(uri), self.skinned_meshes.get(slot)) {
+                if !targets.is_empty() {
+                    let positions = crate::morph::apply(&rig.vertices, targets, &morphs);
+                    let verts = Self::skinned_gpu_vertices(rig, Some(&positions));
+                    queue.write_buffer(&sk.vertex_buffer, 0, bytemuck::cast_slice(&verts));
+                }
+            }
+            self.morph_state.insert(slot.into(), morphs);
+        }
+        // Opt-in lower garment fit (Cinema 47c), skipped in clip previews.
+        let fit = crate::garment_fit::fit_actor(uri, rig, performance.2, performance.0, &pose)
+            .filter(|_| self.pose_override.is_none())
+            .and_then(Result::ok)
+            .filter(|f| !f.overrides.is_empty());
+        let was = self.garment_fitted.remove(slot);
+        if fit.is_some() || was.is_some() {
+            let targets = self.morph_targets.get(uri).filter(|t| !t.is_empty());
+            let positions = targets
+                .map(|t| crate::morph::apply(&rig.vertices, t, &self.morph_state.get(slot).copied().unwrap_or_default()));
+            if let Some((span, part)) = Self::garment_upload(rig, positions.as_deref(), fit.as_ref(), was) {
+                if let Some(sk) = self.skinned_meshes.get(slot) {
+                    let size = std::mem::size_of::<SkinnedVertexGpu>() as u64;
+                    queue.write_buffer(&sk.vertex_buffer, span.start as u64 * size, bytemuck::cast_slice(&part));
+                }
+                if fit.is_some() {
+                    self.garment_fitted.insert(slot.into(), span);
+                }
+            }
+        }
         true
+    }
+
+    /// Vertex range and GPU records written to a slot's own buffer for a garment fit
+    /// (Cinema 47c): the fitted band over the base or morph positions, also covering the
+    /// range fitted last frame so it is restored when the fit stops. `None` when nothing
+    /// changes.
+    pub(crate) fn garment_upload(rig: &SkinnedAsset, positions: Option<&[[f32; 3]]>,
+        fit: Option<&crate::garment_fit::Fitted>, was: Option<std::ops::Range<u32>>)
+        -> Option<(std::ops::Range<u32>, Vec<SkinnedVertexGpu>)> {
+        let mut verts = Self::skinned_gpu_vertices(rig, positions);
+        let mut span = was;
+        for o in fit.map_or(&[][..], |f| &f.overrides[..]) {
+            if let Some(v) = verts.get_mut(o.index as usize) {
+                v.position = o.position;
+                v.normal = o.normal;
+                span = Some(match span {
+                    Some(prev) => prev.start.min(o.index)..prev.end.max(o.index + 1),
+                    None => o.index..o.index + 1,
+                });
+            }
+        }
+        let span = span?;
+        let end = (span.end as usize).min(verts.len());
+        (span.start as usize) .lt(&end).then(|| (span.clone(), verts[span.start as usize..end].to_vec()))
     }
 
     /// Let the editor pick up a Blender re-export under the same file name.
     pub fn invalidate_model(&mut self, uri: &str) {
         self.actor_rigs.retain(|_,(key,_)|key!=uri);
+        self.attach_rigs.remove(uri);
         self.skinned_meshes.retain(|key,_| !key.starts_with("runtime://") || self.actor_rigs.contains_key(key));
         self.meshes.remove(uri);
         self.materials.remove(&format!("gltf_mat::{uri}"));
+        // Cinema 44: a re-export may change primitive order or materials.
+        self.material_ranges.remove(uri);
     }
 
     fn ensure_mesh_loaded(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, uri: &str) {
@@ -2009,6 +2340,7 @@ impl WgpuSceneRenderer {
                         wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::Sampler(&self.clamp_sampler) },
                         wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(depth_view) },
                         wgpu::BindGroupEntry { binding: 4, resource: self.post_params_buffer.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.lut_view) },
                     ],
                 })
             };
@@ -2111,6 +2443,21 @@ impl WgpuSceneRenderer {
             }
         }
 
+        // Optional photographic stage (Cinema 41 and 42), applied to this frame only: the rig
+        // key replaces the sun (and drives the shadow map) without touching scene lights.
+        let stage = crate::stage_render::active(world, cursor);
+        let stage_lights = crate::stage_render::lights(stage);
+        // Optional stage atmosphere (Cinema 43): depth fog and bounded particle volumes.
+        let atmosphere = crate::atmosphere_render::active(world, cursor);
+        let stage_fog = crate::atmosphere_render::fog_uniforms(atmosphere);
+        if let Some((dir, color)) = stage_lights.key {
+            light_dir = dir;
+            light_color = color;
+        }
+        let effective_shadows = effective_shadows && stage_lights.shadows.unwrap_or(true);
+        let stage_mirror = stage.and_then(|s| s.mirror.clone());
+        let mirror_visible = stage_mirror.as_ref().is_some_and(|m| m.sees(camera.position));
+
         // 3-Cascade Shadow Maps centered around camera target (near: 12m, mid: 28m, far: 64m)
         let shadow_center = Vec3::new(camera.target.x, 0.0, camera.target.z);
         let cascade_extents = [12.0_f32, 28.0_f32, 64.0_f32];
@@ -2127,12 +2474,26 @@ impl WgpuSceneRenderer {
             queue.write_buffer(&self.shadow_cascade_buffers[i], 0, bytemuck::bytes_of(&cu));
         }
 
+        /// Cinema 44: one draw of a profiled entity (a whole mesh or one primitive range).
+        struct Profiled {
+            mesh_uri: String,
+            mat_key: String,
+            skinned: bool,
+            range: Option<(u32, u32)>,
+            instance: InstanceGpuData,
+            glass: bool,
+            world_pos: Vec3,
+        }
+        use luro_core::material_look::{MaterialAssignment, MaterialProfile, Selector};
+
         struct DrawItem {
             mesh_uri: String,
             mat_key: String,
             sort_order: i32,
             cast_shadows: bool,
             is_water: bool,
+            /// Drawn in the mirror reflection (false for excluded entities and the mirror).
+            reflect: bool,
             world_pos: Vec3,
             max_scale: f32,
             instance: InstanceGpuData,
@@ -2148,14 +2509,39 @@ impl WgpuSceneRenderer {
         let mut particle_anchors: Vec<(Vec3, [f32; 4])> = Vec::new();
 
         let direction = cursor.zip(world.cinematic_track.as_ref());
+        // Cinema 44 material profiles of this frame (None keeps the legacy draw for every entity).
+        let materials_on = world
+            .cinema_materials
+            .as_ref()
+            .filter(|m| world.mode == SceneMode::D3 && m.active(cursor));
+        let mut profiled: Vec<Profiled> = Vec::new();
+        // Items drawn through `profiled`; they still feed the shadow and mirror passes.
+        let mut profiled_items = std::collections::HashSet::new();
+        // Entities following actor bones (asset studio wearables). Empty for most scenes.
+        let attached = crate::attach::evaluate_with(world, cursor, elapsed, &mut self.attach_rigs,
+            &mut self.motion_clips, self.pose_override);
         let mut used_slots = std::collections::HashSet::new();
+        // Acting anchors may follow any named actor or entity at any timeline time.
+        let named: Vec<(String, Mat4)> = if direction.is_some_and(|(_, t)| !t.acting.is_empty()) {
+            world.ecs.query::<(&luro_core::Name, &GlobalTransform)>().iter()
+                .map(|(_, (n, g))| (n.0.clone(), g.0)).collect()
+        } else { Vec::new() };
+        let locate = |name: &str, at: f32| -> Option<Mat4> {
+            let (_, global) = named.iter().find(|(n, _)| n == name)?;
+            let track = direction.and_then(|(_, t)| t.actors.iter().find(|a| a.target == name));
+            Some(track.and_then(|a| a.sample(at, global.to_scale_rotation_translation().0)).map_or(*global, |s| s.model))
+        };
         for (entity, (stable, global)) in world.ecs.query::<(&StableId, &GlobalTransform)>().iter() {
             let sample = direction.and_then(|(time,track)| {
                 let name=world.ecs.get::<&luro_core::Name>(entity).ok()?;
+                let crossfade = track.acting_for(&name.0).and_then(|a| a.crossfade).unwrap_or(0.10);
                 track.actors.iter().find(|a|a.target==name.0)?
-                    .sample(time,global.0.to_scale_rotation_translation().0)
+                    .sample_with_crossfade(time,global.0.to_scale_rotation_translation().0,crossfade)
             });
-            let model = sample.as_ref().map_or(global.0, |s|s.model);
+            let attached_model = if attached.is_empty() { None } else {
+                world.ecs.get::<&luro_core::Name>(entity).ok().and_then(|n| attached.get(&n.0).copied())
+            };
+            let model = attached_model.unwrap_or_else(|| sample.as_ref().map_or(global.0, |s|s.model));
             let (scale, _r, world_pos) = model.to_scale_rotation_translation();
             let max_scale = scale.x.abs().max(scale.y.abs()).max(scale.z.abs()).max(0.1);
             let is_primary_selected = overlay.selected_entity == Some(stable.0);
@@ -2166,9 +2552,11 @@ impl WgpuSceneRenderer {
 
             if let Ok(mesh_comp) = world.ecs.get::<&MeshComponent>(entity) {
                 let mut model_uri = crate::model_uri(world, &mesh_comp.mesh_uri);
+                let source_uri = model_uri.clone();
                 let builtin_actor = crate::library::get(&model_uri).is_some_and(|a|a.character());
                 let player = world.ecs.get::<&luro_core::Tag>(entity).is_ok_and(|t| t.0 == "Player");
-                let directed = sample.as_ref().is_some_and(|s|!s.clip.is_empty());
+                let directed = crate::attach::directed(sample.as_ref(), direction.map(|(_, t)| t),
+                    world.ecs.get::<&luro_core::Name>(entity).ok().as_deref().map_or("", |n| n.0.as_str()));
                 let candidate = builtin_actor || model_uri.ends_with(".glb")
                     || (model_uri == "builtin://hero" && (directed || !self.has_gpu_skinned_mesh("builtin://hero")));
                 let mut skin_tex = None;
@@ -2180,7 +2568,10 @@ impl WgpuSceneRenderer {
                     };
                     let name=world.ecs.get::<&luro_core::Name>(entity).ok();
                     let performance=(name.as_ref().map_or("",|n|n.0.as_str()),cursor.unwrap_or(elapsed),direction.map(|(_,t)|t));
-                    if self.prepare_actor(device,queue,&slot,&model_uri,motion,sample.as_ref(),performance) {
+                    let acting_ctx = name.as_ref()
+                        .filter(|n| direction.is_some_and(|(_, t)| t.acting_for(&n.0).is_some()))
+                        .map(|_| ActingContext { model, locate: &locate, world });
+                    if self.prepare_actor(device,queue,&slot,&model_uri,motion,sample.as_ref(),performance,acting_ctx) {
                         let key=format!("gltf_mat::{model_uri}");
                         if self.materials.contains_key(&key) { skin_tex=Some(key); }
                         model_uri=slot.clone();
@@ -2244,11 +2635,78 @@ impl WgpuSceneRenderer {
                     .or(skin_tex)
                     .unwrap_or_else(|| default_material_for_mesh(&mesh_comp.mesh_uri).to_string());
 
+                let reflect = stage_mirror.as_ref().is_none_or(|m| {
+                    world.ecs.get::<&luro_core::Name>(entity).ok().is_none_or(|n| !m.exclude.contains(&n.0))
+                });
+                let mut reflect = reflect;
+                let mut cast_shadows = mesh_comp.cast_shadows && !is_water;
+                if let Some(cm) = materials_on {
+                    let name = world.ecs.get::<&luro_core::Name>(entity).ok().map(|n| n.0.clone()).unwrap_or_default();
+                    let own: Vec<&MaterialAssignment> = cm.assignments.iter().filter(|a| a.entity == name).collect();
+                    if !own.is_empty() {
+                        let instance = InstanceGpuData {
+                            model: model.to_cols_array_2d(),
+                            base_color: mesh_comp.base_color,
+                            material_flags: [mesh_comp.metallic, mesh_comp.roughness, if is_selected { 1.0 } else { 0.0 }, surface_mode],
+                        };
+                        // The profile only changes this entity's instance data; tint 1 keeps colors.
+                        let profiled_of = |a: &MaterialAssignment| {
+                            let r = a.resolve();
+                            let mut c = instance.base_color;
+                            for i in 0..3 {
+                                c[i] *= r.tint[i];
+                            }
+                            InstanceGpuData {
+                                model: instance.model,
+                                base_color: c,
+                                material_flags: [r.strength, r.roughness, instance.material_flags[2], r.profile.surface_mode()],
+                            }
+                        };
+                        let mut draws: Vec<(Option<(u32, u32)>, InstanceGpuData, bool)> = Vec::new();
+                        if let Some(a) = own.iter().find(|a| a.selector() == Selector::Entity) {
+                            let glass = a.profile == MaterialProfile::Glass;
+                            draws.push((None, profiled_of(a), glass));
+                            if glass {
+                                reflect = false;
+                                cast_shadows = false;
+                            }
+                        } else if animated {
+                            if !self.material_ranges.contains_key(&source_uri) {
+                                let r = crate::material_render::primitive_ranges(&source_uri).unwrap_or_default();
+                                self.material_ranges.insert(source_uri.clone(), r);
+                            }
+                            let ranges = &self.material_ranges[&source_uri];
+                            let picks = crate::material_render::assign(cm, &name, ranges);
+                            for (r, p) in ranges.iter().zip(picks) {
+                                draws.push((
+                                    Some((r.start, r.count)),
+                                    p.map_or(instance, |a| profiled_of(a)),
+                                    p.is_some_and(|a| a.profile == MaterialProfile::Glass),
+                                ));
+                            }
+                        }
+                        if !draws.is_empty() {
+                            profiled_items.insert(items.len());
+                            for (range, inst, glass) in draws {
+                                profiled.push(Profiled {
+                                    mesh_uri: model_uri.clone(),
+                                    mat_key: mat_key.clone(),
+                                    skinned: animated,
+                                    range,
+                                    instance: inst,
+                                    glass,
+                                    world_pos,
+                                });
+                            }
+                        }
+                    }
+                }
                 items.push(DrawItem {
+                    reflect,
                     mesh_uri: model_uri,
                     mat_key,
                     sort_order: 0,
-                    cast_shadows: mesh_comp.cast_shadows && !is_water,
+                    cast_shadows,
                     is_water,
                     world_pos,
                     max_scale,
@@ -2304,6 +2762,7 @@ impl WgpuSceneRenderer {
                     "builtin://quad2d".to_string()
                 };
                 items.push(DrawItem {
+                    reflect: true,
                     mesh_uri: sprite_mesh_uri,
                     mat_key: sprite.texture_path.clone(),
                     sort_order: sprite.sorting_layer,
@@ -2318,6 +2777,58 @@ impl WgpuSceneRenderer {
                     },
                 });
             }
+        }
+
+        // Optional pen ink: flat world-space ribbons on the paper, cut at the cursor time.
+        if let Some((now, _)) = direction.filter(|_| crate::ink::has_ink(world)) {
+            for (uri, data, color) in crate::ink::meshes(world, now, &mut self.attach_rigs, &mut self.motion_clips) {
+                let n = data.vertices.len().max(1) as f32;
+                let world_pos = data.vertices.iter().map(|v| Vec3::from_array(v.position)).sum::<Vec3>() / n;
+                self.upload_mesh(device, uri.clone(), &data);
+                items.push(DrawItem {
+                    reflect: true,
+                    mesh_uri: uri,
+                    mat_key: default_material_for_mesh("runtime://ink").to_string(),
+                    sort_order: 0,
+                    cast_shadows: false,
+                    is_water: false,
+                    world_pos,
+                    max_scale: 1.0,
+                    instance: InstanceGpuData {
+                        model: Mat4::IDENTITY.to_cols_array_2d(),
+                        base_color: color,
+                        material_flags: [0.0, 0.8, 0.0, 0.0],
+                    },
+                });
+            }
+        }
+
+        // Cinema 42: the bounded mirror surface. It is never reflected (no recursion).
+        if let Some(m) = &stage_mirror {
+            if !self.meshes.contains_key(crate::stage_render::MIRROR_MESH) {
+                self.upload_mesh(device, crate::stage_render::MIRROR_MESH, &crate::stage_render::mirror_quad());
+            }
+            self.ensure_mirror_pass(device, w, h);
+            items.push(DrawItem {
+                reflect: false,
+                mesh_uri: crate::stage_render::MIRROR_MESH.to_string(),
+                mat_key: crate::stage_render::MIRROR_MATERIAL.to_string(),
+                sort_order: 0,
+                cast_shadows: false,
+                is_water: false,
+                world_pos: m.center(),
+                max_scale: m.width.max(m.height),
+                instance: InstanceGpuData {
+                    model: m.surface_model().to_cols_array_2d(),
+                    base_color: [m.tint[0], m.tint[1], m.tint[2], 1.0],
+                    material_flags: [
+                        if mirror_visible { 1.0 } else { 0.0 },
+                        1.0,
+                        0.0,
+                        crate::stage_render::MIRROR_SURFACE_MODE,
+                    ],
+                },
+            });
         }
 
         if world.mode == SceneMode::D3 && world.scene_name != "ThumbnailStudio" {
@@ -2336,6 +2847,29 @@ impl WgpuSceneRenderer {
                 point_lights[pl_count]=PointLightGpu{ pos_radius:[x,y+0.24,z,3.8],color_intensity:[r,g,b,strength],
                     dir_inner:[0.,-1.,0.,0.],spot_params:[0.;4]};
                 pl_count+=1;
+            }
+        }
+        // Optional cinematic lighting: the three-point rig becomes ordinary spot lights
+        // around its subject, sampled at the same timeline time as the actors.
+        let lighting = direction.and_then(|(_, t)| t.lighting.as_ref());
+        if let (Some(l), Some((now, track))) = (lighting, direction) {
+            let subject = l.rig.as_ref().and_then(|rig| {
+                let global = world.ecs.query::<(&luro_core::Name, &GlobalTransform)>().iter()
+                    .find(|(_, (n, _))| n.0 == rig.subject).map(|(_, (_, g))| g.0)?;
+                let model = track.actors.iter().find(|a| a.target == rig.subject)
+                    .and_then(|a| a.sample(now, global.to_scale_rotation_translation().0))
+                    .map_or(global, |s| s.model);
+                Some(model.w_axis.truncate())
+            });
+            for rl in subject.and_then(|s| l.rig_lights(s, camera.position)).into_iter().flatten() {
+                if pl_count >= MAX_POINT_LIGHTS || rl.intensity <= 0.0 { continue; }
+                point_lights[pl_count] = PointLightGpu {
+                    pos_radius: [rl.position.x, rl.position.y, rl.position.z, rl.radius],
+                    color_intensity: [rl.color[0], rl.color[1], rl.color[2], rl.intensity],
+                    dir_inner: [rl.direction.x, rl.direction.y, rl.direction.z, rl.inner_degrees.to_radians().cos()],
+                    spot_params: [rl.outer_degrees.to_radians().cos(), 1.0, 0.0, 0.0],
+                };
+                pl_count += 1;
             }
         }
         let amb = world.ambient_color;
@@ -2359,7 +2893,13 @@ impl WgpuSceneRenderer {
         };
         fog_params[3] *= overlay.post_process.fog_scale.clamp(0.0, 3.0);
 
-        let pp = optics.as_ref().map_or(overlay.post_process, |(_, pp)| *pp);
+        // Optional film finish (Cinema 45), applied once after live or offline lens optics.
+        let finish = crate::finish_render::active(world, cursor);
+        let pp = crate::finish_render::post(
+            finish,
+            world,
+            optics.as_ref().map_or(overlay.post_process, |(_, pp)| *pp),
+        );
         let ssao_eff = if overlay.graphics_quality == GraphicsQuality::LowMobile {
             0.0
         } else {
@@ -2370,7 +2910,38 @@ impl WgpuSceneRenderer {
         } else {
             pp.dof_strength
         };
+        let mut extras = crate::cinema_look::post_extras(lighting, view_proj, camera.position, camera.target, light_dir);
+        // A grading finish uses the same LUT slot; validation refuses it together with a
+        // grading track lighting, so the image is never graded twice.
+        let finish_grade = crate::finish_render::grade(finish);
+        if let Some((_, strength)) = finish_grade {
+            extras.grade = [strength, luro_core::grade::LUT_SIZE as f32, 0.0, 0.0];
+        }
+        let lut = finish_grade.map(|(g, _)| g).or_else(|| lighting.map(|l| l.effective_grade()));
+        if let Some(grade) = lut.filter(|g| self.lut_grade != Some(*g)) {
+            let n = luro_core::grade::LUT_SIZE as u32;
+            queue.write_texture(
+                wgpu::ImageCopyTexture {
+                    texture: &self.lut_texture,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                bytemuck::cast_slice(&grade.bake()),
+                wgpu::ImageDataLayout { offset: 0, bytes_per_row: Some(4 * n), rows_per_image: Some(n) },
+                wgpu::Extent3d { width: n, height: n, depth_or_array_layers: n },
+            );
+            self.lut_grade = Some(grade);
+        }
         let post_gpu = PostParamsGpu {
+            grade: extras.grade,
+            fog: extras.fog,
+            shafts: extras.shafts,
+            planes: [camera.near, camera.far, 0.0, 0.0],
+            stage_fog: stage_fog[0],
+            stage_fog_shape: stage_fog[1],
+            eye: [camera.position.x, camera.position.y, camera.position.z, 1.0],
+            inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             tone: [
                 pp.exposure,
                 if effective_bloom { pp.bloom_intensity } else { 0.0 },
@@ -2379,8 +2950,9 @@ impl WgpuSceneRenderer {
             ],
             fx: [pp.vignette, pp.contrast, pp.chromatic_aberration, 0.0],
             dof: [dof_eff, pp.dof_focus_distance, pp.dof_focus_range,
-                if cursor.is_some() && world.cinematic_track.as_ref()
+                if cursor.is_some() && (world.cinematic_track.as_ref()
                     .and_then(|t| t.lens.as_ref()).is_some_and(|l| !l.focus.is_empty())
+                    || crate::finish_render::fixed_focus(finish, world))
                 { 1.0 } else { 0.0 }],
         };
         queue.write_buffer(&self.post_params_buffer, 0, bytemuck::bytes_of(&post_gpu));
@@ -2409,8 +2981,33 @@ impl WgpuSceneRenderer {
                 if overlay.graphics_quality == GraphicsQuality::LowMobile { 0.0 } else { 1.0 },
                 if use_msaa { 0.0 } else { 1.0 },
             ],
+            cine_params: [
+                lighting.map_or(0.0, |l| l.shadow_softness).max(stage_lights.softness),
+                stage_lights.shadow_fade,
+                stage_lights.bias_extra,
+                0.0,
+            ],
+            rig_fill: stage_lights.fill[0],
+            rig_fill_color: stage_lights.fill[1],
+            rig_rim: stage_lights.rim[0],
+            rig_rim_color: stage_lights.rim[1],
+            rig_ambient: stage_lights.ambient,
+            mirror_plane: [0.0; 4],
         };
         queue.write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&frame_uniforms));
+        // The reflection pass sees the scene from the camera reflected in the mirror plane,
+        // with the same lights and shadow map and a clip plane at the mirror.
+        if let (Some(m), Some(mp)) = (stage_mirror.as_ref().filter(|_| mirror_visible), &self.mirror_pass) {
+            let reflection = m.reflection();
+            let reflected_vp = view_proj * reflection;
+            let eye = reflection.transform_point3(camera.position);
+            let mut u = frame_uniforms;
+            u.view_proj = reflected_vp.to_cols_array_2d();
+            u.inv_view_proj = reflected_vp.inverse().to_cols_array_2d();
+            u.camera_pos = [eye.x, eye.y, eye.z, 1.0];
+            u.mirror_plane = m.plane();
+            queue.write_buffer(&mp.frame_buffer, 0, bytemuck::bytes_of(&u));
+        }
         queue.write_buffer(&self.lights_buffer, 0, bytemuck::cast_slice(&point_lights));
 
         for uri in uris_to_load {
@@ -2425,6 +3022,9 @@ impl WgpuSceneRenderer {
         let mut main_groups: BTreeMap<(bool, i32, String, String), Vec<InstanceGpuData>> = BTreeMap::new();
         let mut skinned_shadow_groups: BTreeMap<String, Vec<InstanceGpuData>> = BTreeMap::new();
         let mut skinned_main_groups: BTreeMap<(String, String), Vec<InstanceGpuData>> = BTreeMap::new();
+        // Reflection draws are not frustum culled against the direct camera.
+        let mut refl_groups: BTreeMap<(String, String), Vec<InstanceGpuData>> = BTreeMap::new();
+        let mut refl_skinned_groups: BTreeMap<(String, String), Vec<InstanceGpuData>> = BTreeMap::new();
         let mut rendered_entities = 0usize;
         let mut culled_entities = 0usize;
         let mut lod_swaps = 0usize;
@@ -2434,7 +3034,8 @@ impl WgpuSceneRenderer {
             GraphicsQuality::LowMobile => 15.0_f32,
         };
 
-        for item in &items {
+        for (item_idx, item) in items.iter().enumerate() {
+            let main = !profiled_items.contains(&item_idx);
             let is_skinned = self.skinned_meshes.contains_key(item.mesh_uri.as_str());
             if is_skinned {
                 let mesh_radius = self
@@ -2447,6 +3048,15 @@ impl WgpuSceneRenderer {
                         .entry(item.mesh_uri.clone())
                         .or_default()
                         .push(item.instance);
+                }
+                if mirror_visible && item.reflect {
+                    refl_skinned_groups
+                        .entry((item.mesh_uri.clone(), item.mat_key.clone()))
+                        .or_default()
+                        .push(item.instance);
+                }
+                if !main {
+                    continue;
                 }
                 let bound_r = (mesh_radius * item.max_scale).max(1.2) + 0.5;
                 if world.mode == SceneMode::D3 && !frustum.intersects_sphere(item.world_pos, bound_r) {
@@ -2478,7 +3088,22 @@ impl WgpuSceneRenderer {
                     .or_default()
                     .push(item.instance);
             }
+            if mirror_visible && item.reflect {
+                let gltf_mat = format!("gltf_mat::{}", item.mesh_uri);
+                let mat = if item.mat_key.is_empty() && self.materials.contains_key(gltf_mat.as_str()) {
+                    gltf_mat
+                } else {
+                    item.mat_key.clone()
+                };
+                refl_groups
+                    .entry((resolved_mesh_key.to_string(), mat))
+                    .or_default()
+                    .push(item.instance);
+            }
 
+            if !main {
+                continue;
+            }
             let is_huge_ground = resolved_mesh_key == "procedural://terrain"
                 || resolved_mesh_key == "builtin://plane"
                 || item.max_scale > 12.0;
@@ -2581,6 +3206,32 @@ impl WgpuSceneRenderer {
             &skinned_main_instances,
             "luro_skinned_main_instances",
         );
+        let profile_instances: Vec<InstanceGpuData> = profiled.iter().map(|p| p.instance).collect();
+        if !profile_instances.is_empty() {
+            Self::upload_instance_buffer(&mut self.profile_instance_buffer, device, queue, &profile_instances, "luro_profile_instances");
+        }
+        // Glass is drawn back to front after every opaque surface.
+        let mut glass_order: Vec<usize> = (0..profiled.len()).filter(|i| profiled[*i].glass).collect();
+        glass_order.sort_by(|a, b| {
+            let d = |i: &usize| (profiled[*i].world_pos - camera.position).length_squared();
+            d(b).total_cmp(&d(a))
+        });
+        let flatten = |groups: BTreeMap<(String, String), Vec<InstanceGpuData>>| {
+            let mut instances: Vec<InstanceGpuData> = Vec::new();
+            let mut batches: Vec<(String, String, u32, u32)> = Vec::new();
+            for ((mesh_key, mat_key), group) in groups {
+                let start = instances.len() as u32;
+                instances.extend(group);
+                batches.push((mesh_key, mat_key, start, instances.len() as u32));
+            }
+            (instances, batches)
+        };
+        let (refl_instances, refl_batches) = flatten(refl_groups);
+        let (refl_skinned_instances, refl_skinned_batches) = flatten(refl_skinned_groups);
+        if let Some(mp) = &mut self.mirror_pass {
+            Self::upload_instance_buffer(&mut mp.static_instances, device, queue, &refl_instances, "luro_mirror_instances");
+            Self::upload_instance_buffer(&mut mp.skinned_instances, device, queue, &refl_skinned_instances, "luro_mirror_skinned_instances");
+        }
 
         // Build animated 3D billboarded particles (fireflies / crystal energy motes)
         let mut particle_verts = Vec::new();
@@ -2672,6 +3323,14 @@ impl WgpuSceneRenderer {
                     };
                     col[3] = col[3].clamp(0.05, 1.0);
                     push_particle_quad(&mut particle_verts, origin + offset, right, up, size, col);
+                }
+            }
+
+            // Optional stage atmosphere: world-space volumes sampled purely from timeline time,
+            // depth tested like every particle so walls and actors hide what is behind them.
+            if let Some(a) = atmosphere {
+                for q in crate::atmosphere_render::quads(a, cursor.unwrap_or(elapsed), camera.position, right, up) {
+                    push_quad_corners(&mut particle_verts, q.corners, q.color);
                 }
             }
 
@@ -2873,6 +3532,83 @@ impl WgpuSceneRenderer {
             }
         }
 
+        // --- PASS 0B: Cinema 42 planar mirror, the scene from the reflected camera ---
+        if let Some(mp) = self.mirror_pass.as_ref().filter(|_| mirror_visible) {
+            let mut rpass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("luro_mirror_pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &mp.color_view,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: overlay.clear_color[0],
+                            g: overlay.clear_color[1],
+                            b: overlay.clear_color[2],
+                            a: 1.0,
+                        }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &mp.depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            rpass.set_pipeline(&self.sky_pipeline);
+            rpass.set_bind_group(0, &mp.frame_bg, &[]);
+            rpass.draw(0..3, 0..1);
+            draw_calls += 1;
+            if let Some((_, buf)) = mp.static_instances.as_ref().filter(|_| !refl_batches.is_empty()) {
+                rpass.set_pipeline(&self.mesh_pipeline);
+                rpass.set_bind_group(0, &mp.frame_bg, &[]);
+                rpass.set_vertex_buffer(1, buf.slice(..));
+                for (mesh_key, mat_key, start, end) in &refl_batches {
+                    let Some(mesh) = self.meshes.get(mesh_key.as_str()) else {
+                        continue;
+                    };
+                    let mat_bg = self
+                        .materials
+                        .get(mat_key.as_str())
+                        .map(|m| &m.bind_group)
+                        .unwrap_or(&self.default_mat.bind_group);
+                    rpass.set_bind_group(1, mat_bg, &[]);
+                    rpass.set_vertex_buffer(0, mesh.vertex_buffer.slice(..));
+                    rpass.set_index_buffer(mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..mesh.index_count, 0, *start..*end);
+                    triangles += (mesh.index_count as usize / 3) * (*end - *start) as usize;
+                    draw_calls += 1;
+                }
+            }
+            if let Some((_, buf)) = mp.skinned_instances.as_ref().filter(|_| !refl_skinned_batches.is_empty()) {
+                rpass.set_pipeline(&self.skinned_mesh_pipeline);
+                rpass.set_bind_group(0, &mp.frame_bg, &[]);
+                rpass.set_vertex_buffer(1, buf.slice(..));
+                for (mesh_key, mat_key, start, end) in &refl_skinned_batches {
+                    let Some(sk) = self.skinned_meshes.get(mesh_key.as_str()) else {
+                        continue;
+                    };
+                    let mat_bg = self
+                        .materials
+                        .get(mat_key.as_str())
+                        .map(|m| &m.bind_group)
+                        .unwrap_or(&self.default_mat.bind_group);
+                    rpass.set_bind_group(1, mat_bg, &[]);
+                    rpass.set_bind_group(2, &sk.skin_bind_group, &[]);
+                    rpass.set_vertex_buffer(0, sk.vertex_buffer.slice(..));
+                    rpass.set_index_buffer(sk.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(0..sk.index_count, 0, *start..*end);
+                    triangles += (sk.index_count as usize / 3) * (*end - *start) as usize;
+                    draw_calls += 1;
+                }
+            }
+        }
+
         let depth_view = &self.depth_texture.as_ref().unwrap().3;
         let post = self.post_targets.as_ref().unwrap();
         let (color_view, resolve_target, active_depth_view) = if use_msaa {
@@ -2939,11 +3675,12 @@ impl WgpuSceneRenderer {
                                 rpass.set_bind_group(0, &self.frame_bind_group, &[]);
                                 bound_standard = true;
                             }
-                            let mat_bg = self
-                                .materials
-                                .get(mat_key.as_str())
-                                .map(|m| &m.bind_group)
-                                .unwrap_or(&self.default_mat.bind_group);
+                            let mat_bg = if mat_key == crate::stage_render::MIRROR_MATERIAL {
+                                self.mirror_pass.as_ref().map(|m| &m.material_bg)
+                            } else {
+                                self.materials.get(mat_key.as_str()).map(|m| &m.bind_group)
+                            }
+                            .unwrap_or(&self.default_mat.bind_group);
                             rpass.set_bind_group(1, mat_bg, &[]);
                         }
 
@@ -2982,6 +3719,55 @@ impl WgpuSceneRenderer {
                         triangles += (sk.index_count as usize / 3) * count;
                         draw_calls += 1;
                     }
+                }
+            }
+
+            // 1B-Cinema 44. Profiled draws: opaque ranges first, then glass back to front.
+            if let Some((_, pbuf)) = self.profile_instance_buffer.as_ref().filter(|_| !profiled.is_empty()) {
+                let msaa = usize::from(use_msaa);
+                let opaque: Vec<usize> = (0..profiled.len()).filter(|i| !profiled[*i].glass).collect();
+                let passes: Vec<(usize, Option<usize>)> = opaque
+                    .iter()
+                    .map(|i| (*i, None))
+                    .chain(glass_order.iter().flat_map(|i| [(*i, Some(0usize)), (*i, Some(1usize))]))
+                    .collect();
+                for (i, glass) in passes {
+                    let p = &profiled[i];
+                    let pipeline = match glass {
+                        None => match (p.skinned, use_msaa) {
+                            (true, true) => &self.skinned_mesh_pipeline_msaa,
+                            (true, false) => &self.skinned_mesh_pipeline,
+                            (false, true) => &self.mesh_pipeline_msaa,
+                            (false, false) => &self.mesh_pipeline,
+                        },
+                        Some(add) => &self.glass_pipelines[usize::from(p.skinned) * 4 + msaa * 2 + add],
+                    };
+                    let mat_key = if p.mat_key.is_empty() { format!("gltf_mat::{}", p.mesh_uri) } else { p.mat_key.clone() };
+                    let mat_bg = self.materials.get(mat_key.as_str()).map(|m| &m.bind_group).unwrap_or(&self.default_mat.bind_group);
+                    let (vb, ib, total, skin_bg) = if p.skinned {
+                        let Some(sk) = self.skinned_meshes.get(p.mesh_uri.as_str()) else { continue };
+                        (&sk.vertex_buffer, &sk.index_buffer, sk.index_count, Some(&sk.skin_bind_group))
+                    } else {
+                        let Some(m) = self.meshes.get(p.mesh_uri.as_str()) else { continue };
+                        (&m.vertex_buffer, &m.index_buffer, m.index_count, None)
+                    };
+                    let (start, count) = p.range.unwrap_or((0, total));
+                    let end = start.saturating_add(count).min(total);
+                    if start >= end {
+                        continue;
+                    }
+                    rpass.set_pipeline(pipeline);
+                    rpass.set_bind_group(0, &self.frame_bind_group, &[]);
+                    rpass.set_bind_group(1, mat_bg, &[]);
+                    if let Some(bg) = skin_bg {
+                        rpass.set_bind_group(2, bg, &[]);
+                    }
+                    rpass.set_vertex_buffer(0, vb.slice(..));
+                    rpass.set_vertex_buffer(1, pbuf.slice(..));
+                    rpass.set_index_buffer(ib.slice(..), wgpu::IndexFormat::Uint32);
+                    rpass.draw_indexed(start..end, 0, i as u32..i as u32 + 1);
+                    triangles += (end - start) as usize / 3;
+                    draw_calls += 1;
                 }
             }
 
@@ -3131,6 +3917,17 @@ fn push_particle_quad(out: &mut Vec<ParticleVertex>, center: Vec3, right: Vec3, 
     let p2 = (center + right * half + up * half).to_array();
     let p3 = (center - right * half + up * half).to_array();
 
+    out.push(ParticleVertex { position: p0, uv: [0.0, 1.0], color });
+    out.push(ParticleVertex { position: p1, uv: [1.0, 1.0], color });
+    out.push(ParticleVertex { position: p2, uv: [1.0, 0.0], color });
+    out.push(ParticleVertex { position: p0, uv: [0.0, 1.0], color });
+    out.push(ParticleVertex { position: p2, uv: [1.0, 0.0], color });
+    out.push(ParticleVertex { position: p3, uv: [0.0, 0.0], color });
+}
+
+/// Quad from four world corners in `push_particle_quad` order (uv v = 1 at the first edge).
+fn push_quad_corners(out: &mut Vec<ParticleVertex>, c: [Vec3; 4], color: [f32; 4]) {
+    let [p0, p1, p2, p3] = c.map(|v| v.to_array());
     out.push(ParticleVertex { position: p0, uv: [0.0, 1.0], color });
     out.push(ParticleVertex { position: p1, uv: [1.0, 1.0], color });
     out.push(ParticleVertex { position: p2, uv: [1.0, 0.0], color });

@@ -186,7 +186,7 @@ pub static ASSETS: &[Asset] = &[
 /// Original cast for games and cinematic tracks. Separate from the fixed legacy rig library.
 pub static HUMANOIDS: &[Asset] = &[
     asset!("mara", "mara", "Mara", "personajes", "humanoid humana mujer woman civilian civil drama thriller"),
-    asset!("elias", "elias", "ElÃ­as", "personajes", "humanoid humano hombre man civilian civil drama suspense"),
+    asset!("elias", "elias", "Elías", "personajes", "humanoid humano hombre man civilian civil drama suspense"),
     asset!("hollow", "hollow", "Hollow", "personajes", "humanoid espectro sombra ghost shadow horror terror supernatural"),
 ];
 
@@ -220,6 +220,21 @@ mod humanoid_tests {
 
 pub fn get(id: &str) -> Option<&'static Asset> {
     all().find(|a| a.id == id || a.uri == id)
+}
+
+#[cfg(test)]
+mod label_tests {
+    use super::*;
+    #[test]
+    fn elias_label_is_utf8_and_id_is_unchanged() {
+        let elias = get("elias").expect("elias is in the public catalog");
+        assert_eq!(elias.id, "elias");
+        assert_eq!(elias.uri, "builtin://elias");
+        assert_eq!(elias.name, "El\u{ed}as");
+        assert_eq!(get("builtin://elias").map(|a| a.name), Some("El\u{ed}as"));
+        assert!(all().any(|a| a.id == "elias" && a.name == "El\u{ed}as"));
+        assert!(elias.matches("elias"));
+    }
 }
 
 #[cfg(test)]

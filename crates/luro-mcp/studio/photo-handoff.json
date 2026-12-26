@@ -1,0 +1,25 @@
+{
+  "about": "Two actors pass one photograph (Cinema 34 handoff). 1) Save each manifest as <project>/assets/library/<file name>. 2) Send the requests in order with project_dir set to the project folder; for luro_direct_3d, set scene_path to <project>/scenes/camp.lscene. Staging: Mara stands at [0,0.85,0] (bundled humanoid roots sit at the pelvis, feet at Y=0) facing +Z; Elias stands 0.9 m in front of her at [0,0.85,0.9] with yaw 180. The photo is the single scene entity Photo.card (the flat built-in coin stands in for the card; swap the piece mesh for a flat photo GLB whose origin is on the grip line and whose +X runs along the edge both hands hold). Timing: Mara already holds the photo when the shot starts (already_held: her hand grips it fully from 0 s, the card keyed in her hand from 0 s, never floating); she carries it at waist height; at 1.6 s she pulls it back slightly (anticipation), offers it from 1.9 s, Elias's hand rises from 1.6 s and takes hold at 2.7 s; both hold it at the meeting point from 2.7 to 3.3 s (transfer 3.0 s), Mara lets go by 3.8 s and Elias carries it to his own waist by 4.1 s. Both hands grip the same prop 0.1 m apart (giver -0.05, receiver +0.05 along +X), thumb-up side grips on the edge. The prop is one actor track keyed at 20 Hz in the world; the hands follow it through grasp contacts relative to the prop, so it never jumps or doubles. meta.choreography reports per-hand drawn misses, grip span error, drawn wrist distance, the prop's largest step per millisecond and the jumps at take and release. Without already_held the giver's hand blends onto the prop over 0.3 s before start and the prop rests at its scene transform until start. Limits: the grip is a power grasp around a 5 mm edge cylinder, not a fingertip pinch; arms are two-bone IK with poles and do not collide with the other actor; no audio.",
+  "manifests": {
+    "mara_family.json": {"schema": "luro.asset/1", "id": "mara_family", "kind": "character", "name": "Mara", "tags": ["humanoid"], "mesh": "builtin://mara"},
+    "elias.json": {"schema": "luro.asset/1", "id": "elias", "kind": "character", "name": "Elias", "tags": ["humanoid"], "mesh": "builtin://elias"},
+    "photo.json": {"schema": "luro.asset/1", "id": "photo", "kind": "environment_set", "name": "Photo", "tags": ["prop"],
+      "pieces": [{"mesh": "builtin://coin", "name": "card"}]}
+  },
+  "requests": [
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "mara_family", "scene": "scenes/camp.lscene", "name": "Mara", "position": [0, 0.85, 0]}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "elias", "scene": "scenes/camp.lscene", "name": "Elias", "position": [0, 0.85, 0.9], "yaw": 180}},
+    {"tool": "luro_library_3d", "arguments": {"op": "assets_apply", "id": "photo", "scene": "scenes/camp.lscene", "name": "Photo", "position": [0, 0.95, 0.35]}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "The photograph", "preview": false, "times": [0.6, 1.9, 3.0, 3.8, 4.6],
+      "cameras": [{"time": 0, "camera_pos": [-2.4, 1.4, 0.45], "camera_target": [0, 1.2, 0.45], "fov_degrees": 34},
+                  {"time": 5.5, "camera_pos": [-2.4, 1.4, 0.45], "camera_target": [0, 1.2, 0.45], "fov_degrees": 34}],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [0, 0.85, 0], "yaw": 0, "clip": "Idle"}]},
+                 {"target": "Elias", "keys": [{"time": 0, "position": [0, 0.85, 0.9], "yaw": 180, "clip": "Idle"}]}],
+      "choreography": {"interactions": [{"kind": "handoff", "prop": "Photo.card",
+        "giver": {"actor": "Mara", "arm": "right_arm", "grip": -0.05},
+        "receiver": {"actor": "Elias", "arm": "right_arm", "grip": 0.05},
+        "start": 0.6, "transfer": 3.0,
+        "phases": {"anticipation": 0.3, "approach": 0.8, "sustain": 0.6, "release": 0.5},
+        "radius": 0.005, "fps": 20, "already_held": true}]}}}
+  ]
+}

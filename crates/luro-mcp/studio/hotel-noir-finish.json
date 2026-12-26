@@ -1,0 +1,22 @@
+{
+  "about": "Cinema 45: reusable film finish. Start from a new 3D project (default starter scene) and send the requests in order with scene_path set to <project>/scenes/camp.lscene. Mara (builtin://mara) stands at [0,0.85,0] facing +Z in front of a dark Backdrop, with a warm Lamp cube behind her at [0.9,1,-1.2]. The camera holds at [0.2,1.45,2.6] aimed at [0,1.35,0]; an authored lens racks focus from Mara (2.6 m) at 0 s to the lamp (about 4.2 m) at 3 s. The finish is the hotel_noir profile (warm skin and highlights, cool shadows, restrained saturation, light vignette) at -0.3 EV and 85 percent grade strength, and its depth_of_field follows the lens focus instead of replacing it. Request 4 previews two storyboard frames (preview never saves), request 5 saves, request 6 previews the faded archival_photo profile on the saved film without saving. To remove the finish send {\"scene_path\": ..., \"finish\": null}. meta.finish reports the resolved exposure, grade, vignette, depth of field source, precedence rules and limitations. No AI, network or audio is used at playback.",
+  "requests": [
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Backdrop", "mesh_uri": "builtin://cube", "position": [0, 1.5, -2.5], "scale": [7, 3.5, 0.1], "base_color": [0.16, 0.15, 0.17, 1], "roughness": 0.9, "rigid_body": "static"}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Lamp", "mesh_uri": "builtin://cube", "position": [0.9, 1.0, -1.2], "scale": [0.3, 0.6, 0.3], "base_color": [0.95, 0.72, 0.4, 1], "roughness": 0.4}},
+    {"tool": "luro_spawn_entity", "arguments": {"scene_path": "scenes/camp.lscene", "name": "Mara", "mesh_uri": "builtin://mara", "position": [0, 0.85, 0]}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "Hotel noir", "preview": true, "times": [0, 3],
+      "cameras": [{"time": 0, "camera_pos": [0.2, 1.45, 2.6], "camera_target": [0, 1.35, 0], "fov_degrees": 35},
+                  {"time": 4, "camera_pos": [0.2, 1.45, 2.6], "camera_target": [0, 1.35, 0], "fov_degrees": 35}],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [0, 0.85, 0], "yaw": 0, "clip": "Idle"}]}],
+      "lens": {"strength": 1.2, "range": 1.0, "focus": [{"time": 0, "distance": 2.6}, {"time": 3, "distance": 4.2}]},
+      "finish": {"profile": "hotel_noir", "exposure_ev": -0.3, "grade_strength": 0.85, "depth_of_field": {"follow_lens": true}}}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "title": "Hotel noir", "preview": false,
+      "cameras": [{"time": 0, "camera_pos": [0.2, 1.45, 2.6], "camera_target": [0, 1.35, 0], "fov_degrees": 35},
+                  {"time": 4, "camera_pos": [0.2, 1.45, 2.6], "camera_target": [0, 1.35, 0], "fov_degrees": 35}],
+      "actors": [{"target": "Mara", "keys": [{"time": 0, "position": [0, 0.85, 0], "yaw": 0, "clip": "Idle"}]}],
+      "lens": {"strength": 1.2, "range": 1.0, "focus": [{"time": 0, "distance": 2.6}, {"time": 3, "distance": 4.2}]},
+      "finish": {"profile": "hotel_noir", "exposure_ev": -0.3, "grade_strength": 0.85, "depth_of_field": {"follow_lens": true}}}},
+    {"tool": "luro_direct_3d", "arguments": {"scene_path": "scenes/camp.lscene", "preview": true, "times": [1],
+      "finish": {"profile": "archival_photo", "exposure_ev": 0.3, "fade": 0.05, "depth_of_field": {"follow_lens": true}}}}
+  ]
+}
