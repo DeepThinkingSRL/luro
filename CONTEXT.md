@@ -306,6 +306,7 @@ The engine reads almost nothing from the environment.
 
 | Variable | Purpose | Source |
 |---|---|---|
+| LURO_BOB | Optional Bob executable for [offline asset import](docs/ASSET_IMPORT.md) | developer machine |
 | `LURO_BLENDER` | Optional Blender executable for creating 3D models | developer machine |
 | `LURO_FFMPEG` | Optional FFmpeg executable for video export | developer machine |
 | `LURO_VOICES` | Local voice environment and models, defaults to `.luro/voices` | developer machine |

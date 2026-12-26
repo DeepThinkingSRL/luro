@@ -6,6 +6,7 @@ optional AI assistance. Part of [DeepThinking](https://deepthinking.do).
 
 ## Cinema Studio (08–47)
 
+[Import Bob props and MakeHuman/MPFB characters](docs/ASSET_IMPORT.md) into the project library.
 Start with the [studio guide](crates/luro-mcp/studio/README.md) and its editable recipes.
 Use luro_library_3d to validate character and prop manifests, luro_direct_3d to plan acting,
 contacts, shots and focus, then luro_export_video for preflight and assembly. The editor
